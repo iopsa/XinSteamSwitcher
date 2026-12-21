@@ -1,0 +1,69 @@
+package steam
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+
+	"XinSteamSwitcher/internal/fsutil"
+	"XinSteamSwitcher/internal/paths"
+)
+
+// VacEntry matches SteamVACCache.json rows.
+type VacEntry struct {
+	SteamID string `json:"SteamID"`
+	Vac     bool   `json:"Vac"`
+	Ltd     bool   `json:"Ltd"`
+}
+
+func vacCachePath() (string, error) {
+	r, err := paths.LoginCacheDir("Steam")
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(r, "VACCache", "SteamVACCache.json"), nil
+}
+
+// LoadVacCache retains the last known flags until a successful profile refresh replaces them.
+func LoadVacCache(_ int) ([]VacEntry, error) {
+	p, err := vacCachePath()
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var rows []VacEntry
+	if err := json.Unmarshal(data, &rows); err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+// SaveVacCache writes SteamVACCache.json.
+func SaveVacCache(rows []VacEntry) error {
+	p, err := vacCachePath()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	data, err := json.Marshal(rows)
+	if err != nil {
+		return err
+	}
+	return fsutil.WriteFileAtomic(p, data, 0o644)
+}
+
+func vacMap(rows []VacEntry) map[string]VacEntry {
+	m := make(map[string]VacEntry, len(rows))
+	for _, r := range rows {
+		m[r.SteamID] = r
+	}
+	return m
+}

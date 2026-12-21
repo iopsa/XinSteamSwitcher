@@ -1,0 +1,27 @@
+{
+	"fixed": {
+		"file_version": "0.1.0.0"
+	},
+	"info": {
+		"0000": {
+			"ProductVersion": "0.1.0",
+			"CompanyName": "Viko",
+			"FileDescription": "XinSteamSwitcher",
+			"InternalName": "XinSteamSwitcher",
+			"LegalCopyright": "Copyright (c) 2026 Viko",
+			"OriginalFilename": "XinSteamSwitcher.exe",
+			"ProductName": "XinSteamSwitcher",
+			"Comments": "Steam account switcher with Steam Guard authenticator (XinSteamSwitcher / XSS)"
+		},
+		"0409": {
+			"ProductVersion": "0.1.0",
+			"CompanyName": "Viko",
+			"FileDescription": "XinSteamSwitcher",
+			"InternalName": "XinSteamSwitcher",
+			"LegalCopyright": "Copyright (c) 2026 Viko",
+			"OriginalFilename": "XinSteamSwitcher.exe",
+			"ProductName": "XinSteamSwitcher",
+			"Comments": "Steam account switcher with Steam Guard authenticator (XinSteamSwitcher / XSS)"
+		}
+	}
+}

@@ -1,0 +1,16 @@
+/*
+    Dracula Cyan — the former default theme.
+    The palette itself lives in styles/theme.scss (the base every overlay
+    builds on), so selecting this theme only needs the accent restated;
+    everything else already renders in these colours.
+*/
+
+:root {
+    color-scheme: dark;
+
+    --accent: #80ffea;
+    --accentHS: 170, 100%;
+    --accentL: 75%;
+    --accentInt: 128, 255, 234;
+    --text-on-bright-bg: #000;
+}

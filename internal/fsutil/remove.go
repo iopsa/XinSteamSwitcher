@@ -1,0 +1,45 @@
+package fsutil
+
+import (
+	"errors"
+	"os"
+	"time"
+
+	"XinSteamSwitcher/internal/actionlog"
+)
+
+// RemoveAllWithRetry calls os.RemoveAll with bounded exponential-backoff
+// retry. It returns nil if the path is gone (whether because it never
+// existed or because a retry succeeded) and the last observed error
+// otherwise.
+//
+// remove is a parameter so tests can inject synthetic failures; production
+// callers pass os.RemoveAll.
+func RemoveAllWithRetry(path string, total time.Duration, remove func(string) error) error {
+	if _, err := os.Stat(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	deadline := time.Now().Add(total)
+	backoff := 100 * time.Millisecond
+	var lastErr error
+	for {
+		if err := remove(path); err == nil {
+			actionlog.Record("file:delete", path, "", nil)
+			return nil
+		} else {
+			lastErr = err
+		}
+		if !time.Now().Before(deadline) {
+			break
+		}
+		time.Sleep(backoff)
+		if backoff < 500*time.Millisecond {
+			backoff *= 2
+		}
+	}
+	actionlog.Record("file:delete", path, "", lastErr)
+	return lastErr
+}

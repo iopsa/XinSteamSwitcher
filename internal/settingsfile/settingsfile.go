@@ -1,0 +1,119 @@
+// Package settingsfile resolves XinSteamSwitcher.settings.json locations without importing platform.
+package settingsfile
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+const (
+	// FileName is the app-wide settings JSON filename.
+	FileName = "XinSteamSwitcher.settings.json"
+	// UserDataDirName is the folder that holds per-user app data.
+	UserDataDirName = "XinSteamSwitcher"
+	// LegacyFileName and LegacyUserDataDirName are the pre-rename (TcNo
+	// Account Switcher) names. They are recognised only so existing data
+	// can be migrated/fallen back to; new writes always use the names above
+	// and legacy data is never deleted automatically.
+	LegacyFileName        = "TcNo-Acc-Switcher.settings.json"
+	LegacyUserDataDirName = "TcNo Account Switcher"
+)
+
+// PortableUserDataDir returns {exeDir}/XinSteamSwitcher/.
+func PortableUserDataDir(exeDir string) string {
+	return filepath.Join(filepath.Clean(exeDir), UserDataDirName)
+}
+
+// DefaultUserDataDir returns the default install location (%AppData%/XinSteamSwitcher).
+func DefaultUserDataDir() (string, error) {
+	cfg, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(cfg, UserDataDirName), nil
+}
+
+// LegacyPortableUserDataDir returns {exeDir}/TcNo Account Switcher/ (pre-rename portable folder).
+func LegacyPortableUserDataDir(exeDir string) string {
+	return filepath.Join(filepath.Clean(exeDir), LegacyUserDataDirName)
+}
+
+// LegacyDefaultUserDataDir returns the pre-rename default folder (%AppData%/TcNo Account Switcher).
+func LegacyDefaultUserDataDir() (string, error) {
+	cfg, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(cfg, LegacyUserDataDirName), nil
+}
+
+// DefaultSearchDirs returns the default user data folders checked on launch:
+// new portable, legacy portable, new AppData, legacy AppData.
+func DefaultSearchDirs(exeDir string) []string {
+	dirs := []string{PortableUserDataDir(exeDir), LegacyPortableUserDataDir(exeDir)}
+	if appData, err := DefaultUserDataDir(); err == nil {
+		dirs = append(dirs, appData)
+	}
+	if legacy, err := LegacyDefaultUserDataDir(); err == nil {
+		dirs = append(dirs, legacy)
+	}
+	return dirs
+}
+
+// Discover finds an existing settings file. The new portable folder is
+// checked first, then the legacy portable folder, then new/legacy AppData,
+// then the exe dir (custom). In each folder the new settings filename wins
+// over the legacy one.
+func Discover(exeDir string) (path string, ok bool) {
+	exeDir = filepath.Clean(exeDir)
+	for _, dir := range DefaultSearchDirs(exeDir) {
+		if p, found := fileInDir(dir); found {
+			return p, true
+		}
+	}
+	return fileInDir(exeDir)
+}
+
+func fileInDir(dir string) (string, bool) {
+	for _, name := range []string{FileName, LegacyFileName} {
+		p := filepath.Join(filepath.Clean(dir), name)
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p, true
+		}
+	}
+	return "", false
+}
+
+// IsLegacySettingsPath reports whether path is a pre-rename settings file
+// (legacy filename or inside a legacy user-data folder). Such files are
+// migration sources and must never be deleted automatically.
+func IsLegacySettingsPath(path string) bool {
+	if strings.EqualFold(filepath.Base(path), LegacyFileName) {
+		return true
+	}
+	return strings.EqualFold(filepath.Base(filepath.Dir(path)), LegacyUserDataDirName)
+}
+
+// IsDefaultUserDataDir reports whether dir is a portable or default AppData user data folder, new or legacy.
+func IsDefaultUserDataDir(dir, exeDir string) bool {
+	dir = filepath.Clean(strings.TrimSpace(dir))
+	if dir == "" {
+		return false
+	}
+	if strings.EqualFold(dir, PortableUserDataDir(exeDir)) ||
+		strings.EqualFold(dir, LegacyPortableUserDataDir(exeDir)) {
+		return true
+	}
+	if appData, err := DefaultUserDataDir(); err == nil {
+		if strings.EqualFold(dir, filepath.Clean(appData)) {
+			return true
+		}
+	}
+	if legacy, err := LegacyDefaultUserDataDir(); err == nil {
+		if strings.EqualFold(dir, filepath.Clean(legacy)) {
+			return true
+		}
+	}
+	return false
+}

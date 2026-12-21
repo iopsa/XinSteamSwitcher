@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Near-black canvas before the bundle loads, matching the XSS default
+         theme so startup never flashes white/blue. -->
+    <style>html { background: #0a0a0a; color-scheme: dark; }</style>
+    <title>XinSteamSwitcher</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script src="/boot-watchdog.js"></script>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

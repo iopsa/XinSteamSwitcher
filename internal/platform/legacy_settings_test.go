@@ -1,0 +1,238 @@
+package platform
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestStatsOptOutRoundTrips(t *testing.T) {
+	setTestAppData(t)
+	exeDir := filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(exeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	ResetPathSingletonsForTest(exeDir)
+	settings := defaultSettings()
+	settings.StatsEnabled = false
+	if err := SaveAppSettings(exeDir, settings); err != nil {
+		t.Fatal(err)
+	}
+
+	path, ok := settingsFilePathForTest(exeDir)
+	if !ok {
+		t.Fatal("saved settings file was not found")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(raw, []byte(`"statsEnabled": false`)) {
+		t.Fatalf("explicit stats opt-out was omitted: %s", raw)
+	}
+
+	ResetPathSingletonsForTest(exeDir)
+	loaded, err := LoadAppSettings(exeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.StatsEnabled {
+		t.Fatalf("stats opt-out did not survive reload: enabled=%v", loaded.StatsEnabled)
+	}
+}
+
+func TestLegacyWindowSettingsMigratesStatsSteamOnly(t *testing.T) {
+	setTestAppData(t)
+	exeDir := filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(exeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	userDataDir, err := DefaultUserDataDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(userDataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	legacySettings := []byte(`{
+  "DisabledPlatforms": [],
+  "EnabledBasicPlatforms": ["e"],
+  "CollectStats": false,
+  "ShareAnonymousStats": false
+}`)
+	if err := os.WriteFile(filepath.Join(userDataDir, legacyWindowSettingsFileName), legacySettings, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	legacyCatalog := []byte(`{"Version":"2025-11-09_00","Platforms":{
+  "Epic Games":{"Identifiers":["e","epic"]},
+  "GOG Galaxy":{"Identifiers":["g","gog"]}
+}}`)
+	// Deliberately the literal name, not PlatformsFileName: this is the catalog a
+	// pre-v4 C# install left behind, and that only ever ran on Windows.
+	if err := os.WriteFile(filepath.Join(userDataDir, "Platforms.json"), legacyCatalog, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	previousEmbedded := append([]byte(nil), embeddedPlatformsJSON...)
+	t.Cleanup(func() { SetEmbeddedPlatformsJSON(previousEmbedded) })
+	SetEmbeddedPlatformsJSON([]byte(`{"Version":"4.0.2","Platforms":{"Steam":{"Identifiers":["s","steam","valve"]}}}`))
+
+	ResetPathSingletonsForTest(exeDir)
+	if err := InitDataPaths(exeDir); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := LoadAppSettings(exeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.StatsEnabled {
+		t.Fatalf("legacy stats opt-out was lost: enabled=%v", settings.StatsEnabled)
+	}
+	if len(settings.DisabledPlatforms) != 0 ||
+		len(settings.PlatformOrder) != 1 || settings.PlatformOrder[0] != SteamPlatformName ||
+		len(settings.KnownPlatforms) != 1 || settings.KnownPlatforms[0] != SteamPlatformName {
+		t.Fatalf("legacy platform lists were not forced Steam-only: order=%v disabled=%v known=%v",
+			settings.PlatformOrder, settings.DisabledPlatforms, settings.KnownPlatforms)
+	}
+
+	loadedCatalog, err := LoadPlatformsJSON(exeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names, err := parsePlatformNames(loadedCatalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(names) != 1 || names[0] != SteamPlatformName {
+		t.Fatalf("catalog was not filtered to Steam only: %v", names)
+	}
+	if _, err := os.Stat(filepath.Join(userDataDir, legacyWindowSettingsFileName)); err != nil {
+		t.Fatalf("legacy settings should remain available for rollback: %v", err)
+	}
+}
+
+func TestExistingSettingsTakePrecedenceOverLegacyWindowSettings(t *testing.T) {
+	setTestAppData(t)
+	exeDir := filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(exeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	userDataDir, err := DefaultUserDataDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(userDataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(userDataDir, legacyWindowSettingsFileName), []byte(`{"DisabledPlatforms":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(userDataDir, settingsFileName), []byte(`{
+  "version": 1,
+  "language": "en-US",
+  "disabledPlatforms": ["Steam"],
+  "statsEnabled": false,
+  "statsShare": false
+}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ResetPathSingletonsForTest(exeDir)
+	settings, err := LoadAppSettings(exeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Current settings win over legacy (stats opt-out stands), and their
+	// disabledPlatforms:["Steam"] is normalized away: Steam cannot be disabled.
+	if settings.StatsEnabled {
+		t.Fatalf("legacy settings overwrote current settings: %+v", settings)
+	}
+	if len(settings.DisabledPlatforms) != 0 {
+		t.Fatalf("Steam stayed disabled: %v", settings.DisabledPlatforms)
+	}
+}
+
+func TestInstallerStatsPreferenceIsConsumed(t *testing.T) {
+	setTestAppData(t)
+	exeDir := filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(exeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	userDataDir, err := DefaultUserDataDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(userDataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(userDataDir, "SendAnonymousStats.no")
+	if err := os.WriteFile(marker, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ResetPathSingletonsForTest(exeDir)
+	if err := SaveAppSettings(exeDir, defaultSettings()); err != nil {
+		t.Fatal(err)
+	}
+	if err := InitDataPaths(exeDir); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := LoadAppSettings(exeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.StatsEnabled {
+		t.Fatalf("installer preference applied incorrectly: enabled=%v", settings.StatsEnabled)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("installer marker was not consumed: %v", err)
+	}
+}
+
+func settingsFilePathForTest(exeDir string) (string, bool) {
+	for _, candidate := range append(settingsSearchDirsForTest(exeDir), exeDir) {
+		path := filepath.Join(candidate, settingsFileName)
+		if st, err := os.Stat(path); err == nil && !st.IsDir() {
+			return path, true
+		}
+	}
+	return "", false
+}
+
+func settingsSearchDirsForTest(exeDir string) []string {
+	dirs := []string{PortableUserDataDir(exeDir)}
+	if dir, err := DefaultUserDataDir(); err == nil {
+		dirs = append(dirs, dir)
+	}
+	return dirs
+}
+
+// Settings files written before telemetry removal carry statsShare and
+// crashReportAutoSubmit. They must still load, and the keys must be gone
+// after the next save so nothing can re-enable sending.
+func TestObsoleteTelemetrySettingsKeysAreDropped(t *testing.T) {
+	dir := testExeDirWithPortable(t)
+	path := filepath.Join(PortableUserDataDir(dir), settingsFileName)
+	if err := os.WriteFile(path, []byte(`{"version":1,"language":"en-US","statsShare":true,"crashReportAutoSubmit":true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	loaded, err := LoadAppSettings(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveAppSettings(dir, loaded); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"statsShare", "crashReportAutoSubmit"} {
+		if bytes.Contains(raw, []byte(key)) {
+			t.Fatalf("obsolete telemetry key %q survived a save: %s", key, raw)
+		}
+	}
+}

@@ -1,0 +1,52 @@
+package app
+
+import (
+	"fmt"
+	"strings"
+
+	"XinSteamSwitcher/internal/steam"
+)
+
+// platformCommandAdapter is the Steam command surface the CLI dispatch uses.
+// Steam is the only platform, so there is no generic/basic adapter.
+type platformCommandAdapter interface {
+	AccountRows() ([]ListAccountRow, error)
+	Swap(uniqueID string, personaState int, extraLaunchArgs []string) error
+	Logout() error
+}
+
+type steamCommandAdapter struct {
+	svc *steam.SteamService
+}
+
+func (a steamCommandAdapter) AccountRows() ([]ListAccountRow, error) {
+	accs, err := a.svc.GetSteamAccounts()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ListAccountRow, 0, len(accs))
+	for _, account := range accs {
+		out = append(out, ListAccountRow{
+			UniqueID:     account.SteamID64,
+			DisplayName:  strings.TrimSpace(account.DisplayName),
+			LastLoggedIn: strings.TrimSpace(account.LastLogin),
+		})
+	}
+	return out, nil
+}
+
+func (a steamCommandAdapter) Swap(uniqueID string, personaState int, extraLaunchArgs []string) error {
+	return a.svc.SwapToSteamAccount(uniqueID, personaState, extraLaunchArgs)
+}
+
+func (a steamCommandAdapter) Logout() error {
+	return a.svc.SteamAddNew()
+}
+
+// commandAdapter returns the Steam adapter, rejecting any other platform.
+func (d *Dispatch) commandAdapter(platformKey string) (platformCommandAdapter, error) {
+	if !strings.EqualFold(strings.TrimSpace(platformKey), steam.PlatformKey) {
+		return nil, fmt.Errorf("unsupported platform %q: only Steam is supported", strings.TrimSpace(platformKey))
+	}
+	return steamCommandAdapter{svc: d.SteamSvc}, nil
+}
