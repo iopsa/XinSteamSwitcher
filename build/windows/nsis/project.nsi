@@ -4,10 +4,10 @@
 ;Defaults (override via -D on makensis command line)
 
 !ifndef VERSION
-  !define VERSION "0.1.0.0"
+  !define VERSION "0.1.1.0"
 !endif
 !ifndef DISPLAY_VERSION
-  !define DISPLAY_VERSION "0.1.0"
+  !define DISPLAY_VERSION "0.1.1"
 !endif
 
 !ifndef INSTALLER_7Z

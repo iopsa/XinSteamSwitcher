@@ -52,7 +52,7 @@
 
   function formatAppVersion(version: string): string {
     const trimmed = version.trim();
-    if (!trimmed) return "v0.1.0";
+    if (!trimmed) return "v0.1.1";
     return trimmed.startsWith("v") ? trimmed : `v${trimmed}`;
   }
 
@@ -768,7 +768,7 @@
 </SettingsGroup>
 
 <SettingsGroup title={$t("Settings_Header_Program")}>
-  <SettingsField label={formatAppVersion(currentVersion || "0.1.0")} spread />
+  <SettingsField label={formatAppVersion(currentVersion || "0.1.1")} spread />
 </SettingsGroup>
 
 <style lang="scss">

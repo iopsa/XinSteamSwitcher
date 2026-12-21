@@ -5,7 +5,7 @@
   // Swap this single asset path when the final XSS logo is chosen.
   const APP_LOGO_SRC = "img/XinSteamSwitcher500.webp";
   const APP_NAME = "XinSteamSwitcher";
-  const FALLBACK_VERSION = "0.1.0";
+  const FALLBACK_VERSION = "0.1.1";
 
   let currentVersion = FALLBACK_VERSION;
 
