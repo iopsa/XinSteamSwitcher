@@ -16,7 +16,7 @@
   // target="_blank" on anchors and the navigation guard then refuses them, so
   // an injected link would be silently dead.
   const PASSWORD_HELP_URL =
-    "https://github.com/TCNOco/TcNo-Acc-Switcher/blob/master/docs/steam-guard-passwords-and-factors.md";
+    "https://github.com/iopsa/XinSteamSwitcher/blob/main/docs/steam-guard-passwords-and-factors.md";
 
   function openPasswordHelp(): void {
     void openExternalUrl(PASSWORD_HELP_URL);

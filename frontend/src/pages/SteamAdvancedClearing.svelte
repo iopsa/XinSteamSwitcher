@@ -12,8 +12,8 @@
   import { RunAdvancedClearingAction } from "../../bindings/XinSteamSwitcher/internal/steam/steamservice.js";
   import "../styles/Settings.scss";
 
-  const WIKI_URL =
-    "https://github.com/TCNOCo/TcNo-Acc-Switcher/wiki/Platform:-Steam#steam-cleaning";
+  const CLEANING_DOC_URL =
+    "https://github.com/iopsa/XinSteamSwitcher/blob/main/docs/steam-cleaning.md";
 
   type Row = { actions: string[] };
 
@@ -121,8 +121,8 @@
     logLines = [];
   }
 
-  function onWiki(): void {
-    void openExternalUrl(WIKI_URL);
+  function onCleaningDoc(): void {
+    void openExternalUrl(CLEANING_DOC_URL);
   }
 
   function onClose(): void {
@@ -212,7 +212,7 @@
   </div>
 
   <div class="buttoncol col_close steam-adv-footer">
-    <button type="button" class="fancyLink fancyLinkBtn" on:click={onWiki}>{$t("Button_WikiInfo")}</button>
+    <button type="button" class="fancyLink fancyLinkBtn" on:click={onCleaningDoc}>{$t("Button_MoreInfo")}</button>
     <button type="button" class="btn_close" on:click={onClose}><span>{$t("Button_Close")}</span></button>
   </div>
 </div>

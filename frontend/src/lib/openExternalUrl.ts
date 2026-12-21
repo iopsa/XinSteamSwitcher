@@ -6,10 +6,7 @@ import { offlineMode } from "../stores/offlineMode";
 import { pushToast } from "../stores/toast";
 
 const defaultAllowedHosts = new Set([
-  "crowdin.com",
   "github.com",
-  "ko-fi.com",
-  "patreon.com",
 ]);
 
 export interface OpenExternalUrlOptions {

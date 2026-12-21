@@ -2,12 +2,9 @@
   import { viewportDropdown } from "../lib/actions/viewportDropdown";
   import { DUR, scaleFade } from "../lib/animation";
   import { dropdownDismiss } from "../lib/actions/dropdownDismiss";
-  import { openExternalUrl } from "../lib/openExternalUrl";
   import { t, availableLocales, locale, setUserLanguage } from "../stores/i18n";
   import SettingsGroup from "./settings/SettingsGroup.svelte";
   import SettingsField from "./settings/SettingsField.svelte";
-
-  const CROWDIN_URL = "https://crowdin.com/project/tcno-account-switcher";
 
   let open = false;
 
@@ -23,10 +20,6 @@
     open = false;
   }
 
-  function openHelpTranslate(e: MouseEvent): void {
-    e.preventDefault();
-    void openExternalUrl(CROWDIN_URL);
-  }
 
 </script>
 
@@ -56,9 +49,6 @@
     </div>
   </SettingsField>
 
-  <p class="settings-links">
-    <a class="fancyLink" href={CROWDIN_URL} on:click={openHelpTranslate}>{$t("Settings_HelpTranslate")}</a>
-  </p>
 </SettingsGroup>
 
 <style lang="scss">
