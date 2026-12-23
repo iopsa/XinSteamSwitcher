@@ -60,6 +60,13 @@ type PlatformTagCountInfo struct {
 
 type PlatformService struct {
 	mu sync.RWMutex
+	// backupMu serializes BackupPlatform against RestoreLatestPlatformBackup
+	// for the whole operation. mu alone was released before the archive was
+	// written or extracted, so a backup and a restore (or two of either)
+	// could interleave on the same config/userdata and the same archive
+	// name. Held with TryLock: a second operation is refused, not queued
+	// behind a restore it would then silently undo.
+	backupMu sync.Mutex
 }
 
 func (p *PlatformService) withSettingsRead(fn func(s *AppSettings) error) error {
