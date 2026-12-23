@@ -3,6 +3,7 @@ import {
   ARG_OFFLINE,
   hasLaunchArgFlag,
   normalizeTrayMax,
+  partialBackupWarning,
   withLaunchArgFlag,
 } from "./platformSettingsShared";
 
@@ -46,5 +47,31 @@ describe("normalizeTrayMax", () => {
     expect(normalizeTrayMax(Number.NaN, 7)).toBe(7);
     expect(normalizeTrayMax("", 7)).toBe(7);
     expect(normalizeTrayMax(undefined, 9999)).toBe(365);
+  });
+});
+
+describe("partialBackupWarning", () => {
+  it("is null for a clean backup/restore result", () => {
+    expect(partialBackupWarning({})).toBeNull();
+    expect(partialBackupWarning({ warning: "", skipped: [] })).toBeNull();
+    expect(partialBackupWarning({ warning: "   " })).toBeNull();
+    expect(partialBackupWarning(null)).toBeNull();
+    expect(partialBackupWarning(undefined)).toBeNull();
+  });
+
+  it("carries the backend warning for a partial result", () => {
+    expect(
+      partialBackupWarning({
+        warning: "Partial backup: 2 path(s) were skipped (symlink/junction or unreadable) and are not in the archive.",
+        skipped: ["a", "b"],
+      }),
+    ).toEqual({
+      warning: "Partial backup: 2 path(s) were skipped (symlink/junction or unreadable) and are not in the archive.",
+      skippedCount: 2,
+    });
+  });
+
+  it("still counts as partial when only skipped paths are reported", () => {
+    expect(partialBackupWarning({ skipped: ["a"] })).toEqual({ warning: "", skippedCount: 1 });
   });
 });

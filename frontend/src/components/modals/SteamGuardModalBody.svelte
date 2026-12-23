@@ -23,6 +23,7 @@
 			steamGuardQRFailureMessage,
 			steamCredentialStep,
 			isPendingAccountId,
+			isUnrecoverablePendingStash,
 			steamEnrollmentStep,
 			steamLoginAgainNextStep,
 	    type SteamGuardAccountRef,
@@ -195,6 +196,14 @@
 	let successCountdown = 0;
 	let successTimer: ReturnType<typeof setInterval> | undefined;
 	let enrollmentStatus: SteamEnrollmentStatus | null = null;
+	/**
+	 * The account whose pending enrollment stash cannot be opened, or "" when
+	 * there is none (or it has not been checked). Keyed by account so a stale
+	 * verdict never offers to discard another account's stash.
+	 */
+	let pendingStashUnrecoverableAccount = "";
+	/** Second click of the inline discard confirmation; reset on transition. */
+	let discardStashConfirming = false;
 	let enrollmentRetryAt = 0;
 	let enrollmentStage: "idle" | "checking" | "vault" | "recovery" | "confirmation" | "complete" | "error" = "idle";
 	let vaultStatus: SteamGuardVaultStatus | null = null;
@@ -575,6 +584,7 @@
     state = reduceSteamGuardModal(state, action);
     inlineError = "";
     removeConfirming = false;
+    discardStashConfirming = false;
     if (moveFocus) focusCurrentScreen();
   }
 
@@ -1362,7 +1372,7 @@
 			}
 			await runLoginOnlyPromotion(currentAccount);
 		} catch (error) {
-			failLoginOnlyPromotion(error);
+			failLoginOnlyPromotion(currentAccount, error);
 		} finally {
 			busy = false;
 		}
@@ -1389,11 +1399,12 @@
 	 * route. That route enrolls over a login-only record too, and asking for a
 	 * password beats retrying whatever Steam just refused.
 	 */
-	function failLoginOnlyPromotion(error: unknown): void {
+	function failLoginOnlyPromotion(currentAccount: SteamGuardAccountRef, error: unknown): void {
 		console.error("Steam Guard: login-only account could not be promoted", error);
 		promotingLoginOnly = false;
 		enrollmentStage = "error";
 		authMessage = withFailureReason($t("SteamGuard_Error_PromoteFailed"), error);
+		void refreshPendingStashState(currentAccount);
 	}
 
 	async function startEnrollment(): Promise<void> {
@@ -1418,6 +1429,7 @@
 			console.error("Steam Guard: setup could not be resumed", error);
 			enrollmentStage = "error";
 			authMessage = $t("SteamGuard_Error_SetupResumeFailed");
+			await refreshPendingStashState(currentAccount);
 		} finally {
 			busy = false;
 		}
@@ -1461,6 +1473,61 @@
 		await refreshCapabilityIfRequired(currentAccount, status.capabilityRefreshRequired);
 		if (steamEnrollmentStep(status) === "not-started") showCredentialForm("add_authenticator", currentAccount);
 		else await prepareEnrollment(currentAccount, status);
+	}
+
+	/**
+	 * Asks whether this account's pending enrollment stash can still be
+	 * opened. A stash that cannot be opened blocks resuming and restarting
+	 * alike, so the error screen offers to discard it - but only on a
+	 * definite verdict: a failed check offers nothing, since discarding on
+	 * a guess could destroy the only copy of a pending secret.
+	 */
+	async function refreshPendingStashState(currentAccount: SteamGuardAccountRef): Promise<void> {
+		const check = controller.steamGuardPendingStashState;
+		if (!check || isPendingAccountId(currentAccount.id)) return;
+		try {
+			const stash = await withCapability(currentAccount, (capability) =>
+				check(currentAccount.id, capability));
+			pendingStashUnrecoverableAccount = isUnrecoverablePendingStash(stash)
+				? currentAccount.id
+				: "";
+			if (!pendingStashUnrecoverableAccount) discardStashConfirming = false;
+		} catch (error) {
+			console.error("Steam Guard: pending setup data could not be checked", error);
+			pendingStashUnrecoverableAccount = "";
+			discardStashConfirming = false;
+		}
+	}
+
+	/**
+	 * Deletes the unrecoverable pending stash after the inline confirmation,
+	 * then re-reads its state so the offer disappears only once the backend
+	 * agrees it is gone.
+	 */
+	async function discardPendingStash(): Promise<void> {
+		if (state.screen !== "enrollment" || busy || !controller.discardSteamGuardPendingStash) return;
+		const currentAccount = state.account;
+		if (pendingStashUnrecoverableAccount !== currentAccount.id) return;
+		const discard = controller.discardSteamGuardPendingStash;
+		busy = true;
+		try {
+			await withCapability(currentAccount, (capability) =>
+				discard(currentAccount.id, capability));
+			discardStashConfirming = false;
+			await refreshPendingStashState(currentAccount);
+			if (pendingStashUnrecoverableAccount !== currentAccount.id) {
+				authMessage = $t("SteamGuard_PendingStash_Discarded");
+				announce(authMessage);
+			}
+		} catch (error) {
+			console.error("Steam Guard: pending setup data could not be discarded", error);
+			discardStashConfirming = false;
+			authMessage = withFailureReason($t("SteamGuard_Error_PendingStashDiscardFailed"), error);
+			await refreshPendingStashState(currentAccount);
+		} finally {
+			busy = false;
+			focusCurrentScreen();
+		}
 	}
 
 	async function submitVaultPreparation(): Promise<void> {
@@ -1577,7 +1644,7 @@
 			try {
 				await runLoginOnlyPromotion(currentAccount);
 			} catch (error) {
-				failLoginOnlyPromotion(error);
+				failLoginOnlyPromotion(currentAccount, error);
 			} finally {
 				busy = false;
 			}
@@ -1590,6 +1657,7 @@
 			console.error("Steam Guard: setup could not continue after vault unlock", error);
 			enrollmentStage = "error";
 			authMessage = $t("SteamGuard_Error_SetupContinueFailed");
+			await refreshPendingStashState(currentAccount);
 		} finally {
 			busy = false;
 		}
@@ -1877,6 +1945,7 @@
 				enrollmentStage = "error";
 				authStage = "error";
 				authMessage = $t("SteamGuard_Error_EnrollmentNotStarted");
+				await refreshPendingStashState(currentAccount);
 				return;
 			}
 			announce($t("SteamGuard_LoginAgain_RefreshedAnnounce"));
@@ -3281,6 +3350,23 @@
 			</div>
 		{:else if enrollmentStage === "error" || authStage === "error"}
 			<p class="steam-guard__error" role="alert">{authMessage}</p>
+			{#if state.screen === "enrollment" && pendingStashUnrecoverableAccount === state.account.id && controller.discardSteamGuardPendingStash}
+				<p class="steam-guard__warning" role="alert">{$t("SteamGuard_PendingStash_Unrecoverable")}</p>
+				<!-- Two-step inline rather than a confirm dialog: openConfirm takes
+				     the single modal slot and would tear this modal down mid-flow.
+				     The warning is shown before the destructive click, not after. -->
+				{#if discardStashConfirming}
+					<p class="steam-guard__warning" role="alert">{$t("SteamGuard_PendingStash_DiscardWarning")}</p>
+					<div class="steam-guard__actions steam-guard__actions--end">
+						<button type="button" class="btnicontext modal-danger" aria-busy={busy} disabled={busy} on:click={() => void discardPendingStash()}>{$t("SteamGuard_PendingStash_DiscardConfirm")}</button>
+						<button type="button" class="btnicontext" disabled={busy} on:click={() => (discardStashConfirming = false)}>{$t("SteamGuard_Cancel")}</button>
+					</div>
+				{:else}
+					<div class="steam-guard__actions steam-guard__actions--end">
+						<button type="button" class="btnicontext" disabled={busy} on:click={() => (discardStashConfirming = true)}>{$t("SteamGuard_PendingStash_Discard")}</button>
+					</div>
+				{/if}
+			{/if}
 			<div class="steam-guard__actions steam-guard__actions--end">
 				<button type="button" class="btnicontext modal-primary" disabled={busy} on:click={restartSetup}>{$t("SteamGuard_TryAgain")}</button>
 				<button type="button" class="btnicontext" disabled={busy} on:click={cancelSetup}>{$t("SteamGuard_Back")}</button>

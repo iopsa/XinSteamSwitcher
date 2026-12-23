@@ -1405,6 +1405,14 @@ export const controller: SteamGuardModalController = {
 	showEnrollmentBackupWarning,
 	cancelSteamGuardEnrollment: (accountId, capability) =>
 		SteamGuardService.CancelSteamGuardEnrollment(accountId, capability),
+	steamGuardPendingStashState: (accountId, capability) =>
+		SteamGuardService.SteamGuardPendingStashState(accountId, capability).then((state) => ({
+			exists: state.exists === true,
+			hasPayload: state.hasPayload === true,
+			recoverable: state.recoverable === true,
+		})),
+	discardSteamGuardPendingStash: (accountId, capability) =>
+		SteamGuardService.DiscardSteamGuardPendingStash(accountId, capability),
 	async listAccounts(accountId, capability) {
 		const summaries = await SteamGuardService.ListAccounts(accountId, capability);
 		const [switcherAccounts, enrichment, status] = await Promise.all([

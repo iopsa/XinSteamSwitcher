@@ -6,6 +6,8 @@ const service = vi.hoisted(() => ({
 	Initialize: vi.fn(),
 	SetFeatureEnabled: vi.fn(),
 	ImportMaFiles: vi.fn(),
+	SteamGuardPendingStashState: vi.fn(),
+	DiscardSteamGuardPendingStash: vi.fn(),
 }));
 
 const steamService = vi.hoisted(() => ({
@@ -300,5 +302,27 @@ describe("Steam Guard account picker rows", () => {
 
 		expect(rows.map((row) => row.sessionStatus))
 			.toEqual(["needs-login", "valid", "unknown", "unknown"]);
+	});
+});
+
+describe("pending enrollment stash wiring", () => {
+	it("maps the stash state and passes the discard through with its capability", async () => {
+		service.SteamGuardPendingStashState.mockResolvedValue({
+			exists: true, hasPayload: true, recoverable: false,
+		});
+		service.DiscardSteamGuardPendingStash.mockResolvedValue(undefined);
+
+		await expect(controller.steamGuardPendingStashState?.("76561198000000001", "cap"))
+			.resolves.toEqual({ exists: true, hasPayload: true, recoverable: false });
+		expect(service.SteamGuardPendingStashState).toHaveBeenCalledWith("76561198000000001", "cap");
+
+		await controller.discardSteamGuardPendingStash?.("76561198000000001", "cap");
+		expect(service.DiscardSteamGuardPendingStash).toHaveBeenCalledWith("76561198000000001", "cap");
+	});
+
+	it("reads a missing field as false rather than as a verdict", async () => {
+		service.SteamGuardPendingStashState.mockResolvedValue({});
+		await expect(controller.steamGuardPendingStashState?.("76561198000000001", "cap"))
+			.resolves.toEqual({ exists: false, hasPayload: false, recoverable: false });
 	});
 });
