@@ -414,11 +414,18 @@
   }
 
   .modalFG.modalAbout:not(.modalFG--ready) {
-    width: min(440px, calc(100% - 2rem));
-    height: min(560px, calc(100% - 2rem));
+    width: min(340px, calc(100% - 2rem));
+    height: min(440px, calc(100% - 2rem));
     min-width: 0;
     max-width: none;
     max-height: none;
+  }
+
+  /* The 340px About card is narrower than the generic title reserve allows;
+     its flanks are only the logo and close button, so the title may use more
+     of the bar instead of truncating to "XinSteamSwitcher Infor…". */
+  .modalFG.modalAbout .modal-title-drag {
+    max-width: calc(100% - 110px);
   }
 
   .modalFG.modalFilePicker:not(.modalFG--ready) {

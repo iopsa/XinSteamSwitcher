@@ -49,7 +49,10 @@
 
   .about-info__logo {
     display: block;
-    width: min(200px, 56cqw);
+    /* 95px is 28% of the 340px card; cqw keeps it proportional when a
+       smaller window shrinks the card (the container is narrower than the
+       card by the modal/about padding). */
+    width: min(95px, 36.5cqw);
     height: auto;
     aspect-ratio: 1;
     object-fit: contain;
@@ -58,8 +61,8 @@
   }
 
   .about-info__name {
-    margin: 1.5rem 0 0;
-    font-size: clamp(1.25rem, 9.5cqw, 2.25rem);
+    margin: 1rem 0 0;
+    font-size: clamp(1.1rem, 10.8cqw, 1.75rem);
     font-weight: 700;
     line-height: 1.1;
     white-space: nowrap;
@@ -74,7 +77,7 @@
   }
 
   .about-info__attribution {
-    margin: 2.5rem 0 0;
+    margin: 1.75rem 0 0;
     font-size: 0.75rem;
     color: var(--text-body-muted, inherit);
     opacity: 0.65;
