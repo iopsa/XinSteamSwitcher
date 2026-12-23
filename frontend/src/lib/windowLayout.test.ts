@@ -75,9 +75,9 @@ describe("fixed window layout budget", () => {
     // A 135px floor outgrew the budget on narrow/short windows where the
     // cqw term shrinks; the dvh cap keeps two rows inside the window.
     expect(acclist).not.toContain("max(135px");
-    const caps = acclist.match(/min-height: min\(calc\(\(100cqw - 80px\) \/ 5 \* 1\.08\), calc\(\(100dvh - 180px\) \/ 2\)\)/g);
+    const caps = acclist.match(/min-height: min\(calc\(\(100cqw - 80px\) \/ 5 \* 0\.94\), calc\(\(100dvh - 180px\) \/ 2\)\)/g);
     expect(caps?.length).toBe(3);
-    const twoRowsAt540 = 16 + Math.min(((900 - 80) / 5) * 1.08, (540 - 180) / 2) * 2 + 12 + 16;
+    const twoRowsAt540 = 16 + Math.min(((900 - 80) / 5) * 0.94, (540 - 180) / 2) * 2 + 12 + 16;
     expect(twoRowsAt540).toBeLessThanOrEqual(540 - 32 - 7 - 32 - 65);
   });
 

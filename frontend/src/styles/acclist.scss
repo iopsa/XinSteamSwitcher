@@ -142,10 +142,10 @@
   // they fill their column up to the 175px tile cap (955px grid), and
   // shrink with the window below that; the automatic interface zoom
   // keeps the physical size proportional at every resolution.
-  // The 1.08 card-height factor is budgeted so exactly two rows fit the
-  // 540px window even with the tag filter bar showing: title 32 + tag
-  // bar 28.2 + grid 407.5 (2 rows of ~177 + gap 12 + padding 32) +
-  // action bar 65.3 + frame 7 = 540. Guarded by windowLayout.test.ts.
+  // Tight card C: avatar 70% of the column and a 0.94 height factor, so
+  // the grey tile hugs avatar + names with little empty space while two
+  // rows still fit the 540px window with room to spare. Guarded by
+  // windowLayout.test.ts.
   grid-template-columns: repeat(5, minmax(0, 1fr));
   container-type: inline-size;
   max-width: 955px;
@@ -230,7 +230,7 @@
 
 .placeHolderAcc {
   width: 100%;
-  min-height: min(calc((100cqw - 80px) / 5 * 1.08), calc((100dvh - 180px) / 2));
+  min-height: min(calc((100cqw - 80px) / 5 * 0.94), calc((100dvh - 180px) / 2));
   border: 2px dashed var(--accent-border-strong);
   background: var(--code-background);
 }
@@ -241,7 +241,7 @@
 
 .acc_list_item--skeleton {
   width: 100%;
-  min-height: min(calc((100cqw - 80px) / 5 * 1.08), calc((100dvh - 180px) / 2));
+  min-height: min(calc((100cqw - 80px) / 5 * 0.94), calc((100dvh - 180px) / 2));
   padding: 0.35rem 0.25rem 0.5rem;
   border: 0.1em solid var(--accent-border-strong);
   background: var(--code-background);
@@ -267,7 +267,7 @@
 }
 
 .acc_skeleton_avatar {
-  width: 62%;
+  width: 70%;
   aspect-ratio: 1;
   border-radius: var(--radius-card);
 }
@@ -363,21 +363,21 @@ label.acc {
   width: 100%;
   min-width: 0;
   max-width: none;
-  min-height: min(calc((100cqw - 80px) / 5 * 1.08), calc((100dvh - 180px) / 2));
+  min-height: min(calc((100cqw - 80px) / 5 * 0.94), calc((100dvh - 180px) / 2));
   box-sizing: border-box;
   // The budget height is a cap, not just a floor: tags/note/stats/last-used
   // rows used to grow the card past it, so two rows only fit when every
   // card was at minimum content. Extra rows clip inside the card (the full
   // text stays in the a11y description/tooltips) instead of pushing the
   // second row under the action bar.
-  height: min(calc((100cqw - 80px) / 5 * 1.08), calc((100dvh - 180px) / 2));
-  max-height: min(calc((100cqw - 80px) / 5 * 1.08), calc((100dvh - 180px) / 2));
+  height: min(calc((100cqw - 80px) / 5 * 0.94), calc((100dvh - 180px) / 2));
+  max-height: min(calc((100cqw - 80px) / 5 * 0.94), calc((100dvh - 180px) / 2));
   overflow: hidden;
   display: flex;
   flex-direction: column;
   align-items: center;
   margin: -2px;
-  padding: 0.5em;
+  padding: 0.35em;
   border-width: 2px;
   border-style: solid;
   border-color: transparent;
@@ -417,7 +417,7 @@ label.acc {
   > img {
     -webkit-user-drag: none;
     display: inline-block;
-    width: 62%;
+    width: 70%;
     aspect-ratio: 1;
     height: auto;
     flex: 0 1 auto;
@@ -431,11 +431,11 @@ label.acc {
   .steam-acc-avatar-wrap {
     position: relative;
     display: inline-block;
-    width: 62%;
+    width: 70%;
     aspect-ratio: 1;
     flex: 0 1 auto;
     min-height: 0;
-    margin-bottom: 0.75em;
+    margin-bottom: 0.45em;
     vertical-align: top;
   }
 
