@@ -108,7 +108,7 @@ func (p *PlatformService) BackupPlatform(platformKey string, everything bool) (B
 	if err != nil {
 		return BackupResult{}, err
 	}
-	if err := os.MkdirAll(backupDir, 0o755); err != nil {
+	if err := os.MkdirAll(backupDir, 0o700); err != nil {
 		return BackupResult{}, err
 	}
 	now := time.Now()
@@ -153,7 +153,7 @@ func (p *PlatformService) OpenPlatformBackupFolder(platformKey string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(backupDir, 0o755); err != nil {
+	if err := os.MkdirAll(backupDir, 0o700); err != nil {
 		return err
 	}
 	return OpenPathInFileManager(backupDir)
@@ -163,6 +163,9 @@ func (p *PlatformService) OpenPlatformBackupFolder(platformKey string) error {
 // would restore, so the UI can ask for confirmation naming that exact file
 // instead of overwriting config/userdata sight unseen.
 func (p *PlatformService) LatestPlatformBackupArchive(platformKey string) (string, error) {
+	if err := security.RequireUnlocked(); err != nil {
+		return "", err
+	}
 	platformKey = SteamPlatformName
 	p.mu.Lock()
 	_, err := p.loadDescriptorUnlocked(platformKey)
@@ -265,6 +268,11 @@ func (p *PlatformService) RestoreLatestPlatformBackup(platformKey string) (Backu
 		return BackupResult{}, fmt.Errorf("restore failed and was rolled back from %s: %w", safetyArchive, err)
 	}
 
+	// Safety archives are full config/userdata snapshots; keeping every
+	// one forever grows without bound and multiplies copies of sensitive
+	// files. Keep the newest few, including the one just written.
+	pruneSafetyBackups(backupDir, safeBackupPlatformName(platformKey), safetyBackupRetention)
+
 	return BackupResult{
 		ArchivePath:      archive,
 		Files:            files,
@@ -272,6 +280,38 @@ func (p *PlatformService) RestoreLatestPlatformBackup(platformKey string) (Backu
 		RestoredFrom:     archive,
 		SafetyBackupPath: safetyArchive,
 	}, nil
+}
+
+const safetyBackupRetention = 3
+
+// pruneSafetyBackups deletes all but the newest keep SafetyBackup archives
+// for the platform. Best effort: a file that cannot be removed is left.
+func pruneSafetyBackups(backupDir, safePlatform string, keep int) {
+	entries, err := os.ReadDir(backupDir)
+	if err != nil {
+		return
+	}
+	prefix := "SafetyBackup_" + safePlatform + "_"
+	type candidate struct {
+		path string
+		mod  time.Time
+	}
+	var candidates []candidate
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasPrefix(entry.Name(), prefix) ||
+			!strings.HasSuffix(strings.ToLower(entry.Name()), ".zip") {
+			continue
+		}
+		fi, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		candidates = append(candidates, candidate{filepath.Join(backupDir, entry.Name()), fi.ModTime()})
+	}
+	sort.Slice(candidates, func(i, j int) bool { return candidates[i].mod.After(candidates[j].mod) })
+	for _, c := range candidates[min(keep, len(candidates)):] {
+		_ = os.Remove(c.path)
+	}
 }
 
 func resolveBackupMappings(d Descriptor, ctx PathTokenContext) ([]backupMapping, error) {
@@ -337,6 +377,9 @@ func sanitizeBackupRelativePath(rel, sourcePath string) (string, error) {
 	if filepath.IsAbs(rel) {
 		return "", fmt.Errorf("backup relative path must not be absolute: %s", rel)
 	}
+	if err := validateArchiveComponents(filepath.ToSlash(rel)); err != nil {
+		return "", err
+	}
 	rel = filepath.Clean(filepath.FromSlash(rel))
 	if rel == "." || strings.HasPrefix(rel, "..") || strings.Contains(rel, ":") {
 		return "", fmt.Errorf("unsafe backup relative path: %s", rel)
@@ -395,7 +438,9 @@ func writeBackupArchiveMode(archivePath string, mappings []backupMapping, includ
 	// matches, then renamed: a concurrent reader cannot pick a partial
 	// archive, and a failed backup leaves the previous latest untouched.
 	tmpPath := fmt.Sprintf("%s.tmp-%d", archivePath, time.Now().UnixNano())
-	f, err := os.Create(tmpPath)
+	// 0o600 + DACL hardening: a backup holds Steam config/userdata, and
+	// Unix modes alone do not restrict anything on Windows.
+	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -492,6 +537,7 @@ func writeBackupArchiveMode(archivePath string, mappings []backupMapping, includ
 		return 0, 0, err
 	}
 	complete = true
+	_ = hardenPrivatePath(archivePath)
 	return files, bytesWritten, nil
 }
 
@@ -576,6 +622,9 @@ func addFileToZip(zw *zip.Writer, srcPath, archivePath string) (int64, error) {
 	archivePath = filepath.ToSlash(filepath.Clean(archivePath))
 	if strings.HasPrefix(archivePath, "/") || strings.HasPrefix(archivePath, "../") || archivePath == "." {
 		return 0, fmt.Errorf("unsafe archive entry path: %s", archivePath)
+	}
+	if err := validateArchiveComponents(archivePath); err != nil {
+		return 0, err
 	}
 	info, err := os.Stat(srcPath)
 	if err != nil {
@@ -692,6 +741,7 @@ func extractZipSafely(zipPath, destDir string) (int, int64, error) {
 		// Duplicate entries (case-insensitive, like the Windows target)
 		// would let a later entry silently replace an earlier one.
 		key := strings.ToLower(filepath.Clean(filepath.FromSlash(f.Name)))
+		key = strings.TrimRight(key, ". ")
 		if _, dup := seen[key]; dup {
 			return 0, 0, fmt.Errorf("archive contains duplicate entry: %s", f.Name)
 		}
@@ -700,14 +750,14 @@ func extractZipSafely(zipPath, destDir string) (int, int64, error) {
 		if err != nil {
 			return 0, 0, err
 		}
-		if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(outPath), 0o700); err != nil {
 			return 0, 0, err
 		}
 		rc, err := f.Open()
 		if err != nil {
 			return 0, 0, err
 		}
-		out, err := os.Create(outPath)
+		out, err := os.OpenFile(outPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 		if err != nil {
 			_ = rc.Close()
 			return 0, 0, err
@@ -729,8 +779,50 @@ func extractZipSafely(zipPath, destDir string) (int, int64, error) {
 	return files, bytesWritten, nil
 }
 
+// validateArchiveComponents rejects path components Windows would
+// silently rewrite: trailing dots/spaces are stripped by Win32, so
+// "config.vdf." and "config.vdf" are the same file there while looking
+// distinct to the duplicate-entry check, and "foo./../bar" traverses
+// differently than it reads. Reserved device names (CON, NUL, COM1...)
+// likewise do not name regular files on Windows.
+func validateArchiveComponents(slashPath string) error {
+	if strings.Contains(slashPath, `\`) {
+		// Zip entries use forward slashes; a backslash is a separator
+		// only on Windows, where it would bypass the checks below.
+		return fmt.Errorf("archive entry %q contains a backslash", slashPath)
+	}
+	for _, comp := range strings.Split(slashPath, "/") {
+		if comp == "" || comp == "." || comp == ".." {
+			return fmt.Errorf("unsafe archive entry component %q in %q", comp, slashPath)
+		}
+		if strings.HasSuffix(comp, ".") || strings.HasSuffix(comp, " ") {
+			return fmt.Errorf("archive entry component %q ends with a dot or space, which Windows strips", comp)
+		}
+		if strings.Contains(comp, ":") {
+			return fmt.Errorf("archive entry component %q contains a colon (alternate data stream)", comp)
+		}
+		stem := comp
+		if dot := strings.Index(comp, "."); dot >= 0 {
+			stem = comp[:dot]
+		}
+		switch strings.ToUpper(stem) {
+		case "CON", "PRN", "AUX", "NUL",
+			"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+			"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+			return fmt.Errorf("archive entry component %q is a reserved Windows device name", comp)
+		}
+	}
+	return nil
+}
+
 func safeJoinZipPath(baseDir, archiveName string) (string, error) {
-	archiveName = filepath.FromSlash(strings.TrimSpace(archiveName))
+	// No TrimSpace: a trailing space is exactly the Windows aliasing
+	// validateArchiveComponents exists to reject.
+	raw := archiveName
+	if err := validateArchiveComponents(raw); err != nil {
+		return "", err
+	}
+	archiveName = filepath.FromSlash(raw)
 	if archiveName == "" {
 		return "", errors.New("empty archive entry")
 	}
@@ -786,10 +878,15 @@ func restoreExtractedBackup(restoreRoot string, mappings []backupMapping, includ
 			if err := os.MkdirAll(filepath.Dir(m.sourcePath), 0o755); err != nil {
 				return err
 			}
-			if err := fsutil.WriteFileAtomic(m.sourcePath, data, 0o644); err != nil {
+			if err := fsutil.WriteFileAtomic(m.sourcePath, data, 0o600); err != nil {
 				return err
 			}
 			applied++
+			if guard != nil {
+				if err := guard(); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		extracted := map[string]struct{}{}
@@ -814,6 +911,15 @@ func restoreExtractedBackup(restoreRoot string, mappings []backupMapping, includ
 			return err
 		}
 		applied += len(extracted)
+		// Re-check before the destructive prune, and again after the
+		// mapping (below): checking only before each mapping left the
+		// last mapping - often the largest - unguarded while it copied
+		// and deleted, so Steam starting then was never noticed.
+		if guard != nil {
+			if err := guard(); err != nil {
+				return err
+			}
+		}
 		if _, err := os.Stat(m.sourcePath); err != nil {
 			continue
 		}
@@ -842,6 +948,11 @@ func restoreExtractedBackup(restoreRoot string, mappings []backupMapping, includ
 		}
 		for _, path := range stale {
 			if err := os.Remove(path); err != nil {
+				return err
+			}
+		}
+		if guard != nil {
+			if err := guard(); err != nil {
 				return err
 			}
 		}

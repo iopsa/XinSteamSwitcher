@@ -66,6 +66,9 @@ func StartGUIServer(handler func(argv []string)) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
+	if _, err := loadOrCreateSecret(); err != nil {
+		return nil, fmt.Errorf("ipc secret: %w", err)
+	}
 	_ = os.Remove(path)
 	l, err := net.Listen("unix", path)
 	if err != nil {

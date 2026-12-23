@@ -140,11 +140,34 @@ func main() {
 		fmt.Fprintln(os.Stderr, "exe dir:", err)
 		os.Exit(1)
 	}
+
+	// Singleton before InitDataPaths on the GUI/headless path: a second
+	// launch used to run the full data-path initialisation first -
+	// legacy migrations, installer-marker consumption, settings saves,
+	// vault transient cleanup - racing the running instance it was about
+	// to forward its argv to and exit. Classifying the launch needs only
+	// a catalog-free parse (Steam aliases are built in); the full parse
+	// with the platform index still happens below. List commands and the
+	// legacy-cleanup helper must run alongside a GUI, so they keep the
+	// old order, as does argv the early parse cannot classify (a custom
+	// catalog alias), which the full parse then resolves.
+	early, earlyErr := cli.Parse(os.Args[1:], nil)
+	needsSingleton := earlyErr == nil && !early.IsListCommand() &&
+		early.Kind != cli.KindCleanLegacyInstall && early.Kind != cli.KindHelp && !early.Help
+	if needsSingleton {
+		acquireSingletonOrForward(early)
+	}
+
 	if err := platform.InitDataPaths(exeDir); err != nil {
 		fmt.Fprintln(os.Stderr, "init data paths:", err)
 		os.Exit(1)
 	}
-	security.CleanupTransientState()
+	if needsSingleton {
+		// Only the singleton holder may clear vault staging/tmp: a list
+		// command or second launch doing it deletes the running GUI's
+		// in-flight state.
+		security.CleanupTransientState()
+	}
 
 	idx, idxErr := cli.LoadPlatformIndex()
 	idxPtr := idx
@@ -200,38 +223,12 @@ func main() {
 		os.Exit(legacyinstall.RunCleanupCommand(exeDir))
 	}
 
-	// Before anything can ask whether this process is the helper, and before the
-	// breakaway, which must not move a helper that is already outside the tree.
-	if parsed.GameModeSwitch {
-		steam.MarkSwitchHelper()
+	if !needsSingleton {
+		// Fallback for argv the early parse could not classify; list and
+		// clean-legacy commands already exited above.
+		acquireSingletonOrForward(parsed)
+		security.CleanupTransientState()
 	}
-
-	// Before the singleton, because the replacement needs to be the one holding
-	// it, and after the CLI commands above, which are short-lived and never
-	// close Steam.
-	if brokeAway, berr := steam.BreakAwayFromSteamLaunch(); brokeAway {
-		os.Exit(0)
-	} else if berr != nil {
-		slog.Warn("still inside Steam's process tree; closing Steam will close the switcher with it", "err", berr)
-	}
-
-	releaseSingleton, running, err := winutil.TryAcquireSingleton()
-	if err != nil {
-		// No console is attached on the GUI path, so slog is the only way these
-		// two reach the user at all: they are the "it just does not start" and
-		// "it vanished" reports, and both used to exit without a trace.
-		slog.Error("startup aborted: could not acquire the single-instance lock", "err", err)
-		os.Exit(1)
-	}
-	if running {
-		if ferr := ipc.ForwardArgs(os.Args[1:]); ferr != nil {
-			slog.Error("another instance is running and forwarding the command to it failed", "err", ferr)
-			os.Exit(1)
-		}
-		os.Exit(0)
-	}
-	defer releaseSingleton()
-	winutil.RegisterSingletonReleaser(releaseSingleton)
 
 	// "Always run as admin" hands over to an elevated copy here, after the
 	// single-instance check, so a launch that only forwards a command to a
@@ -280,6 +277,44 @@ func main() {
 		TrayIconPNG:     trayIconPNG,
 		AppIconPNG:      trayIconPNG,
 	})
+}
+
+// acquireSingletonOrForward takes the single-instance lock, or forwards
+// argv to the running instance and exits. It never returns without the
+// lock held; the release is registered for restart handoffs and process
+// exit (the OS releases the mutex/flock either way).
+func acquireSingletonOrForward(parsed cli.Parsed) {
+	// Before anything can ask whether this process is the helper, and before the
+	// breakaway, which must not move a helper that is already outside the tree.
+	if parsed.GameModeSwitch {
+		steam.MarkSwitchHelper()
+	}
+
+	// Before the singleton, because the replacement needs to be the one holding
+	// it, and after the CLI commands above, which are short-lived and never
+	// close Steam.
+	if brokeAway, berr := steam.BreakAwayFromSteamLaunch(); brokeAway {
+		os.Exit(0)
+	} else if berr != nil {
+		slog.Warn("still inside Steam's process tree; closing Steam will close the switcher with it", "err", berr)
+	}
+
+	releaseSingleton, running, err := winutil.TryAcquireSingleton()
+	if err != nil {
+		// No console is attached on the GUI path, so slog is the only way these
+		// two reach the user at all: they are the "it just does not start" and
+		// "it vanished" reports, and both used to exit without a trace.
+		slog.Error("startup aborted: could not acquire the single-instance lock", "err", err)
+		os.Exit(1)
+	}
+	if running {
+		if ferr := ipc.ForwardArgs(os.Args[1:]); ferr != nil {
+			slog.Error("another instance is running and forwarding the command to it failed", "err", ferr)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	winutil.RegisterSingletonReleaser(releaseSingleton)
 }
 
 func serviceList() []application.Service {

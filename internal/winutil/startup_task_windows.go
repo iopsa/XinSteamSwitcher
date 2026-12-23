@@ -73,16 +73,13 @@ func SetStartupTrayTask(exePath string, enabled bool) error {
 	}
 	taskName := startupTrayTaskName(name)
 	legacyName := legacyStartupTaskFolder + strings.TrimPrefix(taskName, startupTaskFolder)
-	if _, err := runSchtasks("/Delete", "/TN", legacyName, "/F"); err != nil && !isTaskNotFound(err) {
+	if err := deleteStartupTask(legacyName); err != nil {
 		// Unelevated runs cannot delete it; the next elevated start retries.
 		_ = err
 	}
 
 	if !enabled {
-		if _, err := runSchtasks("/Delete", "/TN", taskName, "/F"); err != nil && !isTaskNotFound(err) {
-			return err
-		}
-		return nil
+		return deleteStartupTask(taskName)
 	}
 
 	exePath = filepath.Clean(strings.TrimSpace(exePath))
@@ -265,15 +262,42 @@ func decodeSchtasksOutput(b []byte) string {
 	return string(utf16.Decode(units))
 }
 
-// isTaskNotFound distinguishes "there is no such task" - the expected answer when
-// querying or removing a task that was never registered - from a real failure.
+// deleteStartupTask removes a task, treating "never registered" as
+// success. Existence is checked against the task file first, which does
+// not depend on the Windows display language; the schtasks message match
+// remains only as a fallback for when the file check is inconclusive
+// (e.g. the Tasks folder is not readable unelevated).
+func deleteStartupTask(taskName string) error {
+	if path := taskFilePathFor(os.Getenv("SystemRoot"), taskName); path != "" {
+		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+	}
+	if _, err := runSchtasks("/Delete", "/TN", taskName, "/F"); err != nil && !isTaskNotFound(err) {
+		// The delete may have raced another removal; re-check the file.
+		if path := taskFilePathFor(os.Getenv("SystemRoot"), taskName); path != "" {
+			if _, statErr := os.Stat(path); errors.Is(statErr, os.ErrNotExist) {
+				return nil
+			}
+		}
+		return err
+	}
+	return nil
+}
+
+// isTaskNotFound is the fallback distinction between "there is no such
+// task" and a real failure, for when the task-file check cannot answer.
+// The HRESULTs are language-independent; the phrases are English-only and
+// must not be the primary test.
 func isTaskNotFound(err error) bool {
 	var se *schtasksError
 	if !errors.As(err, &se) {
 		return false
 	}
 	s := strings.ToLower(se.output)
-	return strings.Contains(s, "cannot find the file specified") ||
+	return strings.Contains(s, "0x80070002") ||
+		strings.Contains(s, "0x80070003") ||
+		strings.Contains(s, "cannot find the file specified") ||
 		strings.Contains(s, "does not exist") ||
 		strings.Contains(s, "cannot find the path specified")
 }

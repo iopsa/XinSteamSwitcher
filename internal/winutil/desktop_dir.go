@@ -7,10 +7,36 @@ import (
 	"strings"
 )
 
-// DesktopSearchDirs returns the user's candidate Desktop directories, most likely first.
-// OneDrive's Known Folder Move relocates the Desktop to %UserProfile%\OneDrive\Desktop and removes
-// the original, so both have to be considered on any given machine.
+// DesktopSearchDirs returns the user's candidate Desktop directories, most
+// likely first: the real Known Folder location on Windows, then the
+// historical guesses, which are still searched so shortcuts written by
+// older builds (or left by a since-undone redirection) are found and
+// removed instead of duplicated.
 func DesktopSearchDirs() []string {
+	seen := make(map[string]struct{})
+	var out []string
+	add := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return
+		}
+		key := strings.ToLower(filepath.Clean(p))
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		out = append(out, p)
+	}
+	if known, ok := knownDesktopDir(); ok {
+		add(known)
+	}
+	for _, dir := range guessedDesktopDirs() {
+		add(dir)
+	}
+	return out
+}
+
+func guessedDesktopDirs() []string {
 	home, err := os.UserHomeDir()
 	if err != nil || strings.TrimSpace(home) == "" {
 		return nil

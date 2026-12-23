@@ -28,18 +28,27 @@ const (
 
 // ForwardArgs connects to the running instance and forwards raw command-line args.
 func ForwardArgs(argv []string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	conn, err := winio.DialPipeContext(ctx, PipePath)
-	if err != nil {
-		// The running GUI may predate the rename and listen on the legacy pipe.
-		conn, err = winio.DialPipeContext(ctx, LegacyPipePath)
+	var lastErr error
+	// The running GUI may predate the rename and listen on the legacy
+	// pipe. A handshake failure on one pipe (squatter, old build) is
+	// safe to retry on the other: argv is only sent after the server
+	// proves it holds the per-user secret.
+	for _, path := range []string{PipePath, LegacyPipePath} {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		conn, err := winio.DialPipeContext(ctx, path)
+		cancel()
+		if err != nil {
+			lastErr = fmt.Errorf("pipe dial: %w", err)
+			continue
+		}
+		err = writeEnvelope(conn, argv)
+		_ = conn.Close()
+		if err == nil {
+			return nil
+		}
+		lastErr = err
 	}
-	if err != nil {
-		return fmt.Errorf("pipe dial: %w", err)
-	}
-	defer conn.Close()
-	return writeEnvelope(conn, argv)
+	return lastErr
 }
 
 // StartGUIServer listens for forwarded argv until the returned stop is
@@ -50,6 +59,9 @@ func StartGUIServer(handler func(argv []string)) (func(), error) {
 	// could connect and feed the GUI arbitrary argv (account switches
 	// included). A second launch by the same user, elevated or not,
 	// still matches the owner ACE.
+	if _, err := loadOrCreateSecret(); err != nil {
+		return nil, fmt.Errorf("ipc secret: %w", err)
+	}
 	cfg := &winio.PipeConfig{
 		SecurityDescriptor: "D:P(A;;GA;;;OW)(A;;GA;;;SY)",
 		InputBufferSize:    maxMessageBytes,

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"XinSteamSwitcher/internal/settingsfile"
 )
@@ -285,5 +286,89 @@ func TestAutostartSettingNotSavedWhenRegistrationFails(t *testing.T) {
 	}
 	if s.StartTrayWithWindows {
 		t.Fatal("setting saved despite failed autostart registration")
+	}
+}
+
+// Windows strips trailing dots/spaces, so these entries would alias or
+// traverse differently on the restore target than they read in the zip.
+func TestSafeJoinZipPathRejectsWindowsAliasing(t *testing.T) {
+	base := t.TempDir()
+	for _, name := range []string{
+		"config/config.vdf.",
+		"config/config.vdf ",
+		"foo./../evil.txt",
+		"CON.txt",
+		"config/NUL",
+		`config\..\evil.txt`,
+		"config/file.txt:ads",
+		"../evil.txt",
+		"/abs.txt",
+	} {
+		if _, err := safeJoinZipPath(base, name); err == nil {
+			t.Errorf("safeJoinZipPath(%q) accepted", name)
+		}
+	}
+	if _, err := safeJoinZipPath(base, "config/config.vdf"); err != nil {
+		t.Errorf("normal entry rejected: %v", err)
+	}
+}
+
+func TestPruneSafetyBackupsKeepsNewest(t *testing.T) {
+	dir := t.TempDir()
+	names := []string{
+		"SafetyBackup_Steam_2026-01-01_00-00-00_1.zip",
+		"SafetyBackup_Steam_2026-01-02_00-00-00_2.zip",
+		"SafetyBackup_Steam_2026-01-03_00-00-00_3.zip",
+		"SafetyBackup_Steam_2026-01-04_00-00-00_4.zip",
+		"Backup_Steam_2026-01-01_00-00-00_1.zip",
+	}
+	for i, name := range names {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ts := int64(1700000000 + i*100)
+		if err := os.Chtimes(path, time.Unix(ts, 0), time.Unix(ts, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pruneSafetyBackups(dir, "Steam", 2)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 3 { // 2 safety + the regular backup, untouched
+		t.Fatalf("remaining = %v, want 2 safety + 1 regular", entries)
+	}
+	if _, err := os.Stat(filepath.Join(dir, names[0])); !os.IsNotExist(err) {
+		t.Fatal("oldest safety backup not pruned")
+	}
+}
+
+// The Steam-running guard must be re-checked after the last mapping, not
+// only before each one.
+func TestRestoreGuardCheckedAfterLastMapping(t *testing.T) {
+	restoreRoot := t.TempDir()
+	target := filepath.Join(t.TempDir(), "config")
+	if err := os.MkdirAll(filepath.Join(restoreRoot, "config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(restoreRoot, "config", "a.vdf"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	guard := func() error {
+		calls++
+		if calls > 1 {
+			return ErrSteamRunningForRestore
+		}
+		return nil
+	}
+	mappings := []backupMapping{{sourcePath: target, archiveRel: "config"}}
+	if err := restoreExtractedBackup(restoreRoot, mappings, nil, nil, true, guard); !errors.Is(err, ErrSteamRunningForRestore) {
+		t.Fatalf("guard after last mapping: err = %v", err)
+	}
+	if calls < 2 {
+		t.Fatalf("guard called %d times, want re-checks during/after mapping", calls)
 	}
 }

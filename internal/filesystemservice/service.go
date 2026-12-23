@@ -2,6 +2,8 @@ package filesystemservice
 
 import (
 	"os"
+
+	"XinSteamSwitcher/internal/security"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -37,6 +39,12 @@ const (
 )
 
 func (f *Service) StatPath(raw string) PathStat {
+	// App-lock gate: the picker must not become a filesystem oracle
+	// (existence/type of arbitrary paths) while locked. The signature
+	// has no error, so locked reads as "does not exist".
+	if err := security.RequireUnlocked(); err != nil {
+		return PathStat{}
+	}
 	p := strings.TrimSpace(raw)
 	if p == "" {
 		return PathStat{}
@@ -64,6 +72,9 @@ func (f *Service) StatPath(raw string) PathStat {
 
 // ListRoots returns every drive, followed by the user's own folders.
 func (f *Service) ListRoots() ([]FsRoot, error) {
+	if err := security.RequireUnlocked(); err != nil {
+		return nil, err
+	}
 	return append(driveRoots(), userFolderRoots()...), nil
 }
 
@@ -93,6 +104,9 @@ func userFolderRoots() []FsRoot {
 }
 
 func (f *Service) ListDir(dirPath string) ([]FsDirEntry, error) {
+	if err := security.RequireUnlocked(); err != nil {
+		return nil, err
+	}
 	dirPath = strings.TrimSpace(dirPath)
 	if dirPath == "" {
 		return nil, os.ErrInvalid
