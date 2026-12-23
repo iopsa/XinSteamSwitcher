@@ -4,11 +4,17 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  width: 100%;
+  align-self: center;
+  width: fit-content;
+  max-width: calc(100% - 2rem);
   height: 3.5em;
   min-height: 3.5em;
-  padding: 0.25em 0.25em;
+  margin: 0.5em auto 14px;
+  padding: 0.35em 0.6em;
   overflow: visible;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--xss-border, var(--border-bar-bg));
+  box-shadow: 0 12px 32px var(--shadow-color-45, rgba(0, 0, 0, 0.45));
   background: var(--footer-bg);
   color: var(--whiteSecondary);
 
@@ -30,7 +36,8 @@
 }
 
 .actionbar__status {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
+  max-width: 22rem;
   min-width: 0;
   text-align: left;
   font-size: 0.88rem;
@@ -64,6 +71,7 @@
     left: 0;
     right: 0;
     height: 2px;
+    border-radius: var(--radius-pill);
     background: linear-gradient(90deg, transparent, var(--accent), transparent);
     background-size: 200% 100%;
     animation: busyBar 1s linear infinite;

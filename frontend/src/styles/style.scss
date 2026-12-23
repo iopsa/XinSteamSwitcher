@@ -9,6 +9,11 @@
 }
 
 :root {
+    /* Radius B (Bulat): cards 24, controls pill, modals 28 */
+    --radius-card: 24px;
+    --radius-pill: 999px;
+    --radius-modal: 28px;
+    --radius-checkbox: 7px;
     font-family: "Montserrat", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     font-size: 12px;
     line-height: 24px;

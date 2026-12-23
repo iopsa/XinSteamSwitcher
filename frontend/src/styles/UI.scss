@@ -74,7 +74,7 @@ button,
   text-align: center;
   background: var(--button-bg);
   border-color: var(--button-bg);
-  border-radius: 0;
+  border-radius: var(--radius-pill);
   border-style: solid;
   border-width: 0.1em;
   box-shadow: none;
@@ -320,7 +320,8 @@ button .caret, .button .caret {
 }
 
 .dropdown-menu {
-  padding: 0.5rem 0;
+  border-radius: var(--radius-card);
+  padding: 0.5rem;
   border-style: solid;
   background: var(--button-bg);
   border-color: var(--button-bg);
@@ -331,6 +332,7 @@ button .caret, .button .caret {
 }
 
 .dropdown-item {
+  border-radius: var(--radius-pill);
   padding: 0.5rem 1rem;
   margin: 0;
   color: var(--whiteSecondary);
@@ -377,7 +379,8 @@ button .caret, .button .caret {
      control instead of growing away from its own centre. */
   transform-origin: top left;
   margin:0;
-  padding: 0;
+  border-radius: var(--radius-card);
+  padding: 0.5rem;
   max-height: 60vh;
   overflow-y: auto;
   /* Never sideways: a long list's vertical scrollbar eats into the width and
@@ -826,4 +829,10 @@ button .caret, .button .caret {
   i {
       font-size: 16px;
   }
+}
+
+/* Radius B: native selects match pill controls */
+select {
+  border-radius: var(--radius-pill);
+  padding: 0.35em 0.9em;
 }

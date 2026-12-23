@@ -51,7 +51,8 @@ textarea {
   -moz-appearance: textfield;
   display: inline-block;
   margin: 0 0 2px 0;
-  padding: 0.5em;
+  padding: 0.5em 1em;
+  border-radius: var(--radius-pill);
   border: 0;
   border-bottom: 2px solid transparent;
   outline: 0;
@@ -60,6 +61,7 @@ textarea {
 }
 
 textarea {
+  border-radius: var(--radius-card);
   border-bottom: 2px solid transparent;
   resize: both;
 }
@@ -172,6 +174,7 @@ input[type="checkbox"] + label {
   height: 20px;
   overflow: hidden;
   cursor: pointer;
+  border-radius: var(--radius-checkbox);
   border: 1px solid var(--form-checkbox-border);
   background: none;
   /* Name the properties; never `all`. The `:focus-visible` rule below draws its

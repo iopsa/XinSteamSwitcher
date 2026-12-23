@@ -340,11 +340,13 @@
     background: var(--modal-bg, var(--mainContentBackground, var(--program-bg)));
     border: var(--modal-frame-border-width, 1px) solid var(--modal-border, var(--border-bar-bg));
     box-shadow: 0 12px 40px var(--shadow-color-45);
+    border-radius: var(--radius-modal);
     overflow: visible;
     box-sizing: border-box;
   }
 
   .modalFG-inner {
+    border-radius: inherit;
     display: flex;
     flex-direction: column;
     flex: 1;
@@ -505,6 +507,7 @@
     justify-content: space-between;
     height: 32px;
     min-height: 32px;
+    border-radius: var(--radius-modal) var(--radius-modal) 0 0;
     background: var(--modal-header-bg, var(--border-bar-bg));
     color: var(--modal-header-fg, var(--whiteSecondary));
     flex-shrink: 0;
