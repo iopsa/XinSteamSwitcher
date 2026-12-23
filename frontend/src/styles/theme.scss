@@ -1,8 +1,6 @@
 /*
-    Dracula Cyan base palette (formerly the default; XSS is the default now)
-
-    Every theme overlay builds on these variables; the XSS overlay restates
-    all of them, and Dracula Cyan remains selectable as its own theme.
+    Base palette. The Dark (default) and Light overlays each restate every
+    variable here, so nothing falls back to these values.
 */
 :root {
     --code: #263440;
@@ -239,7 +237,7 @@
     --role-status-warn: var(--orange, #ffca80);
     --role-status-bad: var(--red, #ff9580);
 
-    /* Ace editor (Dracula-style; ties to main palette where close) */
+    /* Ace editor */
     --ace-editor-bg: #282a36;
     --ace-gutter-fg: rgb(144, 145, 148);
     --ace-step-green: rgb(198, 219, 174);

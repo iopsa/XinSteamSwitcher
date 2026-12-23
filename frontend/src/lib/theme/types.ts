@@ -1,8 +1,7 @@
-export const DEFAULT_THEME_ID = "XSS";
-/** Stored id of the former upstream default (Dracula Cyan). It was also the
- *  value persisted for "never changed", so it cannot be told apart from an
- *  explicit choice: it remaps to XSS, and Dracula Cyan stays selectable
- *  under its own id for anyone who wants it back. */
+export const DEFAULT_THEME_ID = "Dark";
+/** Stored id of the former upstream default. Any stored id that is not a
+ *  current theme (Dark/Light) — including every removed theme — remaps to
+ *  Dark; see normalizeStoredThemeId. */
 export const LEGACY_DEFAULT_THEME_ID = "default";
 export const CUSTOM_THEME_ACCENT_KEY = "custom";
 export const WINDOWS_THEME_ACCENT_KEY = "windows";
@@ -29,7 +28,7 @@ export type ThemeOption = {
 
 export const DEFAULT_THEME_OPTION: ThemeOption = {
   id: DEFAULT_THEME_ID,
-  label: "XSS (Default)",
+  label: "Dark",
   googleFontsCss: null,
   backgroundUrl: null,
   defaultAccentColor: "#fe771e",

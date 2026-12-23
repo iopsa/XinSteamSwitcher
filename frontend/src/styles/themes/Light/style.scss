@@ -1,0 +1,322 @@
+/*
+    Light theme — white counterpart of the Dark identity: white surfaces,
+    near-black lettering, same sharp orange slash (#FE771E). Every base
+    variable from styles/theme.scss is restated here.
+*/
+
+@use "../overlay_surfaces" as overlay;
+
+:root {
+    color-scheme: light;
+
+    /* Identity palette */
+    --xss-bg: #ffffff;
+    --xss-bg-raised: #ffffff;
+    --xss-panel: #f7f7f7;
+    --xss-panel-hover: #efefef;
+    --xss-border: #dcdcdc;
+    --xss-border-strong: #b5b5b5;
+    --xss-text: #171717;
+    --xss-text-secondary: #3d3d3d;
+    --xss-text-muted: #5f5f5f;
+    --xss-orange: #fe771e;
+    --xss-orange-hover: #ff8a3d;
+
+    --accent: var(--xss-orange);
+    --accentHS: 24, 99%;
+    --accentL: 56%;
+    --accentInt: 254, 119, 30;
+    --text-on-bright-bg: #0a0a0a;
+
+    --code: var(--xss-panel);
+    --code-background: var(--xss-bg-raised);
+    --slightly-darker-code-background: #f2f2f2;
+    --darker-code-background: #ececec;
+    --even-darker-code-background: #e4e4e4;
+    --shadow: 0 4px 14px -6px rgba(0, 0, 0, 0.18);
+
+    /* "Black" tokens are surfaces in this theme, never text */
+    --black: #f2f2f2;
+    --blackSecondary: #e8e8e8;
+    --blackTernary: var(--xss-text-muted);
+    --blackLight: hsla(0, 0%, 0%, 0.04);
+
+    --white: var(--xss-text);
+    --whiteSecondary: #000000;
+    --whiteLight: hsla(0, 0%, 0%, 0.05);
+
+    /* Semantic hues, harmonised with the orange but kept distinct */
+    --cyan: #0e7c9c;
+    --cyanSecondary: #0a5a72;
+    --cyanLight: hsla(191, 69%, 67%, 0.12);
+    --green: #1e9e4a;
+    --greenSecondary: #146c33;
+    --greenLight: hsla(135, 62%, 60%, 0.12);
+    --orange: var(--xss-orange);
+    --orangeSecondary: #9a4a00;
+    --orangeLight: hsla(24, 99%, 56%, 0.14);
+    --pink: #d6336c;
+    --pinkSecondary: #a61e4d;
+    --pinkLight: hsla(340, 100%, 78%, 0.12);
+    --purple: #6d4fc2;
+    --purpleSecondary: #4c3485;
+    --purpleLight: hsla(258, 100%, 81%, 0.12);
+    --red: #d92d20;
+    --redSecondary: #912018;
+    --redLight: hsla(5, 100%, 68%, 0.12);
+    --yellow: #b54708;
+    --yellowSecondary: #7a2e0e;
+    --gradientDegree: 135deg;
+    --purple-cyan: linear-gradient(var(--gradientDegree), var(--purple) 0%, var(--cyan) 100%);
+    --yellow-pink: linear-gradient(var(--gradientDegree), var(--yellow) 0%, var(--pink) 100%);
+    --cyan-green: linear-gradient(var(--gradientDegree), var(--cyan) 0%, var(--green) 100%);
+    --pink-purple: linear-gradient(var(--gradientDegree), var(--pink) 0%, var(--purple) 100%);
+    --border-size: 0.1rem;
+
+    --border-bar-bg: #f2f2f2;
+    --border-bar-size: 7px;
+    --program-bg: linear-gradient(90deg, #ffffff, #f7f7f7 100%);
+    --mainContentBackground: var(--xss-bg-raised);
+    --footer-bg: #f7f7f7;
+    --scrollbar-track-bg: #f2f2f2;
+    --scrollbar-thumb-bg: #c4c4c4;
+    --scrollbar-thumb-hover-bg: var(--xss-orange);
+    --button-bg: #f2f2f2;
+    --button-bg-hover: #e8e8e8;
+    --button-active-bg: #dedede;
+    --button-fg: var(--xss-text);
+    --button-border: var(--xss-border);
+    --button-border-hover: var(--xss-border-strong);
+    --tooltip-bg: #171717;
+    --main-padding: 0.75rem;
+    --document-canvas-bg: var(--xss-bg);
+
+    --chrome-bg: #ffffff;
+    --chrome-fg: var(--xss-text);
+    --surface-panel: var(--xss-panel);
+    --surface-panel-bg: var(--xss-panel);
+    --surface-soft: #fafafa;
+    --surface-muted: #f2f2f2;
+    --surface-row-warm: #fdf6ef;
+    --border-mid: var(--xss-border);
+    --border-panel-soft: #e4e4e4;
+    --settings-header-border: var(--xss-border);
+    --shortcut-active-border: var(--xss-orange);
+
+    --pure-black: #000;
+    --shadow-color-heavy: rgba(0, 0, 0, 0.88);
+    --shadow-color-50: rgba(0, 0, 0, 0.55);
+    --shadow-color-45: rgba(0, 0, 0, 0.5);
+    --shadow-color-40: rgba(0, 0, 0, 0.45);
+    --shadow-color-35: rgba(0, 0, 0, 0.4);
+    --shadow-color-30: rgba(0, 0, 0, 0.35);
+    --shadow-color-55-text: rgba(0, 0, 0, 0.55);
+    --shadow-color-60: rgba(0, 0, 0, 0.65);
+    --black-alpha-12: rgba(0, 0, 0, 0.16);
+    --black-alpha-15: rgba(0, 0, 0, 0.2);
+    --backdrop-scrim-55: rgba(0, 0, 0, 0.62);
+    --backdrop-scrim-65: rgba(0, 0, 0, 0.72);
+    --backdrop-dark-25: rgba(0, 0, 0, 0.3);
+    --backdrop-dark-20: rgba(0, 0, 0, 0.24);
+    --backdrop-dark-35: rgba(0, 0, 0, 0.4);
+    --overlay-white-06: rgba(0, 0, 0, 0.04);
+    --overlay-white-08: rgba(0, 0, 0, 0.05);
+    --overlay-white-12: rgba(0, 0, 0, 0.08);
+    --overlay-white-14: rgba(0, 0, 0, 0.1);
+    --overlay-white-15: rgba(0, 0, 0, 0.11);
+    --text-white-40: rgba(23, 23, 23, 0.42);
+    --text-white-50: rgba(23, 23, 23, 0.52);
+    --text-white-60: rgba(23, 23, 23, 0.62);
+    --text-white-65: rgba(23, 23, 23, 0.67);
+    --text-white-70: rgba(23, 23, 23, 0.72);
+    --text-white-88: rgba(23, 23, 23, 0.88);
+    --text-white-90: rgba(23, 23, 23, 0.9);
+    --text-white-92: rgba(23, 23, 23, 0.92);
+    --text-muted-gray: #4a4a4a;
+    --text-subtle-gray: var(--xss-text-muted);
+    --text-dim-gray: #8a8a8a;
+    /* Settings notes/hints are body text: #5f5f5f on white is ~6.4:1. */
+    --text-body-muted: var(--xss-text-muted);
+    --tag-default-bg: #e0e0e0;
+    --surface-glass-06-15: linear-gradient(145deg, rgba(255, 255, 255, 0.7), rgba(0, 0, 0, 0.04));
+    --surface-row-dark: #f7f7f7;
+    --surface-steam-popover: #ffffff;
+    --surface-context-submenu: var(--xss-panel);
+    --surface-context-row: #efefef;
+    --surface-search-result: rgba(255, 255, 255, 0.95);
+
+    --page-surface-tint: var(--xss-bg-raised);
+    --page-surface-strong: color-mix(in srgb, var(--page-surface-tint) 90%, transparent);
+    --page-surface-soft: color-mix(in srgb, var(--page-surface-tint) 64%, transparent);
+    --page-surface-blur: 18px;
+    --page-surface-saturate: 1.05;
+
+    --context-menu-hotkey: #ffe3cc;
+    --form-checkbox-border: #a8a8a8;
+    --input-number-border: #bdbdbd;
+    --preview-control-border: #a8a8a8;
+    --window-close-hover: #c81e1e;
+    --window-control-hover-bg: #efefef;
+    --error-text-soft: #912018;
+    --error-bg-dim: rgba(217, 45, 32, 0.08);
+    --error-bg-hover: rgba(217, 45, 32, 0.14);
+    --error-border-soft: rgba(255, 107, 94, 0.5);
+    --success-solid: #2f9e4f;
+    --error-solid: #e5483a;
+    --success-soft-bg: rgba(47, 158, 79, 0.16);
+    --error-soft-bg: rgba(229, 72, 58, 0.18);
+    --overlay-panel-bg: rgba(255, 255, 255, 0.98);
+    --overlay-scrim-deep: rgba(0, 0, 0, 0.78);
+
+    --greenInt: 87, 217, 119;
+    --orangeInt: 254, 119, 30;
+    --redInt: 255, 107, 94;
+
+    /* Accent-derived steps (follow a user-chosen accent via accent overlay) */
+    --accent-border-deep: hsl(var(--accentHS), 100%, 9%);
+    --accent-text-bright: hsl(var(--accentHS), calc(var(--accentL) + 20%));
+    --accent-border-strong: hsl(var(--accentHS), 90%, 42%);
+    --accent-type-dim: hsl(var(--accentHS), calc(var(--accentL) - 12%));
+    --accent-overlay-border: rgba(var(--accentInt), 0.45);
+    --accent-overlay-border-strong: rgba(var(--accentInt), 0.65);
+    --accent-overlay-hover: rgba(var(--accentInt), 0.9);
+    --accent-line-muted: var(--accent-overlay-border-strong);
+    --accent-fill-very-soft: rgba(var(--accentInt), 0.12);
+    --accent-fill-soft: rgba(var(--accentInt), 0.3);
+    --accent-fill-medium: rgba(var(--accentInt), 0.42);
+    --accent-fill-panel: rgba(var(--accentInt), 0.45);
+    --accent-highlight-row: rgba(var(--accentInt), 0.92);
+    --accent-text-on-selection: rgba(var(--accentInt), 0.95);
+    --accent-text-heading: rgba(var(--accentInt), 0.98);
+    --home-ico-gradient-end: rgba(var(--accentInt), 1);
+
+    /* Toasts and modals: warning amber stays distinct from the orange accent */
+    --notification-main-bg: #ffffff;
+    --notification-info-border: var(--accent);
+    --notification-info-highlight: var(--accent);
+    --notification-success-border: var(--green);
+    --notification-success-highlight: var(--green);
+    --notification-warning-border: #fbbf24;
+    --notification-warning-highlight: #fbbf24;
+    --notification-error-border: var(--red);
+    --notification-error-highlight: var(--red);
+    --notification-border-radius: 6px;
+    --notification-border: var(--xss-border);
+    --notification-message-fg: var(--xss-text);
+    --modal-bg: #ffffff;
+    --modal-border: var(--xss-border);
+    --modal-header-bg: #f7f7f7;
+    --modal-header-fg: var(--xss-text);
+    --modal-scrim: var(--backdrop-scrim-65);
+    --modal-input-bg: #ffffff;
+    --modal-input-border: #c9c9c9;
+    --modal-body-fg: var(--xss-text);
+    --modal-muted-fg: var(--xss-text-muted);
+    --modal-placeholder-fg: #9a9a9a;
+    --overlay-thumb-bg: #f2f2f2;
+    --overlay-thumb-border: #d4d4d4;
+    --overlay-thumb-muted-fg: var(--xss-text-muted);
+    --context-menu-border: var(--xss-border);
+
+    /* Visual role contract */
+    --role-page-bg: var(--program-bg);
+    --role-page-canvas: var(--document-canvas-bg);
+    --role-panel-bg: var(--mainContentBackground);
+    --role-surface-raised-bg: var(--overlay-panel-bg);
+    --role-field-bg: var(--modal-input-bg);
+    --role-field-border: var(--modal-input-border);
+    --role-button-bg: var(--button-bg);
+    --role-button-hover-bg: var(--button-bg-hover);
+    --role-dropdown-bg: var(--surface-context-submenu);
+    --role-dropdown-hover-bg: var(--surface-context-row);
+    --role-tile-bg: var(--surface-search-result);
+    --role-tile-border: var(--xss-border);
+    --role-toast-bg: var(--notification-main-bg);
+    --role-toast-fg: var(--notification-message-fg);
+    --role-modal-bg: var(--modal-bg);
+    --role-modal-fg: var(--modal-body-fg);
+    --role-overlay-bg: var(--overlay-panel-bg);
+    --role-overlay-scrim: var(--overlay-scrim-deep);
+    --role-selected-bg: var(--accent-highlight-row);
+    --role-selected-fg: var(--text-on-bright-bg);
+    --role-disabled-fg: var(--text-white-40);
+    --role-disabled-opacity: 0.5;
+    --role-warning: #fbbf24;
+    --role-error: var(--red);
+    --role-success: var(--green);
+    --role-info: var(--accent);
+    --role-text-muted: var(--xss-text-muted);
+    --role-focus-ring: var(--accent);
+    --role-focus-ring-offset: var(--mainContentBackground);
+    --role-table-bg: var(--role-panel-bg);
+    --role-table-head-bg: #f2f2f2;
+    --role-table-border: var(--xss-border);
+    --role-table-line: #e4e4e4;
+    --role-table-row-hover-bg: rgba(0, 0, 0, 0.04);
+    --role-table-row-alt-bg: transparent;
+    --role-table-radius: 6px;
+    --role-table-shadow: none;
+    --role-table-head-shadow: none;
+    --role-status-good: var(--green);
+    --role-status-warn: #fbbf24;
+    --role-status-bad: var(--red);
+
+    /* Focus rings (normalize.scss defaults are blue) */
+    --focus-ring-color: var(--accent);
+    --focus-ring-offset-color: var(--mainContentBackground);
+
+    /* Steam browser chrome fallbacks */
+    --border: var(--xss-border);
+    --text: var(--xss-text);
+    --text-muted: var(--xss-text-muted);
+    --hover: #efefef;
+    --input-bg: #ffffff;
+    --success: var(--green);
+    --danger: var(--red);
+    --warning: #fbbf24;
+
+    /* Ace editor */
+    --ace-editor-bg: #ffffff;
+    --ace-gutter-fg: #9a9a9a;
+    --ace-step-green: #a7d7a0;
+    --ace-bracket-gold: #d8b13c;
+    --ace-invisible: #c9c9c9;
+    --ace-muted-purple: #b79cff;
+    --ace-orange-constant: var(--xss-orange);
+    --ace-yellow-pale: #ffe9a8;
+    --ace-brown-mid: #c98a5a;
+    --ace-string: #d7f79a;
+    --ace-regexp: #f0c75e;
+    --ace-xml-pe: #6a6a6a;
+    --ace-warning-orange: #ffb86c;
+
+    /* Steam miniprofile glow follows the accent */
+    --miniprofile-radial-glow: rgba(var(--accentInt), 0.4);
+    --miniprofile-radial-fade: rgba(var(--accentInt), 0.07);
+    --miniprofile-linear-top: rgba(var(--accentInt), 0.5);
+    --miniprofile-linear-mid: rgba(var(--accentInt), 0.12);
+    --miniprofile-linear-low: rgba(var(--accentInt), 0.08);
+
+    @include overlay.overlay-root-tokens(
+        $modal-bg: #ffffff,
+        $modal-header-bg: #f7f7f7,
+        $modal-input-bg: #ffffff,
+        $modal-input-border: #c9c9c9,
+        $overlay-thumb-bg: #f2f2f2,
+        $overlay-thumb-border: #d4d4d4,
+        $notification-border-radius: 6px
+    );
+}
+
+/* The slash: a sharp orange edge on the chrome strips, echoing the logo
+   without turning whole surfaces orange. */
+.headerbar {
+    box-shadow: inset 0 -2px 0 var(--xss-orange);
+}
+
+
+.actionbar {
+    box-shadow: inset 0 1px 0 var(--xss-border);
+}
+
+@include overlay.overlay-component-overrides;

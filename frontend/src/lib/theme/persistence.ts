@@ -101,9 +101,9 @@ async function loadStoredThemeId(): Promise<string> {
 /**
  * Maps a stored theme id to the theme that should actually load.
  * "" (fresh install / never changed) and the former upstream default both
- * land on XSS; any other known theme is an explicit choice and is kept.
+ * land on Dark; Light is kept, every removed theme remaps to Dark.
  * `migrated` marks the legacy-default remap, whose stored accent belonged
- * to the old palette and must not override the XSS orange.
+ * to the old palette and must not override the Dark orange.
  */
 export function normalizeStoredThemeId(stored: string): { id: string; migrated: boolean } {
   const id = stored.trim();
@@ -204,7 +204,7 @@ export async function initTheme(): Promise<void> {
   await applyTheme(id);
   if (migrated) {
     // The stored accent was picked against the old default palette; start
-    // XSS on its own orange instead of carrying e.g. cyan over.
+    // Dark on its own orange instead of carrying e.g. cyan over.
     await persistAccentState("", "");
     clearThemeAccentState();
     return;

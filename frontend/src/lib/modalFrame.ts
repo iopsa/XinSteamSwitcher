@@ -185,8 +185,8 @@ export function measureModalNaturalSize(modalFg: HTMLElement): {
   const header = modalFg.querySelector(".modal-headerbar");
 
   if (scroll instanceof HTMLElement) {
-    // offsetHeight ignores margins, and some themed headerbars (Win95,
-    // Steam2003) float in a 2px margin — unmeasured, that left every modal a
+    // offsetHeight ignores margins, and a themed headerbar could float in
+    // a 2px margin — unmeasured, that left every modal a
     // few pixels short and permanently scrolling.
     const headerH = header instanceof HTMLElement
       ? header.offsetHeight + verticalMargins(header)

@@ -1,7 +1,7 @@
-# XSS theme — black/orange identity of XinSteamSwitcher (logo option 4).
+# Light theme — black/orange identity of XinSteamSwitcher (logo option 4).
 # Metadata mirrors DEFAULT_THEME_OPTION in lib/theme/types.ts; the catalog
 # lists the default first from there and loads style.scss from this folder.
-name: XSS
+name: Light
 accent: "#FE771E"
 
 accents:
@@ -11,8 +11,8 @@ accents:
     color: "#FF8A3D"
   - name: Amber
     color: "#FBBF24"
-  - name: White
-    color: "#F5F5F5"
+  - name: Black
+    color: "#171717"
   - name: Green
     color: "#57D977"
   - name: Red

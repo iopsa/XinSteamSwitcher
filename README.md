@@ -26,8 +26,8 @@ Licensed under the **MIT License**. See [LICENSE](LICENSE).
   [Steam Guard backup and security guide](docs/steam-guard.md) before
   enabling it, and keep an offline backup of your vault.
 - Account tags, avatars and miniprofiles, account desktop shortcuts, tray
-  quick-switch, streamer mode, controller navigation, and themes — the
-  default **XSS theme** is black with an orange accent.
+  quick-switch, streamer mode, controller navigation, and dark/light
+  themes — the default **Dark theme** is black with an orange accent.
 - CLI and `xss://` protocol support.
 - Optional Counter-Strike 2 account stats (Steam first, then the opt-in
   Leetify public API).

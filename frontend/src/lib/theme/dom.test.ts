@@ -212,23 +212,23 @@ describe("Windows accent live updates", () => {
   });
 });
 
-describe("stored theme migration to the XSS default", () => {
+describe("stored theme migration to the Dark default", () => {
   beforeEach(() => {
     vi.resetModules();
     installFakeBrowserGlobals();
   });
 
-  it("maps fresh and legacy-default storage to XSS, keeps explicit themes", async () => {
+  it("maps fresh, legacy and removed-theme storage to Dark, keeps Light", async () => {
     const { persistence, types } = await loadThemeModules();
     const { normalizeStoredThemeId } = persistence;
     const { DEFAULT_THEME_ID, LEGACY_DEFAULT_THEME_ID } = types;
 
-    expect(DEFAULT_THEME_ID).toBe("XSS");
-    expect(normalizeStoredThemeId("")).toEqual({ id: "XSS", migrated: false });
-    expect(normalizeStoredThemeId(LEGACY_DEFAULT_THEME_ID)).toEqual({ id: "XSS", migrated: true });
-    expect(normalizeStoredThemeId("Pink")).toEqual({ id: "Pink", migrated: false });
-    expect(normalizeStoredThemeId("Steam2003")).toEqual({ id: "Steam2003", migrated: false });
-    expect(normalizeStoredThemeId("Dracula_Cyan")).toEqual({ id: "Dracula_Cyan", migrated: false });
-    expect(normalizeStoredThemeId("NoSuchTheme")).toEqual({ id: "XSS", migrated: false });
+    expect(DEFAULT_THEME_ID).toBe("Dark");
+    expect(normalizeStoredThemeId("")).toEqual({ id: "Dark", migrated: false });
+    expect(normalizeStoredThemeId(LEGACY_DEFAULT_THEME_ID)).toEqual({ id: "Dark", migrated: true });
+    expect(normalizeStoredThemeId("Light")).toEqual({ id: "Light", migrated: false });
+    expect(normalizeStoredThemeId("XSS")).toEqual({ id: "Dark", migrated: false });
+    expect(normalizeStoredThemeId("Pink")).toEqual({ id: "Dark", migrated: false });
+    expect(normalizeStoredThemeId("NoSuchTheme")).toEqual({ id: "Dark", migrated: false });
   });
 });
