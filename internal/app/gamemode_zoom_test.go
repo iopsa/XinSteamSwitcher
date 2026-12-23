@@ -42,7 +42,7 @@ func (w *scaleStartupWindow) SetZoom(zoom float64) application.Window {
 func TestInitialInterfaceScaleWaitsForRuntime(t *testing.T) {
 	for _, scale := range []float64{0.75, 1, 1.5, 2} {
 		win := &scaleStartupWindow{}
-		registerInitialInterfaceScale(win, scale)
+		registerInitialInterfaceScale(win, func() float64 { return scale })
 		if win.minSizeCalls != 0 || win.zoomCalls != 0 {
 			t.Fatal("startup called window setters before the UI loop could run")
 		}
@@ -65,13 +65,15 @@ func TestMainWindowZoomManualAndAutomatic(t *testing.T) {
 		scale    float64
 		gameMode bool
 		width    int
+		height   int
 		want     float64
 	}{
-		{0, false, 1920, 1}, {0, true, 1280, 1280.0 / gameModeCSSWidth},
-		{0, true, 0, 2}, {0.75, false, 1920, 0.75}, {1.25, true, 1280, 1.25},
+		{0, false, 1920, 1080, 1}, {0, true, 1280, 800, 1280.0 / gameModeCSSWidth},
+		{0, true, 0, 0, 2}, {0.75, false, 3840, 2160, 0.75}, {1.25, true, 1280, 800, 1.25},
+		{1, false, 854, 480, 1},
 	} {
-		if got := mainWindowZoom(tc.scale, tc.gameMode, tc.width); got != tc.want {
-			t.Fatalf("manual=%v handheld=%t width=%d: got %v want %v", tc.scale, tc.gameMode, tc.width, got, tc.want)
+		if got := mainWindowZoom(tc.scale, tc.gameMode, tc.width, tc.height); got != tc.want {
+			t.Fatalf("manual=%v handheld=%t %dx%d: got %v want %v", tc.scale, tc.gameMode, tc.width, tc.height, got, tc.want)
 		}
 	}
 }
@@ -125,6 +127,39 @@ func TestClampedMainWindowMinSize(t *testing.T) {
 			width, height := clampedMainWindowMinSize(tc.zoom, tc.workArea)
 			if width != tc.wantWidth || height != tc.wantHeight {
 				t.Fatalf("min = %dx%d, want %dx%d", width, height, tc.wantWidth, tc.wantHeight)
+			}
+		})
+	}
+}
+
+func TestDesktopAutoZoomAllResolutions(t *testing.T) {
+	// Width/height are effective DIP sizes: physical pixels divided by the
+	// Windows display scaling, as Wails reports them.
+	for _, tc := range []struct {
+		name   string
+		width  int
+		height int
+		want   float64
+	}{
+		{"640x480", 640, 480, 0.75},
+		{"854x480", 854, 480, 0.75},
+		{"1280x720", 1280, 720, 0.75},
+		{"1366x768", 1366, 768, 0.75},
+		{"1600x900", 1600, 900, 0.85},
+		{"1920x1080 100%", 1920, 1080, 1},
+		{"1920x1080 125% (1536x864 DIP)", 1536, 864, 0.8},
+		{"1920x1080 150% (1280x720 DIP)", 1280, 720, 0.75},
+		{"2560x1440 100%", 2560, 1440, 1.35},
+		{"2560x1440 150% (1707x960 DIP)", 1707, 960, 0.9},
+		{"3440x1440 ultrawide", 3440, 1440, 1.35},
+		{"3840x2160 100%", 3840, 2160, 2},
+		{"3840x2160 150% (2560x1440 DIP)", 2560, 1440, 1.35},
+		{"3840x2160 200% (1920x1080 DIP)", 1920, 1080, 1},
+		{"unknown screen", 0, 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := desktopAutoZoom(tc.width, tc.height); got != tc.want {
+				t.Fatalf("desktopAutoZoom(%d,%d) = %v, want %v", tc.width, tc.height, got, tc.want)
 			}
 		})
 	}

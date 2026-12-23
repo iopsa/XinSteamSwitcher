@@ -297,10 +297,11 @@ func RunGUI(params RunGUIParams) {
 		if !platform.InGamescopeSession() {
 			registerWindowPlacement(wailsApp, win, disp.PlatformSvc, platform.SavedWindowPlacement(currentGUISettings(guiSettings)))
 		}
-		interfaceScaleMu.Lock()
-		scale := interfaceScale
-		interfaceScaleMu.Unlock()
-		registerInitialInterfaceScale(win, scale)
+		registerInitialInterfaceScale(win, func() float64 {
+			interfaceScaleMu.Lock()
+			defer interfaceScaleMu.Unlock()
+			return interfaceScale
+		})
 		screenprivacy.Follow(win)
 		registerControllerInputGating(win, params.ControllerInput, visible)
 		win.OnWindowEvent(events.Common.WindowFilesDropped, func(event *application.WindowEvent) {

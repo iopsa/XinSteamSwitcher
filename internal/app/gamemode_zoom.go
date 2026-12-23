@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"log/slog"
 	"math"
 	"sync"
@@ -29,30 +30,59 @@ func gameModeZoom(screenWidth int) float64 {
 
 // SetMinSize dispatches synchronously even before the native window exists.
 // Wait for the runtime so Run can start the UI loop and the window's screen is
-// available for automatic handheld scaling. Reloads must not restore a stale
-// startup preference after the user changes it.
-func registerInitialInterfaceScale(win application.Window, scale float64) {
+// available for automatic scaling. Reloads must not restore a stale startup
+// preference after the user changes it, so the scale is read through the
+// getter every time. Moving the window to a monitor with a different
+// resolution or display scaling re-applies the automatic zoom (and the
+// work-area clamp on the minimum size).
+func registerInitialInterfaceScale(win application.Window, scale func() float64) {
 	var once sync.Once
+	var mu sync.Mutex
+	lastScreen := ""
+	apply := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		key := ""
+		if screen, err := win.GetScreen(); err == nil && screen != nil {
+			key = screen.ID + "/" + itoa(screen.Size.Width) + "x" + itoa(screen.Size.Height)
+		}
+		if key != "" && key == lastScreen {
+			return
+		}
+		lastScreen = key
+		applyInterfaceScale(win, scale())
+	}
 	win.OnWindowEvent(events.Common.WindowRuntimeReady, func(*application.WindowEvent) {
-		once.Do(func() { applyInterfaceScale(win, scale) })
+		once.Do(apply)
+	})
+	win.OnWindowEvent(events.Common.WindowDidMove, func(*application.WindowEvent) {
+		apply()
 	})
 }
 
-// Explicit scale applies to the main window. Automatic keeps handheld scaling.
+func itoa(value int) string {
+	return fmt.Sprintf("%d", value)
+}
+
+// Explicit scale applies to the main window. Automatic adapts to the screen:
+// handheld Game Mode scaling, and on desktop a zoom derived from the
+// effective (DIP) resolution so every display presents roughly a 1080p UI.
 func applyInterfaceScale(win application.Window, scale float64) {
 	if win == nil {
 		return
 	}
 	gameMode := platform.InGamescopeSession()
-	width := 0
+	width, height := 0, 0
 	var workArea application.Rect
 	if screen, err := win.GetScreen(); err == nil && screen != nil {
-		width = screen.Size.Width
+		// Size is in DIP: physical pixels divided by the Windows display
+		// scaling, so 4K at 150% reports 2560x1440 here.
+		width, height = screen.Size.Width, screen.Size.Height
 		workArea = screen.WorkArea
 	} else if scale == 0 && gameMode {
 		slog.Warn("game mode: could not read the screen, scaling to 2x", "err", err)
 	}
-	zoom := mainWindowZoom(scale, gameMode, width)
+	zoom := mainWindowZoom(scale, gameMode, width, height)
 	minWidth, minHeight := clampedMainWindowMinSize(zoom, workArea)
 	win.SetMinSize(minWidth, minHeight)
 	win.SetZoom(zoom)
@@ -73,15 +103,30 @@ func clampedMainWindowMinSize(zoom float64, workArea application.Rect) (int, int
 	return max(width, 1), max(height, 1)
 }
 
-func mainWindowZoom(scale float64, gameMode bool, screenWidth int) float64 {
+func mainWindowZoom(scale float64, gameMode bool, screenWidth, screenHeight int) float64 {
 	if scale != 0 {
 		return scale
 	}
-	if !gameMode {
+	if gameMode {
+		if screenWidth <= 0 {
+			return 2
+		}
+		return gameModeZoom(screenWidth)
+	}
+	return desktopAutoZoom(screenWidth, screenHeight)
+}
+
+// desktopAutoZoom adapts the UI to any desktop resolution. The effective
+// (DIP) size already accounts for Windows display scaling, so the zoom only
+// has to bring the presented size back toward 1920x1080: small desktops
+// shrink toward 0.75 so more fits, 2K/4K at 100% grow so the UI is not tiny,
+// and a 4K panel at 150% (2560x1440 DIP) lands near the same physical size
+// as 4K at 100%. Rounded to 0.05 steps to avoid odd fractional zooms.
+func desktopAutoZoom(screenWidth, screenHeight int) float64 {
+	if screenWidth <= 0 || screenHeight <= 0 {
 		return 1
 	}
-	if screenWidth <= 0 {
-		return 2
-	}
-	return gameModeZoom(screenWidth)
+	zoom := math.Min(float64(screenWidth)/1920, float64(screenHeight)/1080)
+	zoom = math.Max(0.75, math.Min(2, zoom))
+	return math.Round(zoom*20) / 20
 }
