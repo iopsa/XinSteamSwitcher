@@ -1,27 +1,18 @@
 <script lang="ts">
   import { get } from "svelte/store";
-  import { route, type Route } from "../stores/nav";
+  import { route } from "../stores/nav";
   import { actionBarStatus } from "../stores/fileDrop";
   import { platformActionBusy, triggerPlatformAction } from "../stores/platformPage";
   import { tooltip } from "../lib/actions/tooltip";
   import { collapse, DUR } from "../lib/animation";
   import { t } from "../stores/i18n";
   import { openAbout } from "../stores/modal";
-    import { openContextMenu } from "../stores/contextMenu";
-  import type { MenuItemDef } from "../stores/contextMenu";
-  import { buildFilterMenuItems } from "../lib/filterMenu";
   import { prefetchPage } from "../lib/pageLoaders";
-  import { steamGuardActionAccount } from "../stores/steamGuardAction";
-  import { emitSteamGuardMenuRequest } from "../lib/steam/steamGuardMenuRequest";
   import "../styles/actionbar.scss";
 
   $: r = $route;
   $: isPlatformPage = r.page === "platform";
-  $: platformName = isPlatformPage ? (r as Extract<Route, { page: "platform" }>).platformName : "";
-  $: steamGuardShortcut = $steamGuardActionAccount;
-  $: authenticatorTitle = $t("Context_SteamGuard");
   $: isActionBusy = $platformActionBusy.busy;
-  let filterBtn: HTMLButtonElement | undefined;
 
   function prefetchSettingsTarget(): void {
     const cur = get(route);
@@ -43,39 +34,10 @@
     }
   }
 
-  function filterMenuItems(): MenuItemDef[] {
-    return buildFilterMenuItems();
-  }
-
-  function onFilterClick(): void {
-    const el = filterBtn;
-    if (!el) {
-      return;
-    }
-    const rct = el.getBoundingClientRect();
-    // Two rows deep, so the root column is too short to page its own flyouts sensibly.
-    openContextMenu(rct.left, rct.bottom + 4, filterMenuItems(), { paginate: false });
-  }
-
   function showHelpModal() {
     void openAbout({ title: $t("Modal_Title_Info") });
   }
 
-  function openSteamGuardAccounts(): void {
-    // With an empty vault there is no account to open the picker on, and that is
-    // exactly when the user needs a way to add one.
-    if (!steamGuardShortcut) {
-      emitSteamGuardMenuRequest({
-        action: "add", steamId64: "", accountName: "", displayName: "", pending: false,
-      });
-      return;
-    }
-    emitSteamGuardMenuRequest({
-      action: "all",
-      ...steamGuardShortcut,
-      pending: false,
-    });
-  }
 </script>
 
 <!-- The bar is dropped entirely on pages that have no actions. Collapsing its
@@ -104,35 +66,6 @@
         on:click={() => triggerPlatformAction("login")}
         >{$t("Button_Login")}<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" aria-hidden="true">
           <path d="M217.9 105.9L340.7 228.7c7.2 7.2 11.3 17 11.3 27.3s-4.1 20.1-11.3 27.3L217.9 406.1c-6.4 6.4-15 9.9-24 9.9c-18.7 0-33.9-15.2-33.9-33.9V160c0-18.7 15.2-33.9 33.9-33.9c9 0 17.6 3.5 24 9.9z"/></svg>
-        </button
-      >
-      {#if platformName === "Steam"}
-        <button
-          class="square actionbar__authenticator"
-          type="button"
-          aria-label={authenticatorTitle}
-          use:tooltip={authenticatorTitle}
-          on:click={openSteamGuardAccounts}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M12 2.25 4 5.3v5.8c0 5.05 3.35 9.5 8 10.65 4.65-1.15 8-5.6 8-10.65V5.3L12 2.25Zm0 2.15 6 2.3v4.4c0 3.9-2.45 7.45-6 8.55-3.55-1.1-6-4.65-6-8.55V6.7l6-2.3Z"/>
-              <circle cx="9" cy="10" r="1.15"/>
-              <circle cx="15" cy="10" r="1.15"/>
-              <circle cx="9" cy="14" r="1.15"/>
-              <circle cx="15" cy="14" r="1.15"/>
-            </svg>
-          </button
-        >
-      {/if}
-      <button
-        bind:this={filterBtn}
-        class="square actionbar__filter"
-        type="button"
-        aria-label={$t("Filter_Menu")}
-        use:tooltip={$t("Filter_Menu")}
-        on:click={onFilterClick}
-        >
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--!Font Awesome Free v5.15.4 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free Copyright 2026 Fonticons, Inc.--><path d="M487.976 0H24.028C2.71 0-8.047 25.866 7.058 40.971L192 225.941V432c0 7.831 3.821 15.17 10.237 19.662l80 55.98C298.02 518.69 320 507.493 320 487.98V225.941l184.947-184.97C520.021 25.896 509.338 0 487.976 0z"/></svg>
         </button
       >
     {/if}

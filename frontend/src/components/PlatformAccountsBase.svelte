@@ -38,7 +38,6 @@
   import { formatToastWithError, formatWailsError } from "../lib/formatWailsError";
   import { preflightAdminForPlatform } from "../lib/adminFlow";
   import { contextMenu as ctxMenuAction } from "../lib/actions/contextMenu";
-  import { buildFilterMenuItems } from "../lib/filterMenu";
   import { tooltip as tooltipAction } from "../lib/actions/tooltip";
   import { resolveGameStatTooltip } from "../lib/accounts/gameStatTooltip";
   import { contextMenu as contextMenuState, type MenuItemDef } from "../stores/contextMenu";
@@ -906,12 +905,12 @@
 
   /**
    * Right-click on empty space. The row menu stops propagation, so this only
-   * fires where no account was clicked. It gets the action bar's filter
-   * entries, followed by anything the adapter adds (Steam's New Account).
+   * fires where no account was clicked. It gets anything the adapter adds
+   * (Steam's New Account).
    */
   function backgroundMenu(): MenuItemDef[] {
     if (isActionBusyValue) return [];
-    return [...buildFilterMenuItems(), ...(adapter.buildBackgroundMenu?.() ?? [])];
+    return [...(adapter.buildBackgroundMenu?.() ?? [])];
   }
 
   onMount(() => {
