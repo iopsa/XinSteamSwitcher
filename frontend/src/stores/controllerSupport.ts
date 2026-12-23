@@ -1,5 +1,6 @@
 import { writable } from "svelte/store";
 import * as PlatformService from "../../bindings/XinSteamSwitcher/internal/platform/platformservice.js";
+import { SettingsBatchUpdate } from "../../bindings/XinSteamSwitcher/internal/platform/models.js";
 
 export const controllerSupportEnabled = writable(false);
 
@@ -24,6 +25,6 @@ export async function loadControllerSupportEnabled(): Promise<boolean> {
 }
 
 export async function setControllerSupportEnabled(enabled: boolean): Promise<void> {
-  await PlatformService.UpdateSettings({ controllerSupportEnabled: enabled });
+  await PlatformService.UpdateSettings(new SettingsBatchUpdate({ controllerSupportEnabled: enabled }));
   controllerSupportEnabled.set(enabled);
 }

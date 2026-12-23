@@ -1,5 +1,6 @@
 import { get, writable } from "svelte/store";
 import * as PlatformService from "../../bindings/XinSteamSwitcher/internal/platform/platformservice.js";
+import { SettingsBatchUpdate } from "../../bindings/XinSteamSwitcher/internal/platform/models.js";
 import { pushToast } from "./toast";
 import { t } from "./i18n";
 import { formatToastWithError } from "../lib/formatWailsError";
@@ -182,7 +183,7 @@ export async function setCommandPaletteHotkey(value: CommandPaletteHotkey): Prom
   const prev = get(commandPaletteHotkey);
   commandPaletteHotkey.set(next);
   try {
-    await PlatformService.UpdateSettings({ commandPaletteHotkey: next });
+    await PlatformService.UpdateSettings(new SettingsBatchUpdate({ commandPaletteHotkey: next }));
     pushToast({
       type: "success",
       message: get(t)("Toast_SavedItem", { item: get(t)("Settings_CommandPaletteHotkey") }),
