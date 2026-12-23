@@ -65,18 +65,33 @@ func (p *PlatformService) SetProtocolEnabled(enabled bool) error {
 	}
 	self = filepath.Clean(self)
 
-	err = p.withSettingsWrite(func(s *AppSettings) error {
-		s.ProtocolEnabled = enabled
+	// Side effect first, setting second (same rule as autostart): saving
+	// first left the toggle claiming ON when registration had failed.
+	// If the save then fails, roll the registration back.
+	var previous bool
+	if err := p.withSettingsRead(func(s *AppSettings) error {
+		previous = s.ProtocolEnabled
 		return nil
-	})
-	if err != nil {
+	}); err != nil {
 		return err
 	}
-
-	if enabled {
-		return winutil.RegisterProtocol(self)
+	apply := func(on bool) error {
+		if on {
+			return winutil.RegisterProtocol(self)
+		}
+		return winutil.UnregisterProtocol()
 	}
-	return winutil.UnregisterProtocol()
+	if err := apply(enabled); err != nil {
+		return err
+	}
+	if err := p.withSettingsWrite(func(s *AppSettings) error {
+		s.ProtocolEnabled = enabled
+		return nil
+	}); err != nil {
+		_ = apply(previous)
+		return err
+	}
+	return nil
 }
 
 func (p *PlatformService) SetStatsEnabled(enabled bool) error {

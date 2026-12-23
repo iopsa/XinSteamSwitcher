@@ -607,14 +607,24 @@ func syncProtocolRegistration() {
 		return
 	}
 	s, err := platform.LoadAppSettings(exeDir)
-	if err != nil || !s.ProtocolEnabled {
+	if err != nil {
+		log.Printf("protocol sync: load settings: %v", err)
+		return
+	}
+	if !s.ProtocolEnabled {
+		if err := winutil.UnregisterProtocol(); err != nil {
+			log.Printf("protocol sync: unregister: %v", err)
+		}
 		return
 	}
 	self, err := os.Executable()
 	if err != nil {
+		log.Printf("protocol sync: executable: %v", err)
 		return
 	}
-	_ = winutil.RegisterProtocol(filepath.Clean(self))
+	if err := winutil.RegisterProtocol(filepath.Clean(self)); err != nil {
+		log.Printf("protocol sync: register: %v", err)
+	}
 }
 
 // linuxProgramName is what g_set_prgname reports. It names the process to the

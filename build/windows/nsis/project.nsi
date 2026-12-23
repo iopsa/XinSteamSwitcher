@@ -570,6 +570,12 @@ Section "Uninstall"
   DeleteRegKey HKLM "${UNINST_PATH}"
   ;Remove protocol entries only when they point at this install, so a
   ;portable copy that registered xss:// for itself keeps working.
+  ReadRegStr $0 HKCU "Software\Classes\xss\shell\open\command" ""
+  ${If} $0 == '"$INSTDIR\${PRODUCT_EXECUTABLE}" "%1"'
+    DeleteRegKey HKCU "Software\Classes\xss"
+  ${EndIf}
+  DeleteRegKey HKCU "Software\Classes\tcno"
+  ; Legacy machine-wide entries from old elevated installs.
   ReadRegStr $0 HKCR "xss\shell\open\command" ""
   ${If} $0 == '"$INSTDIR\${PRODUCT_EXECUTABLE}" "%1"'
     DeleteRegKey HKCR "xss"
