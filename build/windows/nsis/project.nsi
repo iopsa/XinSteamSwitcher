@@ -35,7 +35,7 @@
 !define COPYRIGHT "Copyright (c) 2026 Viko"
 !define DESCRIPTION "XinSteamSwitcher Installer"
 !define INSTALL_TYPE "SetShellVarContext current"
-!define REG_ROOT "HKCU"
+!define REG_ROOT "HKLM"
 !define REG_APP_PATH "Software\Microsoft\Windows\CurrentVersion\App Paths\${PRODUCT_EXECUTABLE}"
 !define UNINSTALL_EXE "Uninstall XinSteamSwitcher.exe"
 !define UNINSTALL_LNK_NAME "Uninstall XinSteamSwitcher.lnk"
@@ -60,13 +60,15 @@ VIAddVersionKey "FileVersion"  "${VERSION}"
 ;--------------------------------
 ;Build options
 Unicode True
-SetCompress off
+; Solid LZMA: SetCompress off shipped the exe uncompressed, roughly
+; doubling the installer download for no benefit.
+SetCompressor /SOLID lzma
 Name "${APP_NAME}"
 Caption "${APP_NAME}"
 OutFile "${INSTALLER_NAME}"
 BrandingText "${APP_NAME}"
 XPStyle on
-InstallDirRegKey "${REG_ROOT}" "${REG_APP_PATH}" ""
+InstallDirRegKey "${REG_ROOT}" "${UNINST_PATH}" "InstallLocation"
 InstallDir "${INSTALL_DIR}"
 
 ManifestDPIAware true
@@ -141,7 +143,11 @@ FunctionEnd
 
 Function Finish
   ${If} $CheckLaunchState <> 0
-    ExecShell "" "$INSTDIR\${PRODUCT_EXECUTABLE}"
+    ; Launch through Explorer so the app starts with the user's token,
+    ; not this installer's elevated one: an elevated first run creates
+    ; user-data files owned by Administrators and holds the singleton
+    ; against the user's own later launches.
+    Exec '"$WINDIR\explorer.exe" "$INSTDIR\${PRODUCT_EXECUTABLE}"'
   ${EndIf}
 FunctionEnd
 
@@ -343,6 +349,25 @@ Function CleanLegacyInstall
   SetDetailsPrint both
 FunctionEnd
 
+; Jumps to the given label when a usable WebView2 Runtime is registered.
+!macro CheckWebView2Runtime DoneLabel
+  ReadRegStr $0 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+  ${If} $0 != ""
+  ${AndIf} $0 != "0.0.0.0"
+    Goto ${DoneLabel}
+  ${EndIf}
+  ReadRegStr $0 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+  ${If} $0 != ""
+  ${AndIf} $0 != "0.0.0.0"
+    Goto ${DoneLabel}
+  ${EndIf}
+  ReadRegStr $0 HKCU "Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+  ${If} $0 != ""
+  ${AndIf} $0 != "0.0.0.0"
+    Goto ${DoneLabel}
+  ${EndIf}
+!macroend
+
 ;--------------------------------
 ;Installer Sections
 
@@ -364,28 +389,13 @@ Section "Main files" InstSec
 
   SetOutPath "$INSTDIR"
 
-  Call CleanLegacyInstall
-
   ;--- WebView2 Runtime ---
-  ; Evergreen can be installed per-machine (64-bit or WOW6432Node view)
-  ; or per-user; checking only the WOW6432Node key re-ran the bootstrapper
-  ; over perfectly good per-user installs.
-  ReadRegStr $0 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
-  ${If} $0 != ""
-  ${AndIf} $0 != "0.0.0.0"
-    Goto webview_done
-  ${EndIf}
-  ReadRegStr $0 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
-  ${If} $0 != ""
-  ${AndIf} $0 != "0.0.0.0"
-    Goto webview_done
-  ${EndIf}
-  ReadRegStr $0 HKCU "Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
-  ${If} $0 != ""
-  ${AndIf} $0 != "0.0.0.0"
-    Goto webview_done
-  ${EndIf}
-
+  ; Before CleanLegacyInstall and before any app file is written, so
+  ; aborting here leaves the previous install intact. Evergreen can be
+  ; installed per-machine (64-bit or WOW6432Node view) or per-user;
+  ; checking only the WOW6432Node key re-ran the bootstrapper over
+  ; perfectly good per-user installs.
+  !insertmacro CheckWebView2Runtime webview_done
   SetDetailsPrint both
   DetailPrint "Installing: WebView2 Runtime"
   SetDetailsPrint listonly
@@ -395,28 +405,34 @@ Section "Main files" InstSec
   SetOutPath "$pluginsdir\webview2bootstrapper"
   File "MicrosoftEdgeWebview2Setup.exe"
   ExecWait '"$pluginsdir\webview2bootstrapper\MicrosoftEdgeWebview2Setup.exe" /silent /install' $0
-  ${If} $0 != 0
-    SetDetailsPrint both
-    DetailPrint "WebView2 Runtime install returned $0; the app may not start until it is installed."
-    SetDetailsPrint listonly
-  ${EndIf}
-
   SetOutPath "$INSTDIR"
+  ; The bootstrapper's exit code alone is not proof either way (it
+  ; reports failure for some already-installed states), so re-check the
+  ; registration. Still absent means the app cannot start: abort
+  ; instead of installing a broken app and reporting success.
+  !insertmacro CheckWebView2Runtime webview_done
+  MessageBox MB_OK|MB_ICONSTOP "The Microsoft Edge WebView2 Runtime could not be installed, and XinSteamSwitcher cannot start without it. Install the WebView2 Runtime from Microsoft, then run this installer again."
+  Abort
   webview_done:
+
+  Call CleanLegacyInstall
 
   ;--- Application binary (the exe the build task just produced) ---
   DetailPrint "Installing application files..."
   SetDetailsPrint listonly
   !insertmacro wails.files
 
-  ;Store installation folder
-  WriteRegStr "${REG_ROOT}" "${REG_APP_PATH}" "" $INSTDIR
+  ; App Paths: the default value is the full exe path (that is what
+  ; ShellExecute/Win+R resolve), Path is its folder. This used to store
+  ; just $INSTDIR under HKCU, so the registration resolved to a folder.
+  WriteRegStr HKLM "${REG_APP_PATH}" "" "$INSTDIR\${PRODUCT_EXECUTABLE}"
+  WriteRegStr HKLM "${REG_APP_PATH}" "Path" "$INSTDIR"
 
   ;Create uninstaller
   WriteUninstaller "$INSTDIR\${UNINSTALL_EXE}"
   WriteRegStr HKLM "${UNINST_PATH}" "DisplayName" "XinSteamSwitcher"
   WriteRegStr HKLM "${UNINST_PATH}" "DisplayVersion" "${DISPLAY_VERSION}"
-  WriteRegStr HKLM "${UNINST_PATH}" "UninstallString" "$INSTDIR\${UNINSTALL_EXE}"
+  WriteRegStr HKLM "${UNINST_PATH}" "UninstallString" '"$INSTDIR\${UNINSTALL_EXE}"'
   WriteRegStr HKLM "${UNINST_PATH}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKLM "${UNINST_PATH}" "Publisher" "${COMP_NAME}"
   WriteRegStr HKLM "${UNINST_PATH}" "DisplayIcon" "$INSTDIR\${PRODUCT_EXECUTABLE}"
@@ -448,11 +464,11 @@ Section "Main files" InstSec
 
   Delete "$AppData\${SM_Folder}\OfflineMode.yes"
   Delete "$AppData\${SM_Folder}\OfflineMode.no"
+  ; Only a checked box writes a marker. Writing OfflineMode.no for an
+  ; unchecked box reset offline mode on every upgrade for users who had
+  ; enabled it in the app.
   ${If} $CheckOfflineModeState <> 0
     FileOpen $1 "$AppData\${SM_Folder}\OfflineMode.yes" w
-    FileClose $1
-  ${Else}
-    FileOpen $1 "$AppData\${SM_Folder}\OfflineMode.no" w
     FileClose $1
   ${EndIf}
   SetShellVarContext all
@@ -490,8 +506,20 @@ Section "Uninstall"
   Delete "$INSTDIR\CrashDump.json"
   Delete "$INSTDIR\Platforms.json.old"
   Delete "$INSTDIR\GameStats.json.old"
-  Delete "$INSTDIR\userdata-move.pending.json"
-  RMDir "$INSTDIR"
+  ; Portable data beside the exe is user data, kept like the AppData
+  ; copy below - and kept whole: the settings file and move marker that
+  ; belong to it stay too, instead of being deleted out from under a
+  ; data folder that remains. Without portable data they are this
+  ; install's leftovers and go. (The per-user bootstrap folder, which
+  ; points at a custom data location, is likewise kept with the data.)
+  ${If} ${FileExists} "$INSTDIR\${SM_Folder}\*.*"
+  ${OrIf} ${FileExists} "$INSTDIR\XinSteamSwitcher.settings.json"
+    DetailPrint "Portable user data in $INSTDIR\${SM_Folder} was kept."
+  ${Else}
+    Delete "$INSTDIR\userdata-move.pending.json"
+    Delete "$INSTDIR\XinSteamSwitcher.settings.json"
+    RMDir "$INSTDIR"
+  ${EndIf}
 
   ; User data in %AppData%\XinSteamSwitcher is deliberately kept: it
   ; holds accounts and the Steam Guard vault, and uninstalling the app
@@ -530,7 +558,15 @@ Section "Uninstall"
   ;Remove desktop shortcuts
   Delete "$DESKTOP\${LNK_NAME}"
   ;Remove uninstaller entry
-  DeleteRegKey /ifempty "${REG_ROOT}" "${REG_APP_PATH}"
+  ReadRegStr $0 HKLM "${REG_APP_PATH}" ""
+  ${If} $0 == "$INSTDIR\${PRODUCT_EXECUTABLE}"
+    DeleteRegKey HKLM "${REG_APP_PATH}"
+  ${EndIf}
+  ; Legacy registration written by older installers (folder path, HKCU).
+  ReadRegStr $0 HKCU "${REG_APP_PATH}" ""
+  ${If} $0 == "$INSTDIR"
+    DeleteRegKey HKCU "${REG_APP_PATH}"
+  ${EndIf}
   DeleteRegKey HKLM "${UNINST_PATH}"
   ;Remove protocol entries only when they point at this install, so a
   ;portable copy that registered xss:// for itself keeps working.
