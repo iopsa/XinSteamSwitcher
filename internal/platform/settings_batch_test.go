@@ -5,53 +5,17 @@ import (
 	"testing"
 )
 
-func TestApplySettingsBatchUpdateOfflineMode(t *testing.T) {
-	on := true
-	settings := AppSettings{}
+func TestApplySettingsBatchUpdateCommandPaletteHotkey(t *testing.T) {
+	hotkey := "Control + p"
+	settings := AppSettings{CommandPaletteHotkey: "Ctrl+K"}
 
-	effects := applySettingsBatchUpdate(&settings, SettingsBatchUpdate{OfflineMode: &on})
+	effects := applySettingsBatchUpdate(&settings, SettingsBatchUpdate{CommandPaletteHotkey: &hotkey})
 
-	if !settings.OfflineMode {
-		t.Fatalf("offline update did not apply: %#v", settings)
+	if settings.CommandPaletteHotkey != "Ctrl+P" {
+		t.Fatalf("CommandPaletteHotkey = %q, want Ctrl+P", settings.CommandPaletteHotkey)
 	}
-	if effects.offlineMode == nil || !*effects.offlineMode || !effects.dirty {
-		t.Fatalf("offline update effects = %#v", effects)
-	}
-}
-
-func TestApplySettingsBatchUpdateSanitizesThemeAndAccent(t *testing.T) {
-	theme := "New_Theme"
-	badAccent := "#not-ok"
-	settings := AppSettings{
-		Theme:             "Old",
-		ThemeAccentPreset: "windows",
-		ThemeAccentCustom: "#112233",
-	}
-
-	applySettingsBatchUpdate(&settings, SettingsBatchUpdate{
-		Theme:             &theme,
-		ThemeAccentCustom: &badAccent,
-	})
-
-	if settings.Theme != "New_Theme" {
-		t.Fatalf("Theme = %q, want New_Theme", settings.Theme)
-	}
-	if settings.ThemeAccentPreset != "" || settings.ThemeAccentCustom != "" {
-		t.Fatalf("accent fields = (%q, %q), want both cleared", settings.ThemeAccentPreset, settings.ThemeAccentCustom)
-	}
-}
-
-func TestApplySettingsBatchUpdateStatsEffect(t *testing.T) {
-	off := false
-	settings := AppSettings{StatsEnabled: true}
-
-	effects := applySettingsBatchUpdate(&settings, SettingsBatchUpdate{StatsEnabled: &off})
-
-	if settings.StatsEnabled {
-		t.Fatal("StatsEnabled should be false")
-	}
-	if effects.statsEnabled == nil || *effects.statsEnabled {
-		t.Fatalf("stats effect = %#v", effects.statsEnabled)
+	if !effects.dirty || effects.controllerSupport != nil {
+		t.Fatalf("hotkey update effects = %#v", effects)
 	}
 }
 

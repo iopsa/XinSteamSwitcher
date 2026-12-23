@@ -112,12 +112,9 @@ func (p *PlatformService) getPlatformInstallFolderUnlocked(platformKey string) (
 		return filepath.Dir(found), nil
 	}
 
-	if defExpanded := entry.ExeLocationDefault.FirstExpanded(); defExpanded != "" {
-		d := filepath.Dir(defExpanded)
-		if d != "." && !strings.HasSuffix(d, ":") {
-			return d, nil
-		}
-	}
+	// No existing executable anywhere: report not found ("") rather than the
+	// default path, which the settings page would show as the current
+	// install location of a Steam that is not there.
 	return "", nil
 }
 

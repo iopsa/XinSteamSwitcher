@@ -90,12 +90,6 @@ func TestLegacyWindowSettingsMigratesStatsSteamOnly(t *testing.T) {
 	if settings.StatsEnabled {
 		t.Fatalf("legacy stats opt-out was lost: enabled=%v", settings.StatsEnabled)
 	}
-	if len(settings.DisabledPlatforms) != 0 ||
-		len(settings.PlatformOrder) != 1 || settings.PlatformOrder[0] != SteamPlatformName ||
-		len(settings.KnownPlatforms) != 1 || settings.KnownPlatforms[0] != SteamPlatformName {
-		t.Fatalf("legacy platform lists were not forced Steam-only: order=%v disabled=%v known=%v",
-			settings.PlatformOrder, settings.DisabledPlatforms, settings.KnownPlatforms)
-	}
 
 	loadedCatalog, err := LoadPlatformsJSON(exeDir)
 	if err != nil {
@@ -144,13 +138,10 @@ func TestExistingSettingsTakePrecedenceOverLegacyWindowSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Current settings win over legacy (stats opt-out stands), and their
-	// disabledPlatforms:["Steam"] is normalized away: Steam cannot be disabled.
+	// Current settings win over legacy (stats opt-out stands); the removed
+	// disabledPlatforms key loads harmlessly as an unknown field.
 	if settings.StatsEnabled {
 		t.Fatalf("legacy settings overwrote current settings: %+v", settings)
-	}
-	if len(settings.DisabledPlatforms) != 0 {
-		t.Fatalf("Steam stayed disabled: %v", settings.DisabledPlatforms)
 	}
 }
 

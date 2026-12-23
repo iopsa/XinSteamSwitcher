@@ -820,7 +820,9 @@ async function collectExtraVaultFactors(): Promise<{ keyfilePath: string; backup
   return none;
 }
 
-async function runVerifiedBackup(): Promise<void> {
+// Returns false when the user cancels any prompt or the folder picker, so
+// callers must not report a backup that was never created.
+async function runVerifiedBackup(): Promise<boolean> {
   const status = await SteamGuardService.GetSettingsStatus();
   let steamGuardPassword = await openPrompt({
     title: tr("SteamGuard_Backup_VerifyTitle"),
@@ -829,7 +831,7 @@ async function runVerifiedBackup(): Promise<void> {
     positiveLabel: tr("SteamGuard_Backup_ChooseLocation"),
     negativeLabel: tr("SteamGuard_Cancel"),
   });
-  if (!steamGuardPassword) return;
+  if (!steamGuardPassword) return false;
 
   let appPassword = "";
   if (usesSavedDataEncryption(status)) {
@@ -842,7 +844,7 @@ async function runVerifiedBackup(): Promise<void> {
     }) ?? "";
     if (!appPassword) {
       steamGuardPassword = "";
-      return;
+      return false;
     }
   }
 
@@ -850,20 +852,21 @@ async function runVerifiedBackup(): Promise<void> {
   if (!extra) {
     steamGuardPassword = "";
     appPassword = "";
-    return;
+    return false;
   }
 
   try {
     const path = await SteamGuardService.CreateVerifiedBackupWithFactors(
       steamGuardPassword, appPassword, extra.keyfilePath, extra.backupKey,
     );
-    if (path) {
-      await openAlert({
-        title: tr("SteamGuard_Backup_VerifiedTitle"),
-        body: `${tr("SteamGuard_Backup_VerifiedBody")}<br><br>` +
-          `${tr("SteamGuard_Backup_VerifiedPath")}<br><code>${escapeHtml(path)}</code>`,
-      });
-    }
+    // An empty path is the folder picker being cancelled in the backend.
+    if (!path) return false;
+    await openAlert({
+      title: tr("SteamGuard_Backup_VerifiedTitle"),
+      body: `${tr("SteamGuard_Backup_VerifiedBody")}<br><br>` +
+        `${tr("SteamGuard_Backup_VerifiedPath")}<br><code>${escapeHtml(path)}</code>`,
+    });
+    return true;
   } finally {
     steamGuardPassword = "";
     appPassword = "";
@@ -883,7 +886,7 @@ async function chooseRestoreBackupFolder(): Promise<{ source: string; info: Stea
 			dirsOnly: true,
 			// Any folder is allowed; this only points out the ones a verified
 			// backup wrote, which are named after the app.
-			suggestedFolder: "XinSteamSwitcher-SteamGuard*",
+			suggestedFolder: "XinSteamSwitcher-Authenticators-Backup-*",
 			positiveLabel: tr("SteamGuard_Continue"),
 			negativeLabel: tr("SteamGuard_Cancel"),
 		});
@@ -1142,12 +1145,14 @@ async function runRestoreMerge(): Promise<void> {
 	}
 }
 
+// Returns false when the user cancels the app-password prompt, so callers
+// must not report a password change that never happened.
 async function runSteamGuardPasswordChange(
   currentPassword: string,
   newPassword: string,
   keyfilePath = "",
   backupKey = "",
-): Promise<void> {
+): Promise<boolean> {
   const status = await SteamGuardService.GetSettingsStatus();
   let appPassword = "";
   if (usesSavedDataEncryption(status)) {
@@ -1158,7 +1163,7 @@ async function runSteamGuardPasswordChange(
       positiveLabel: tr("SteamGuard_PasswordChange_Confirm"),
       negativeLabel: tr("SteamGuard_Cancel"),
     }) ?? "";
-    if (!appPassword) return;
+    if (!appPassword) return false;
   }
   try {
     await SteamGuardService.ChangePasswordWithFactors(
@@ -1170,6 +1175,7 @@ async function runSteamGuardPasswordChange(
       body: `${tr("SteamGuard_PasswordChange_DoneBody")}<br><br>` +
         `${tr("SteamGuard_PasswordChange_FolderLabel")}<br><code>${escapeHtml(updated.folderPath)}</code>`,
     });
+    return true;
   } finally {
     appPassword = "";
   }

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"XinSteamSwitcher/internal/actionlog"
@@ -215,6 +214,7 @@ func LaunchSteamOnly(extraLaunchArgs []string) error {
 	if root == "" {
 		return fmt.Errorf("steam install folder not found")
 	}
+	syncManualOfflineMode(root, st, extraLaunchArgs)
 	args := buildSteamArgs(st, extraLaunchArgs)
 	exe := SteamExePath(root)
 	opts := winutil.StartOpts{
@@ -256,6 +256,7 @@ func LaunchSteamOnlyAs(forceAdmin bool, extraLaunchArgs []string) error {
 	if root == "" {
 		return fmt.Errorf("steam install folder not found")
 	}
+	syncManualOfflineMode(root, st, extraLaunchArgs)
 	args := buildSteamArgs(st, extraLaunchArgs)
 	exe := SteamExePath(root)
 	admin := st.RunAsAdmin
@@ -281,6 +282,51 @@ func buildSteamArgs(st Settings, extraLaunchArgs []string) []string {
 
 func steamOfflineModeEnabled(st Settings) bool {
 	return platform.HasLaunchArgToken(st.LaunchArguments, steamOfflineLaunchArg)
+}
+
+// syncManualOfflineMode mirrors the -offline flag into loginusers.vdf for a
+// manual launch, the way a switch does for its target. Passing -offline
+// alone left WantsOfflineMode at whatever the last switch set, so Steam
+// could come up online (or stay offline) against the toggle. Only the
+// active account is touched, only while Steam is not running (a running
+// Steam owns the file and would overwrite it on exit), and only on change.
+func syncManualOfflineMode(steamRoot string, st Settings, extraLaunchArgs []string) {
+	if steamIsRunning() {
+		return
+	}
+	offline := steamOfflineModeEnabled(st) ||
+		platform.HasLaunchArgToken(strings.Join(extraLaunchArgs, " "), steamOfflineLaunchArg)
+	loginPath := LoginUsersPath(accountsRoot(steamRoot))
+	users, err := ParseLoginUsers(loginPath)
+	if err != nil {
+		return
+	}
+	active := ActiveSessionSteamID64(users)
+	if active == "" {
+		return
+	}
+	want, skip := "0", "0"
+	if offline {
+		want, skip = "1", "1"
+	}
+	changed := false
+	for i := range users {
+		if strings.TrimSpace(users[i].SteamID64) != active {
+			continue
+		}
+		if users[i].WantsOffline != want || users[i].SkipOfflineWarn != skip {
+			users[i].WantsOffline = want
+			users[i].SkipOfflineWarn = skip
+			changed = true
+		}
+	}
+	if !changed {
+		return
+	}
+	out := KeyValueToText(LoginUsersToKeyValue(users))
+	if err := fsutil.WriteFileAtomic(loginPath, out, 0o644); err != nil {
+		steamLog().Warn("manual launch offline sync", slog.Any("err", err))
+	}
 }
 
 func writeLoginUsersAndAutoLogin(steamRoot, selectedID64 string, offlineMode bool) error {
@@ -357,35 +403,6 @@ func writeLoginUsersAndAutoLogin(steamRoot, selectedID64 string, offlineMode boo
 	}
 
 	return writeAutoLogin(steamRoot, autoUser)
-}
-
-func setShowSteamSwitcher(steamRoot string, show bool) error {
-	path := filepath.Join(steamRoot, "config", "config.vdf")
-	platform.EmitActionBarStatusI18nVars("Status_UpdatingFile", map[string]string{"file": "config.vdf"})
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	s := string(raw)
-	val := "0"
-	if show {
-		val = "1"
-	}
-	lines := strings.Split(s, "\n")
-	var out []string
-	done := false
-	for _, line := range lines {
-		if strings.Contains(line, "AlwaysShowUserChooser") && strings.Contains(line, `"`) && !done {
-			out = append(out, fmt.Sprintf(`				"AlwaysShowUserChooser"		"%s"`, val))
-			done = true
-			continue
-		}
-		out = append(out, line)
-	}
-	if !done {
-		return nil
-	}
-	return fsutil.WriteFileAtomic(path, []byte(strings.Join(out, "\n")), 0o644)
 }
 
 func hasLoginUser(users []LoginUser, steamID64 string) bool {

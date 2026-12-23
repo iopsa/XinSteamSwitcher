@@ -45,15 +45,17 @@ export type SteamGuardFactorStatus = {
 export interface SteamGuardSettingsAdapter {
   getSettingsStatus(): Promise<SteamGuardSettingsStatus>;
   setRememberPasswordForSession(enabled: boolean): Promise<void>;
+  /** False when the user cancelled a prompt; nothing was changed. */
   changePassword(
     currentPassword: string,
     newPassword: string,
     keyfilePath: string,
     backupKey: string,
-  ): Promise<void>;
+  ): Promise<boolean>;
   lockNow(): Promise<void>;
   openFolder(): Promise<void>;
-  createVerifiedBackup(): Promise<void>;
+  /** False when the user cancelled a prompt or the folder picker. */
+  createVerifiedBackup(): Promise<boolean>;
   restoreFromBackup(): Promise<void>;
   listVaultFactors(): Promise<SteamGuardFactorStatus>;
   unlockForManagement(password: string, keyfilePath: string, backupKey: string): Promise<void>;
@@ -93,10 +95,10 @@ export interface SteamGuardSettingsStore extends Readable<SteamGuardSettingsStat
     newPassword: string,
     keyfilePath?: string,
     backupKey?: string,
-  ): Promise<void>;
+  ): Promise<boolean>;
   lockNow(): Promise<void>;
   openFolder(): Promise<void>;
-  createVerifiedBackup(): Promise<void>;
+  createVerifiedBackup(): Promise<boolean>;
   restoreFromBackup(): Promise<void>;
   listVaultFactors(): Promise<SteamGuardFactorStatus>;
   /** Opens the vault with every factor the user can present, so the factor
@@ -228,7 +230,7 @@ export function createSteamGuardSettingsStore(
       return run("remember", (service) => service.setRememberPasswordForSession(enabled));
     },
     changePassword(currentPassword, newPassword, keyfilePath = "", backupKey = "") {
-      return run("change-password", (service) =>
+      return runValue("change-password", (service) =>
         service.changePassword(currentPassword, newPassword, keyfilePath, backupKey));
     },
     lockNow() {
@@ -238,7 +240,7 @@ export function createSteamGuardSettingsStore(
       return run("open-folder", (service) => service.openFolder(), false);
     },
     createVerifiedBackup() {
-      return run("backup", (service) => service.createVerifiedBackup());
+      return runValue("backup", (service) => service.createVerifiedBackup());
     },
     restoreFromBackup() {
       return run("restore", (service) => service.restoreFromBackup());

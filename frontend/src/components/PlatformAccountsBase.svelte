@@ -653,7 +653,7 @@
       await loadAccounts();
       pushToast({ type: "success", message: $t("Toast_ImagesRefreshing"), duration: 5000 });
     } catch (e) {
-      pushToast({ type: "error", message: formatToastWithError($t("Toast_SaveFailed"), e), duration: 8000 });
+      pushToast({ type: "error", message: formatToastWithError($t("Toast_SaveFailed"), e, { i18nFirstLineKeys: new Set(["Toast_CollectInfoDisabled"]), translateMessage: (k) => $t(k) }), duration: 8000 });
     }
   }
 
@@ -680,7 +680,7 @@
       await loadAccounts();
       pushToast({ type: "success", message: $t("Toast_RefreshingAccounts"), duration: 5000 });
     } catch (e) {
-      pushToast({ type: "error", message: formatToastWithError($t("Toast_RefreshAccountsFailed"), e), duration: 8000 });
+      pushToast({ type: "error", message: formatToastWithError($t("Toast_RefreshAccountsFailed"), e, { i18nFirstLineKeys: new Set(["Toast_CollectInfoDisabled"]), translateMessage: (k) => $t(k) }), duration: 8000 });
     } finally {
       refreshingEverything = false;
     }

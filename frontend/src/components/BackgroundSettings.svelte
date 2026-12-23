@@ -87,7 +87,9 @@
         } else {
           await PlatformService.SetPlatformBackgroundOpacity(platformName(), val);
         }
-      } catch { /* ignore */ }
+      } catch (e) {
+        showSaveError(e);
+      }
     }, 300);
   }
 
@@ -103,7 +105,9 @@
         } else {
           await PlatformService.SetPlatformBackgroundBlur(platformName(), val);
         }
-      } catch { /* ignore */ }
+      } catch (e) {
+        showSaveError(e);
+      }
     }, 300);
   }
 

@@ -655,3 +655,22 @@ func legacyEncryptForServiceTest(t *testing.T, plaintext []byte, password string
 	cipher.NewCBCEncrypter(block, iv).CryptBlocks(sealed, padded)
 	return []byte(base64.StdEncoding.EncodeToString(sealed))
 }
+
+func TestVerifiedBackupFolderExists(t *testing.T) {
+	if verifiedBackupFolderExists("") {
+		t.Fatal("empty path reported as an existing backup folder")
+	}
+	if verifiedBackupFolderExists(filepath.Join(t.TempDir(), "gone")) {
+		t.Fatal("missing folder reported as an existing backup folder")
+	}
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if verifiedBackupFolderExists(file) {
+		t.Fatal("a file reported as an existing backup folder")
+	}
+	if !verifiedBackupFolderExists(t.TempDir()) {
+		t.Fatal("existing folder not reported")
+	}
+}

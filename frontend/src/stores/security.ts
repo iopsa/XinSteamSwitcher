@@ -43,6 +43,12 @@ export async function unlockApp(password: string): Promise<void> {
   await loadSecurityStatus();
 }
 
+export async function changeAppPassword(oldPassword: string, newPassword: string): Promise<void> {
+  await runSecurityProgress("Security_Progress_ChangePassword", async () => {
+    await SecurityService.ChangePassword(oldPassword, newPassword);
+  });
+}
+
 export async function removeAppPassword(password: string): Promise<void> {
   await runSecurityProgress("Security_Progress_RemovePassword", async () => {
     await SecurityService.RemoveAppPassword(password);

@@ -1,6 +1,6 @@
 /**
  * Matches a folder name against a pattern where `*` stands for any run of
- * characters, as in `XinSteamSwitcher-SteamGuard*`. Everything else is
+ * characters, as in `XinSteamSwitcher-Authenticators-Backup-*`. Everything else is
  * literal, and matching ignores case: this only decides what to highlight, so
  * being generous costs nothing and a folder that fails still selects.
  */

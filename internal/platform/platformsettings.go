@@ -40,6 +40,29 @@ type platformSettingsCacheEntry struct {
 	err      error
 }
 
+// clonePlatformSettings copies the one reference field, so a caller mutating
+// AccountNotes cannot poison the cached value (or another caller's copy).
+func clonePlatformSettings(s PlatformSettings) PlatformSettings {
+	if s.AccountNotes != nil {
+		notes := make(map[string]string, len(s.AccountNotes))
+		for k, v := range s.AccountNotes {
+			notes[k] = v
+		}
+		s.AccountNotes = notes
+	}
+	return s
+}
+
+// InvalidatePlatformSettingsCache drops the cached Steam settings. The steam
+// package rewrites the same file through its typed save; without this, a
+// platform-settings reader keeps serving the pre-save snapshot (stale
+// RunAsAdmin/TrayAccNumber/AccountNotes) until restart.
+func InvalidatePlatformSettingsCache() {
+	platformSettingsCacheMu.Lock()
+	delete(platformSettingsCache, SteamPlatformName)
+	platformSettingsCacheMu.Unlock()
+}
+
 func settingsDirUnderExe() (string, error) {
 	ud, err := EffectiveUserDataDir()
 	if err != nil {
@@ -49,30 +72,24 @@ func settingsDirUnderExe() (string, error) {
 }
 
 type PlatformSettings struct {
-	RunAsAdmin                bool              `json:"RunAsAdmin"`
-	TrayAccNumber             int               `json:"TrayAccNumber"`
-	ClosingMethod             string            `json:"ClosingMethod"`
-	ClosingMethodForced       bool              `json:"ClosingMethodForced,omitempty"`
-	AutoStart                 bool              `json:"AutoStart"`
-	ShowShortNotes            bool              `json:"ShowShortNotes"`
-	ShowLastUsed              bool              `json:"ShowLastUsed"`
-	AccountNotes              map[string]string `json:"AccountNotes"`
-	LaunchArguments           string            `json:"LaunchArguments,omitempty"`
-	ProfileImageExpiryDays    int               `json:"ProfileImageExpiryDays,omitempty"`
-	PullAccountImagesOnSwitch bool              `json:"PullAccountImagesOnSwitch,omitempty"`
+	RunAsAdmin          bool              `json:"RunAsAdmin"`
+	TrayAccNumber       int               `json:"TrayAccNumber"`
+	ClosingMethod       string            `json:"ClosingMethod"`
+	ClosingMethodForced bool              `json:"ClosingMethodForced,omitempty"`
+	AutoStart           bool              `json:"AutoStart"`
+	ShowShortNotes      bool              `json:"ShowShortNotes"`
+	AccountNotes        map[string]string `json:"AccountNotes"`
+	LaunchArguments     string            `json:"LaunchArguments,omitempty"`
 }
 
 func DefaultPlatformSettings() PlatformSettings {
 	return PlatformSettings{
-		TrayAccNumber:             3,
-		ClosingMethod:             "Combined",
-		AutoStart:                 true,
-		ShowShortNotes:            true,
-		ShowLastUsed:              true,
-		AccountNotes:              map[string]string{},
-		RunAsAdmin:                false,
-		ProfileImageExpiryDays:    7,
-		PullAccountImagesOnSwitch: true,
+		TrayAccNumber:  3,
+		ClosingMethod:  "Combined",
+		AutoStart:      true,
+		ShowShortNotes: true,
+		AccountNotes:   map[string]string{},
+		RunAsAdmin:     false,
 	}
 }
 
@@ -212,14 +229,8 @@ func loadPlatformSettingsFromDisk(platformKey string) (PlatformSettings, error) 
 		return s, err
 	}
 
-	if _, ok := raw["ShowLastUsed"]; !ok {
-		s.ShowLastUsed = true
-	}
 	if _, ok := raw["TrayAccNumber"]; !ok && s.TrayAccNumber <= 0 {
 		s.TrayAccNumber = 3
-	}
-	if _, ok := raw["PullAccountImagesOnSwitch"]; !ok {
-		s.PullAccountImagesOnSwitch = true
 	}
 	if s.AccountNotes == nil {
 		s.AccountNotes = map[string]string{}
@@ -232,9 +243,6 @@ func loadPlatformSettingsFromDisk(platformKey string) (PlatformSettings, error) 
 		s.ClosingMethod = defaultClosingMethod
 	}
 	s.ClosingMethodForced = closingForced
-	if s.ProfileImageExpiryDays <= 0 {
-		s.ProfileImageExpiryDays = 7
-	}
 	return s, nil
 }
 
@@ -249,7 +257,7 @@ func LoadPlatformSettings(platformKey string) (PlatformSettings, error) {
 	platformSettingsCacheMu.RLock()
 	if entry, ok := platformSettingsCache[platformKey]; ok {
 		platformSettingsCacheMu.RUnlock()
-		return entry.settings, entry.err
+		return clonePlatformSettings(entry.settings), entry.err
 	}
 	platformSettingsCacheMu.RUnlock()
 
@@ -257,7 +265,7 @@ func LoadPlatformSettings(platformKey string) (PlatformSettings, error) {
 	defer platformSettingsCacheMu.Unlock()
 
 	if entry, ok := platformSettingsCache[platformKey]; ok {
-		return entry.settings, entry.err
+		return clonePlatformSettings(entry.settings), entry.err
 	}
 
 	s, err := loadPlatformSettingsFromDisk(platformKey)
@@ -266,7 +274,7 @@ func LoadPlatformSettings(platformKey string) (PlatformSettings, error) {
 	// until restart. Parse errors are stable, so those are still cached.
 	var pathErr *fs.PathError
 	if !errors.As(err, &pathErr) {
-		platformSettingsCache[platformKey] = platformSettingsCacheEntry{settings: s, err: err}
+		platformSettingsCache[platformKey] = platformSettingsCacheEntry{settings: clonePlatformSettings(s), err: err}
 	}
 	return s, err
 }
@@ -276,8 +284,13 @@ func SavePlatformSettings(platformKey string, s PlatformSettings) error {
 	if err := RequireSteamPlatform(platformKey); err != nil {
 		return err
 	}
-	platformKey = SteamPlatformName
 	defer LockPlatformSettingsFile()()
+	return savePlatformSettingsLocked(SteamPlatformName, s)
+}
+
+// savePlatformSettingsLocked is SavePlatformSettings for callers already
+// holding the platform settings file lock.
+func savePlatformSettingsLocked(platformKey string, s PlatformSettings) error {
 	s.ClosingMethodForced = false
 	path, err := platformSettingsJSONPath(platformKey)
 	if err != nil {
@@ -305,6 +318,10 @@ func SavePlatformSettings(platformKey string, s PlatformSettings) error {
 	delete(existing, "shortcuts")
 	delete(existing, "ShortcutsJson")
 	delete(existing, "AlwaysSwapOnShortcut")
+	// Leftover fields nothing reads any more; drop rather than carry forever.
+	delete(existing, "ShowLastUsed")
+	delete(existing, "ProfileImageExpiryDays")
+	delete(existing, "PullAccountImagesOnSwitch")
 	for k, v := range patchMap {
 		if k == "ClosingMethodForced" {
 			continue
@@ -318,10 +335,34 @@ func SavePlatformSettings(platformKey string, s PlatformSettings) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	platformSettingsCacheMu.Lock()
-	delete(platformSettingsCache, platformKey)
-	platformSettingsCacheMu.Unlock()
-	return fsutil.WriteFileAtomic(path, out, 0o644)
+	if err := fsutil.WriteFileAtomic(path, out, 0o644); err != nil {
+		return err
+	}
+	// After the write, not before: a load racing the write reads the old file
+	// and caches it, and only an invalidation after the rename clears that.
+	InvalidatePlatformSettingsCache()
+	return nil
+}
+
+// UpdatePlatformSettings runs a load-mutate-save cycle over the platform
+// settings file under the shared file lock, reading fresh from disk rather
+// than the cache. A caller patching one field (an account note) therefore
+// cannot revert fields another writer changed since its snapshot was taken.
+//
+// mutate must not call SavePlatformSettings or steam.UpdateSettings.
+func UpdatePlatformSettings(platformKey string, mutate func(*PlatformSettings) error) error {
+	if err := RequireSteamPlatform(platformKey); err != nil {
+		return err
+	}
+	defer LockPlatformSettingsFile()()
+	s, err := loadPlatformSettingsFromDisk(SteamPlatformName)
+	if err != nil {
+		return err
+	}
+	if err := mutate(&s); err != nil {
+		return err
+	}
+	return savePlatformSettingsLocked(SteamPlatformName, s)
 }
 
 // resetPlatformJSONToDefaults resets Steam settings via SetSteamReset.

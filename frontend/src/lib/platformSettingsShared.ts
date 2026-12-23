@@ -1,5 +1,4 @@
 export const ARG_SILENT = "-silent";
-export const ARG_VGUI = "-vgui";
 export const ARG_OFFLINE = "-offline";
 
 export const closingValues = ["Combined", "Close", "TaskKill"] as const;
@@ -49,6 +48,10 @@ export function sanitizeSettingsPayload(raw: unknown): Record<string, unknown> {
   delete next.Shortcuts;
   delete next.ShortcutsJson;
   delete next.AlwaysSwapOnShortcut;
+  // Leftover fields nothing reads; do not carry them back to the backend.
+  delete next.ShowLastUsed;
+  delete next.ProfileImageExpiryDays;
+  delete next.PullAccountImagesOnSwitch;
   if (!next.AccountNotes || typeof next.AccountNotes !== "object" || Array.isArray(next.AccountNotes)) {
     delete next.AccountNotes;
   }

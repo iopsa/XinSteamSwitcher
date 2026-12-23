@@ -7,71 +7,20 @@ import (
 
 type settingsBatchEffects struct {
 	dirty             bool
-	statsEnabled      *bool
-	offlineMode       *bool
 	controllerSupport *bool
-	autostart         bool
 }
 
 func applySettingsBatchUpdate(s *AppSettings, req SettingsBatchUpdate) settingsBatchEffects {
 	var effects settingsBatchEffects
-	applyBool := func(ptr *bool, val *bool) {
-		if val == nil {
-			return
-		}
-		*ptr = *val
-		effects.dirty = true
-	}
-	if req.OfflineMode != nil {
-		s.OfflineMode = *req.OfflineMode
-		effects.offlineMode = req.OfflineMode
-		effects.dirty = true
-	}
-	applyBool(&s.ProtocolEnabled, req.ProtocolEnabled)
-	applyBool(&s.ExitToTray, req.ExitToTray)
-	applyBool(&s.MinimizeOnSwitch, req.MinimizeOnSwitch)
-	applyBool(&s.StartTrayWithWindows, req.StartTrayWithWindows)
-	applyBool(&s.AlwaysRunAsAdmin, req.AlwaysRunAsAdmin)
-	if req.StartTrayWithWindows != nil || req.AlwaysRunAsAdmin != nil {
-		effects.autostart = true
-	}
-	applyBool(&s.StartProgramCentered, req.StartProgramCentered)
-	applyBool(&s.AnimationsEnabled, req.AnimationsEnabled)
-	applyBool(&s.ControllerSupportEnabled, req.ControllerSupportEnabled)
 	if req.ControllerSupportEnabled != nil {
+		s.ControllerSupportEnabled = *req.ControllerSupportEnabled
 		effects.controllerSupport = req.ControllerSupportEnabled
-	}
-	if req.StatsEnabled != nil {
-		s.StatsEnabled = *req.StatsEnabled
-		effects.statsEnabled = req.StatsEnabled
-		effects.dirty = true
-	}
-	if req.Language != nil {
-		s.Language = stringsDefault(*req.Language, "en-US")
-		effects.dirty = true
-	}
-	if req.Theme != nil {
-		nextTheme := sanitizeThemeID(*req.Theme)
-		if s.Theme != nextTheme {
-			s.ThemeAccentPreset = ""
-			s.ThemeAccentCustom = ""
-		}
-		s.Theme = nextTheme
-		effects.dirty = true
-	}
-	if req.ThemeAccentPreset != nil {
-		s.ThemeAccentPreset = sanitizeThemeAccentPreset(*req.ThemeAccentPreset)
-		effects.dirty = true
-	}
-	if req.ThemeAccentCustom != nil {
-		s.ThemeAccentCustom = sanitizeHexColor(*req.ThemeAccentCustom)
 		effects.dirty = true
 	}
 	if req.CommandPaletteHotkey != nil {
 		s.CommandPaletteHotkey = normalizeCommandPaletteHotkey(*req.CommandPaletteHotkey)
 		effects.dirty = true
 	}
-
 	return effects
 }
 
@@ -181,11 +130,4 @@ func normalizeCommandPaletteKey(value string) string {
 		}
 	}
 	return ""
-}
-
-func stringsDefault(value, fallback string) string {
-	if trimmed := strings.TrimSpace(value); trimmed != "" {
-		return trimmed
-	}
-	return fallback
 }

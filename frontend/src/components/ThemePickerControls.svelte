@@ -3,7 +3,10 @@
   import { viewportDropdown } from "../lib/actions/viewportDropdown";
   import { DUR, scaleFade } from "../lib/animation";
   import { dropdownDismiss } from "../lib/actions/dropdownDismiss";
+  import { get } from "svelte/store";
   import { t } from "../stores/i18n";
+  import { pushToast } from "../stores/toast";
+  import { formatToastWithError } from "../lib/formatWailsError";
   import {
     currentThemeAccentKey,
     currentThemeCustomAccentColor,
@@ -33,20 +36,42 @@
   $: customAccentPreviewColor = $currentThemeCustomAccentColor || currentAccent?.color || "#ffffff";
   $: windowsAccentPreviewColor = $currentWindowsThemeAccentColor || "#0078d4";
 
+  function showSaveError(error: unknown): void {
+    pushToast({
+      type: "error",
+      message: formatToastWithError(get(t)("Toast_SaveFailed"), error),
+      duration: 8000,
+    });
+  }
+
   async function pickTheme(id: string): Promise<void> {
-    await setUserTheme(id);
-    themeOpen = false;
-    accentOpen = false;
+    try {
+      await setUserTheme(id);
+    } catch (e) {
+      showSaveError(e);
+    } finally {
+      themeOpen = false;
+      accentOpen = false;
+    }
   }
 
   async function pickPresetAccent(id: string): Promise<void> {
-    await setUserThemeAccentPreset(id);
-    accentOpen = false;
+    try {
+      await setUserThemeAccentPreset(id);
+    } catch (e) {
+      showSaveError(e);
+    } finally {
+      accentOpen = false;
+    }
   }
 
   async function pickCustomAccent(): Promise<void> {
     const nextColor = currentAccent?.color || customAccentPreviewColor;
-    await setUserThemeAccentCustom(nextColor);
+    try {
+      await setUserThemeAccentCustom(nextColor);
+    } catch (e) {
+      showSaveError(e);
+    }
     accentOpen = false;
     await tick();
     if (typeof customAccentInput?.showPicker === "function") {
@@ -57,8 +82,13 @@
   }
 
   async function pickWindowsAccent(): Promise<void> {
-    await setUserThemeAccentPreset(WINDOWS_THEME_ACCENT_KEY);
-    accentOpen = false;
+    try {
+      await setUserThemeAccentPreset(WINDOWS_THEME_ACCENT_KEY);
+    } catch (e) {
+      showSaveError(e);
+    } finally {
+      accentOpen = false;
+    }
   }
 
   async function updateCustomAccent(event: Event): Promise<void> {
@@ -66,7 +96,13 @@
     if (!input) {
       return;
     }
-    await setUserThemeAccentCustom(input.value);
+    try {
+      await setUserThemeAccentCustom(input.value);
+    } catch (e) {
+      // Fires continuously while the colour picker is dragged; identical
+      // toasts merge, so this stays one row instead of a stack.
+      showSaveError(e);
+    }
   }
 </script>
 

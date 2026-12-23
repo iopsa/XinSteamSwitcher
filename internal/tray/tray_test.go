@@ -72,3 +72,35 @@ func TestSteamOnlyTrayUsers(t *testing.T) {
 		t.Fatalf("steamOnlyTrayUsers = %#v, want only the two Steam entries", got)
 	}
 }
+
+func TestTrayMaxZeroClearsAndPruneTrims(t *testing.T) {
+	testTrayUsersPath = t.TempDir() + "/Tray_Users.json"
+	t.Cleanup(func() { testTrayUsersPath = "" })
+
+	for _, id := range []string{"76561197960287930", "76561197960287931", "76561197960287932"} {
+		if err := AddUser("Steam", "+s:"+id, id, 3); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := PruneToMax("Steam", 1); err != nil {
+		t.Fatal(err)
+	}
+	users, err := LoadUsers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(users["Steam"]) != 1 {
+		t.Fatalf("after prune to 1: %v", users["Steam"])
+	}
+	// max=0 clears instead of leaving the old accounts shown forever.
+	if err := SyncPlatformUsers("Steam", map[string]string{}, 0); err != nil {
+		t.Fatal(err)
+	}
+	users, err = LoadUsers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(users["Steam"]) != 0 {
+		t.Fatalf("after sync max=0: %v", users["Steam"])
+	}
+}

@@ -6,10 +6,27 @@ import (
 	"path/filepath"
 	"strings"
 
+	"XinSteamSwitcher/internal/accounttags"
 	"XinSteamSwitcher/internal/fsutil"
 	"XinSteamSwitcher/internal/paths"
 	"XinSteamSwitcher/internal/platform"
 )
+
+func init() {
+	accounttags.ManagedTagEnabled = func(name string) bool {
+		st, err := LoadSettings()
+		if err != nil {
+			return true
+		}
+		switch name {
+		case accounttags.ManagedTagCS2Cooldown:
+			return st.SteamCollectCS2Cooldowns
+		case accounttags.ManagedTagCS2Prime, accounttags.ManagedTagCS2NonPrime:
+			return st.SteamShowCS2PrimeTag
+		}
+		return true
+	}
+}
 
 const settingsFileName = "SteamSettings.json"
 
@@ -132,6 +149,10 @@ func LoadSettings() (Settings, error) {
 	delete(raw, "shortcuts")
 	delete(raw, "ShortcutsJson")
 	delete(raw, "AlwaysSwapOnShortcut")
+	// Leftover fields nothing reads; ignored here, dropped on save.
+	delete(raw, "ShowLastUsed")
+	delete(raw, "ProfileImageExpiryDays")
+	delete(raw, "PullAccountImagesOnSwitch")
 	// Legacy StartSilent bool → LaunchArguments token (-silent); key dropped on save.
 	legacySilent := jsonRawMessageBool(raw["StartSilent"])
 	delete(raw, "StartSilent")
@@ -151,12 +172,17 @@ func LoadSettings() (Settings, error) {
 	if legacySilent {
 		s.LaunchArguments = platform.EnsureLaunchArg(s.LaunchArguments, "-silent")
 	}
+	// -vgui (old UI) is not honoured by current Steam and its toggle is gone;
+	// strip a stored token so it stops being passed on every launch.
+	s.LaunchArguments = removeLaunchArgToken(s.LaunchArguments, "-vgui")
 	s.FolderPath = NormalizeFolderPath(s.FolderPath)
 	if s.AccountNotes == nil {
 		s.AccountNotes = map[string]string{}
 	}
-	if s.SteamImageExpiryTime <= 0 {
-		s.SteamImageExpiryTime = 7
+	// 0 is honoured: profile images expire immediately (refresh every time).
+	// Only an absent key gets the 7-day default, via defaultSettings above.
+	if s.SteamImageExpiryTime < 0 {
+		s.SteamImageExpiryTime = 0
 	}
 	if strings.TrimSpace(s.ClosingMethod) == "" {
 		s.ClosingMethod = "Combined"
@@ -208,7 +234,24 @@ func SaveSettings(s Settings) error {
 	if err != nil {
 		return err
 	}
-	return fsutil.WriteFileAtomic(path, data, 0o644)
+	if err := fsutil.WriteFileAtomic(path, data, 0o644); err != nil {
+		return err
+	}
+	// Same file the platform package caches a slice of: drop that cache or
+	// platform readers keep serving the pre-save admin/tray/notes snapshot.
+	platform.InvalidatePlatformSettingsCache()
+	return nil
+}
+
+// removeLaunchArgToken drops every occurrence of flag (case-insensitive).
+func removeLaunchArgToken(line, flag string) string {
+	kept := make([]string, 0)
+	for _, tok := range platform.LaunchArgTokens(line) {
+		if !strings.EqualFold(tok, flag) {
+			kept = append(kept, tok)
+		}
+	}
+	return strings.Join(kept, " ")
 }
 
 // NormalizeFolderPath strips a trailing steam.exe and ensures directory form.

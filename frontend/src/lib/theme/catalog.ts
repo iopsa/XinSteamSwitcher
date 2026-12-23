@@ -14,17 +14,10 @@ export const themeStyles = import.meta.glob("../../styles/themes/*/style.scss", 
   import: "default",
 }) as Record<string, () => Promise<string>>;
 
-const themeBackgrounds = import.meta.glob(
-  "../../styles/themes/*/*.{jpg,jpeg,png,webp,gif,svg}",
-  { eager: true, import: "default" }
-) as Record<string, string>;
-
 type ThemeInfoYaml = {
   name?: unknown;
   accent?: unknown;
   accents?: unknown;
-  googleFontsCss?: unknown;
-  background?: unknown;
 };
 
 function normPath(p: string): string {
@@ -44,45 +37,6 @@ export function styleLoaderPathForId(themeId: string): string | null {
     }
   }
   return null;
-}
-
-function sanitizeThemeBackgroundFilename(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  if (!/^[a-zA-Z0-9_-]+\.(jpe?g|png|webp|gif|svg)$/i.test(trimmed)) return null;
-  return trimmed;
-}
-
-function findThemeBackgroundUrl(themeId: string, filename: string): string | null {
-  const suffix = normPath(`themes/${themeId}/${filename}`);
-  for (const [path, url] of Object.entries(themeBackgrounds)) {
-    if (normPath(path).endsWith(suffix)) {
-      return url;
-    }
-  }
-  return null;
-}
-
-function sanitizeGoogleFontsCssUrl(value: unknown): string | null {
-  if (typeof value !== "string") {
-    return null;
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return null;
-  }
-  try {
-    const url = new URL(trimmed);
-    if (url.protocol !== "https:") {
-      return null;
-    }
-    if (!/^fonts\.googleapis\.com$/i.test(url.hostname)) {
-      return null;
-    }
-    return url.href;
-  } catch {
-    return null;
-  }
 }
 
 function accentKeyFromLabel(label: string): string {
@@ -142,11 +96,6 @@ function parseThemeInfo(info: unknown, id: string): ThemeOption | null {
   return {
     id,
     label,
-    googleFontsCss: sanitizeGoogleFontsCssUrl(parsed.googleFontsCss),
-    backgroundUrl: (() => {
-      const fn = sanitizeThemeBackgroundFilename(parsed.background);
-      return fn ? findThemeBackgroundUrl(id, fn) : null;
-    })(),
     defaultAccentColor: accent,
     defaultAccentKey,
     accents,

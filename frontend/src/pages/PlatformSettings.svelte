@@ -9,6 +9,7 @@
   import PlatformSettingsSteamSection from "../components/settings/PlatformSettingsSteamSection.svelte";
   import PlatformSettingsToolsSection from "../components/settings/PlatformSettingsToolsSection.svelte";
   import { settingsFilter } from "../lib/settingsFilter";
+  import { escapeHtml } from "../lib/html";
   import * as Wails from "../../bindings/XinSteamSwitcher/internal/platform/platformservice.js";
   import * as Shortcuts from "wails-shortcuts-service";
   import { GetSteamSettings, RefreshVACStatus, RefreshAllSteamImages } from "../../bindings/XinSteamSwitcher/internal/steam/steamservice.js";
@@ -18,12 +19,12 @@
   import {
     ARG_OFFLINE,
     ARG_SILENT,
-    ARG_VGUI,
     hasLaunchArgFlag,
     sanitizeSettingsPayload,
     isClosingMethodForcedPayload,
   } from "../lib/platformSettingsShared";
   import { steamSwitchCoordinator } from "../lib/steam/switchCoordinator";
+  import { formatWailsError } from "../lib/formatWailsError";
   import "../styles/Settings.scss";
 
   export let name: string;
@@ -39,15 +40,16 @@
   let loadError = "";
 
   let hasDesktopShortcut = false;
-  let hasCachePaths = false;
   let hasBackupFolders = false;
-  let clearingCache = false;
   let backingUp = false;
   let restoringBackup = false;
   let closingMethodUiLocked = false;
 
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let steamSavePending = false;
+  // Last snapshot the backend accepted, so a failed save can put the toggles
+  // back instead of leaving them looking active over unsaved state.
+  let lastSavedSteamSettings: string | null = null;
 
   let query = "";
   let visibleGroups = -1;
@@ -55,10 +57,6 @@
   $: silentOn =
     steamSettings
       ? hasLaunchArgFlag(steamSettings.LaunchArguments ?? "", ARG_SILENT)
-      : false;
-  $: oldUiOn =
-    steamSettings
-      ? hasLaunchArgFlag(steamSettings.LaunchArguments ?? "", ARG_VGUI)
       : false;
   $: steamOfflineOn =
     steamSettings
@@ -79,10 +77,31 @@
     saveTimer = undefined;
     if (!steamSettings || !steamSavePending) return;
     steamSavePending = false;
+    const attempted = JSON.stringify(steamSettings);
     try {
       await steamSwitchCoordinator.saveSettings(steamSettings);
+      lastSavedSteamSettings = attempted;
       requestPlatformAccountsRefresh(name);
-    } catch {}
+    } catch (e) {
+      pushToast({
+        type: "error",
+        title: "",
+        message: formatWailsError(e) || String(e),
+        duration: 8000,
+      });
+      // Revert only if nothing newer was edited while the save was in
+      // flight; newer edits keep their own pending save.
+      if (
+        lastSavedSteamSettings !== null &&
+        steamSettings &&
+        JSON.stringify(steamSettings) === attempted
+      ) {
+        steamSettings = Settings.createFrom(
+          JSON.parse(lastSavedSteamSettings) as Partial<Settings>,
+        );
+        if (steamSettings.LaunchArguments === undefined) steamSettings.LaunchArguments = "";
+      }
+    }
   }
 
   function bumpSteamSettings(): void {
@@ -105,14 +124,6 @@
       hasDesktopShortcut = await Shortcuts.PlatformShortcutExists(name);
     } catch {
       hasDesktopShortcut = false;
-    }
-  }
-
-  async function refreshCachePathState(): Promise<void> {
-    try {
-      hasCachePaths = await Wails.HasPlatformCachePaths(name);
-    } catch {
-      hasCachePaths = false;
     }
   }
 
@@ -165,7 +176,6 @@
       try {
         await refreshInstallFolder();
         await loadSteamSettings();
-        await refreshCachePathState();
         await refreshBackupPathState();
         await refreshDesktopShortcutState();
       } catch (e) {
@@ -182,7 +192,7 @@
     try {
       const r = await Wails.ResolvePlatformLaunch(name);
       const picked = await openFolderPicker({
-        title: $t("Modal_Title_LocatePlatform", { platform: name }),
+        title: $t("Settings_PickSteamExe"),
         body: `<p>${$t("Modal_LocatePlatform", { platformExe: r.soughtExeName })}</p>`,
         initialPath: r.initialPath ?? installFolder ?? "",
         dirsOnly: false,
@@ -194,6 +204,7 @@
         await refreshInstallFolder();
         const raw = await GetSteamSettings();
         steamSettings = Settings.createFrom(sanitizeSettingsPayload(raw) as Partial<Settings>);
+        lastSavedSteamSettings = JSON.stringify(steamSettings);
         pushToast({
           type: "success",
           title: "",
@@ -216,12 +227,13 @@
     closingMethodUiLocked = isClosingMethodForcedPayload(raw);
     steamSettings = Settings.createFrom(sanitizeSettingsPayload(raw) as Partial<Settings>);
     if (steamSettings.LaunchArguments === undefined) steamSettings.LaunchArguments = "";
+    lastSavedSteamSettings = JSON.stringify(steamSettings);
   }
 
   async function onReset(): Promise<void> {
     const ok = await openConfirm({
-      title: $t("Button_ResetSettings"),
-      body: `<p>${$t("Settings_ResetConfirm", { platform: name })}</p>`,
+      title: $t("Button_ResetSteamSettings"),
+      body: `<p>${$t("Settings_ResetSteamSettingsConfirm", { platform: name })}</p>`,
       style: "yesno",
       positiveLabel: $t("Yes"),
       negativeLabel: $t("No"),
@@ -233,7 +245,7 @@
       await refreshInstallFolder();
       await loadSteamSettings();
       await refreshDesktopShortcutState();
-    }, $t("Toast_SettingsReset"));
+    }, $t("Toast_SteamSettingsReset"));
   }
 
   async function onOpenFolder(): Promise<void> {
@@ -246,24 +258,6 @@
         message: e instanceof Error ? e.message : String(e),
         duration: 8000,
       });
-    }
-  }
-
-  async function onClearCache(): Promise<void> {
-    if (clearingCache) return;
-    clearingCache = true;
-    try {
-      await Wails.ClearPlatformCache(name);
-      pushToast({ type: "success", title: "", message: $t("Done"), duration: 4000 });
-    } catch (e) {
-      pushToast({
-        type: "error",
-        title: "",
-        message: e instanceof Error ? e.message : String(e),
-        duration: 8000,
-      });
-    } finally {
-      clearingCache = false;
     }
   }
 
@@ -302,8 +296,27 @@
     if (restoringBackup) return;
     restoringBackup = true;
     try {
-      await Wails.RestoreLatestPlatformBackup(name);
-      pushToast({ type: "success", title: "", message: $t("Toast_RestoreComplete"), duration: 5000 });
+      // Name the exact archive and get confirmation first: restoring
+      // overwrites the current Steam config and userdata.
+      const archive = await Wails.LatestPlatformBackupArchive(name);
+      const archiveName = archive.split(/[\\/]/).pop() || archive;
+      const ok = await openConfirm({
+        title: $t("Button_Restore"),
+        body: `<p>${$t("Settings_RestoreConfirm", { archive: escapeHtml(archiveName) })}</p>`,
+        style: "yesno",
+        positiveLabel: $t("Button_Restore"),
+        negativeLabel: $t("Button_Cancel"),
+      });
+      if (!ok) return;
+      const result = await Wails.RestoreLatestPlatformBackup(name);
+      pushToast({
+        type: "success",
+        title: "",
+        message: result.safetyBackupPath
+          ? $t("Toast_RestoreCompleteWithSafety", { path: result.safetyBackupPath })
+          : $t("Toast_RestoreComplete"),
+        duration: 8000,
+      });
     } catch (e) {
       pushToast({
         type: "error",
@@ -324,14 +337,18 @@
       pushToast({
         type: "error",
         title: "",
-        message: e instanceof Error ? e.message : String(e),
+        // Backend refusal keys (e.g. CollectInfo off) are i18n keys.
+        message: formatWailsError(e, {
+          i18nFirstLineKeys: new Set(["Toast_CollectInfoDisabled"]),
+          translateMessage: (k) => $t(k),
+        }),
         duration: 8000,
       });
     }
   }
 
   async function onRefreshVac(): Promise<void> {
-    await runWithToast(() => RefreshVACStatus(), $t("Toast_Steam_VacCleared"));
+    await runWithToast(() => RefreshVACStatus(), $t("Toast_Steam_VacRefreshing"));
   }
 
   async function onRefreshImages(): Promise<void> {
@@ -360,7 +377,6 @@
         {steamSettings}
         {hasDesktopShortcut}
         {silentOn}
-        {oldUiOn}
         {steamOfflineOn}
         {closingMethodUiLocked}
         on:save={onSteamSave}
@@ -373,14 +389,11 @@
       <PlatformSettingsToolsSection
         {name}
         {installFolder}
-        {hasCachePaths}
         {hasBackupFolders}
-        {clearingCache}
         {backingUp}
         {restoringBackup}
         on:pickFolder={onPickFolder}
         on:reset={onReset}
-        on:clearCache={onClearCache}
         on:backup={(e) => onBackup(e.detail.everything)}
         on:openBackupFolder={onOpenBackupFolder}
         on:restoreLatestBackup={onRestoreLatestBackup}

@@ -351,11 +351,23 @@ func ClearManagedTag(platformKey, name string) error {
 // THIS account. It must never be written to the definition: a definition-level
 // expiry is shared, and pruneExpiredTagsInFile strips such a tag from every
 // account at once. Empty means the tag stays until removed.
+// ManagedTagEnabled, when set, reports whether a managed tag's feature is
+// currently switched on. The steam package registers it (this package cannot
+// import steam settings without a cycle). It exists because the CS2 sweep
+// runs when any of cooldown/rank/Prime is on and re-applied the cooldown tag
+// even with cooldown collection off, resurrecting a tag the settings save
+// had just cleared.
+var ManagedTagEnabled func(name string) bool
+
 func SetManagedTag(platformKey, uniqueID, name string, on bool, expiresAt string) error {
 	platformKey = strings.TrimSpace(platformKey)
 	uniqueID = strings.TrimSpace(uniqueID)
 	name = strings.TrimSpace(name)
 	if platformKey == "" || uniqueID == "" || name == "" {
+		return nil
+	}
+	if on && ManagedTagEnabled != nil && !ManagedTagEnabled(name) {
+		// Feature off: applying is a no-op. Removal (on=false) always runs.
 		return nil
 	}
 	normalizedExpiry, err := normalizeExpiryString(expiresAt)

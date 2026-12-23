@@ -31,6 +31,7 @@
     repairInterruptedRestore,
     removeAppPassword,
     retryQuarantineImport,
+    changeAppPassword,
     securityStatus,
     setAppPassword,
     type SecurityQuarantineInfo,
@@ -50,9 +51,12 @@
   import { createToggle } from "../lib/useToggleSetting";
   import { openMoveUserDataModal, openUserDataFolder, openStatsModal } from "../lib/settingsOperations";
 
+  // The backend build config is the single source for the version; when it
+  // cannot be read, show a dash rather than a hardcoded number that goes
+  // stale on the next release.
   function formatAppVersion(version: string): string {
     const trimmed = version.trim();
-    if (!trimmed) return "v0.1.1";
+    if (!trimmed) return "—";
     return trimmed.startsWith("v") ? trimmed : `v${trimmed}`;
   }
 
@@ -379,6 +383,31 @@
     }
   }
 
+  async function onChangeAppPassword(): Promise<void> {
+    if (get(securityLoading)) return;
+    const current = await promptSecurityPassword(
+      $t("Security_ChangeAppPassword"),
+      $t("Security_CurrentPasswordBody"),
+    );
+    if (current === null) return;
+    const result = await openPasswordSetupModal({
+      title: $t("Security_ChangeAppPassword"),
+      positiveLabel: $t("Security_ChangeAppPassword"),
+      negativeLabel: $t("Button_Cancel"),
+    });
+    if (!result) return;
+    securityLoading.set(true);
+    try {
+      await changeAppPassword(current, result.password);
+      await refreshSecurity();
+      pushToast({ type: "success", message: $t("Security_AppPasswordChanged"), duration: 4000 });
+    } catch (e) {
+      pushToast({ type: "error", message: formatToastWithError($t("Security_PasswordActionFailed"), e), duration: 8000 });
+    } finally {
+      securityLoading.set(false);
+    }
+  }
+
   async function onRemoveAppPassword(): Promise<void> {
     if (get(securityLoading)) return;
     const password = await promptSecurityPassword(
@@ -521,6 +550,7 @@
       checked={$offlineMode}
       disabled={$offlineLoading}
       label={$t("Settings_OfflineMode")}
+      tooltip={$t("Settings_OfflineMode_Tooltip")}
       span
       on:change={() => void toggleOfflineMode()}
     />
@@ -687,6 +717,10 @@
 <SettingsGroup title={$t("Settings_Header_Security")}>
   <div class="settings-actions">
     {#if $securityStatus.appPasswordSet}
+      <button type="button" class="btnicontext" disabled={$securityLoading} on:click={() => void onChangeAppPassword()}>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6A6 6 0 1 1 7 18 6 6 0 1 1 7 6ZM7 9.4A2.6 2.6 0 1 0 7 14.6 2.6 2.6 0 1 0 7 9.4ZM11 10.2H22.5V17.5H19.8V13.8H17.3V18.5H14.8V13.8H11Z"/></svg>
+        {$t("Security_ChangeAppPassword")}
+      </button>
       <button type="button" class="btnicontext" disabled={$securityLoading} on:click={() => void onRemoveAppPassword()}>
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 10V8A5.5 5.5 0 0 1 13.5 8V13H10.5V8A2.5 2.5 0 0 0 5.5 8V10ZM9.8 11H20.2A1.8 1.8 0 0 1 22 12.8V20.7A1.8 1.8 0 0 1 20.2 22.5H9.8A1.8 1.8 0 0 1 8 20.7V12.8A1.8 1.8 0 0 1 9.8 11Z"/></svg>
         {$t("Security_RemoveAppPassword")}
@@ -768,7 +802,7 @@
 </SettingsGroup>
 
 <SettingsGroup title={$t("Settings_Header_Program")}>
-  <SettingsField label={formatAppVersion(currentVersion || "0.1.1")} spread />
+  <SettingsField label={formatAppVersion(currentVersion)} spread />
 </SettingsGroup>
 
 <style lang="scss">

@@ -19,8 +19,6 @@ export type ResolvedThemeAccent = ThemeAccentOption & {
 export type ThemeOption = {
   id: string;
   label: string;
-  googleFontsCss: string | null;
-  backgroundUrl: string | null;
   defaultAccentColor: string;
   defaultAccentKey: string;
   accents: ThemeAccentOption[];
@@ -29,8 +27,6 @@ export type ThemeOption = {
 export const DEFAULT_THEME_OPTION: ThemeOption = {
   id: DEFAULT_THEME_ID,
   label: "Dark",
-  googleFontsCss: null,
-  backgroundUrl: null,
   defaultAccentColor: "#fe771e",
   defaultAccentKey: "slash-orange",
   accents: [

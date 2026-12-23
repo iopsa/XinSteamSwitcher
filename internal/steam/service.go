@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"XinSteamSwitcher/internal/accountlist"
-	"XinSteamSwitcher/internal/appclient"
 	"XinSteamSwitcher/internal/accounttags"
+	"XinSteamSwitcher/internal/appclient"
 	"XinSteamSwitcher/internal/crashlog"
 	"XinSteamSwitcher/internal/platform"
 	"XinSteamSwitcher/internal/profileimage"
@@ -398,8 +398,25 @@ func (s *SteamService) GetSteamSettings() (Settings, error) {
 func (s *SteamService) SaveSteamSettings(st Settings) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := SaveSettings(st); err != nil {
+	// Merge onto the current file under the settings lock instead of writing
+	// the UI's whole snapshot: fields the settings page does not edit -
+	// account notes, the install folder, hidden ban status - are written by
+	// other paths while the page is open, and a stale snapshot reverted them.
+	var prev Settings
+	if err := UpdateSettings(func(cur *Settings) error {
+		prev = *cur
+		merged := st
+		merged.AccountNotes = cur.AccountNotes
+		merged.FolderPath = cur.FolderPath
+		merged.HiddenBanStatus = cur.HiddenBanStatus
+		*cur = merged
+		return nil
+	}); err != nil {
 		return err
+	}
+	// Tray max / tray name apply now, not at the next swap or restart.
+	if prev.TrayAccNumber != st.TrayAccNumber || prev.SteamTrayAccountName != st.SteamTrayAccountName {
+		SyncTrayKnownAccounts()
 	}
 	// Turning a state off has to take its tags with it. They cannot be removed by
 	// hand, so without this they would sit on the account permanently.
@@ -420,10 +437,29 @@ func (s *SteamService) SaveSteamSettings(st Settings) error {
 	return nil
 }
 
+// errCollectInfoDisabled is an i18n key: the frontend translates it. Manual
+// refresh while CollectInfo is off must say so instead of toasting success
+// over data that is frozen by that very setting.
+var errCollectInfoDisabled = errors.New("Toast_CollectInfoDisabled")
+
+func collectInfoEnabled() error {
+	st, err := LoadSettings()
+	if err != nil {
+		return err
+	}
+	if !st.CollectInfo {
+		return errCollectInfoDisabled
+	}
+	return nil
+}
+
 func (s *SteamService) RefreshVACStatus() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
+	if err := collectInfoEnabled(); err != nil {
 		return err
 	}
 	if err := markVACProfileCachesStale(); err != nil {
@@ -452,6 +488,11 @@ func (s *SteamService) RefreshAllSteamImages() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
+	// Before marking anything stale: with CollectInfo off the refresh round
+	// is a no-op, and ageing the caches would only freeze them harder.
+	if err := collectInfoEnabled(); err != nil {
 		return err
 	}
 	if err := markVACProfileCachesStale(); err != nil {

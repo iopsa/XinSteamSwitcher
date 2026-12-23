@@ -156,16 +156,22 @@ func normalizeBackgroundFit(fit string) string {
 	}
 }
 
-func buildAppBgInfo(img string, opacity, blur float64, alignment, fit string, override bool, luma BackgroundLuma, cacheToken string) AppBackgroundInfo {
+// bgOpacityOrDefault resolves a stored opacity: nil is unset and reads as
+// the default, while an explicit 0 stays 0.
+func bgOpacityOrDefault(opacity *float64) float64 {
+	if opacity == nil {
+		return defaultBgOpacity
+	}
+	return min(max(*opacity, 0), 1)
+}
+
+func buildAppBgInfo(img string, opacity *float64, blur float64, alignment, fit string, luma BackgroundLuma, cacheToken string) AppBackgroundInfo {
 	alignment = normalizeBackgroundAlignment(alignment)
 	fit = normalizeBackgroundFit(fit)
 	if img == "" {
-		return AppBackgroundInfo{Opacity: defaultBgOpacity, Blur: defaultBgBlur, Alignment: alignment, Fit: fit, ThemeBgOverride: override}
+		return AppBackgroundInfo{Opacity: defaultBgOpacity, Blur: defaultBgBlur, Alignment: alignment, Fit: fit}
 	}
-	op := opacity
-	if op <= 0 {
-		op = defaultBgOpacity
-	}
+	op := bgOpacityOrDefault(opacity)
 	bl := blur
 	if bl < 0 {
 		bl = defaultBgBlur
@@ -175,14 +181,13 @@ func buildAppBgInfo(img string, opacity, blur float64, alignment, fit string, ov
 		url += "?_xssv=" + cacheToken
 	}
 	return AppBackgroundInfo{
-		HasImage:        true,
-		ImageURL:        url,
-		Opacity:         op,
-		Blur:            bl,
-		Alignment:       alignment,
-		Fit:             fit,
-		ThemeBgOverride: override,
-		Luma:            luma,
+		HasImage:  true,
+		ImageURL:  url,
+		Opacity:   op,
+		Blur:      bl,
+		Alignment: alignment,
+		Fit:       fit,
+		Luma:      luma,
 	}
 }
 
@@ -208,7 +213,7 @@ func (p *PlatformService) GetAppBackground() (AppBackgroundInfo, error) {
 	if err != nil {
 		return AppBackgroundInfo{}, err
 	}
-	return buildAppBgInfo(s.AppBgImage, s.AppBgOpacity, s.AppBgBlur, s.AppBgAlignment, s.AppBgFit, s.ThemeBgOverride, s.AppBgLuma, bgCacheToken(bgInstallDir(), s.AppBgImage)), nil
+	return buildAppBgInfo(s.AppBgImage, s.AppBgOpacity, s.AppBgBlur, s.AppBgAlignment, s.AppBgFit, s.AppBgLuma, bgCacheToken(bgInstallDir(), s.AppBgImage)), nil
 }
 
 func (p *PlatformService) SetAppBackground(imagePath string) error {
@@ -243,9 +248,9 @@ func (p *PlatformService) SetAppBackground(imagePath string) error {
 	}
 	s.AppBgImage = dstName
 	s.AppBgLuma = measureInstalledBg(dir, dstName)
-	s.ThemeBgOverride = true
-	if s.AppBgOpacity <= 0 {
-		s.AppBgOpacity = defaultBgOpacity
+	if s.AppBgOpacity == nil {
+		opacity := defaultBgOpacity
+		s.AppBgOpacity = &opacity
 	}
 	if s.AppBgBlur < 0 {
 		s.AppBgBlur = defaultBgBlur
@@ -272,27 +277,9 @@ func (p *PlatformService) ClearAppBackground() error {
 		return err
 	}
 	s.AppBgImage = ""
-	s.AppBgOpacity = 0
+	s.AppBgOpacity = nil
 	s.AppBgBlur = 0
 	s.AppBgLuma = BackgroundLuma{}
-	s.ThemeBgOverride = true
-	return saveSettingsAtomic(exeDir, s)
-}
-
-// SetThemeBgOverride persists whether the user's background choice overrides the active
-// theme's bundled background. Pass false to let the theme background show again.
-func (p *PlatformService) SetThemeBgOverride(val bool) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	exeDir, err := ResolveExeDir()
-	if err != nil {
-		return err
-	}
-	s, err := loadSettings(exeDir)
-	if err != nil {
-		return err
-	}
-	s.ThemeBgOverride = val
 	return saveSettingsAtomic(exeDir, s)
 }
 
@@ -312,7 +299,7 @@ func (p *PlatformService) SetAppBackgroundOpacity(opacity float64) error {
 	if err != nil {
 		return err
 	}
-	s.AppBgOpacity = opacity
+	s.AppBgOpacity = &opacity
 	return saveSettingsAtomic(exeDir, s)
 }
 
@@ -390,7 +377,7 @@ func (p *PlatformService) GetPlatformBackground(platformKey string) (AppBackgrou
 	if !ok {
 		return AppBackgroundInfo{Opacity: defaultBgOpacity, Blur: defaultBgBlur, Alignment: defaultBgAlignment, Fit: defaultBgFit}, nil
 	}
-	return buildAppBgInfo(ps.Image, ps.Opacity, ps.Blur, ps.Alignment, ps.Fit, false, ps.Luma, bgCacheToken(bgInstallDir(), ps.Image)), nil
+	return buildAppBgInfo(ps.Image, ps.Opacity, ps.Blur, ps.Alignment, ps.Fit, ps.Luma, bgCacheToken(bgInstallDir(), ps.Image)), nil
 }
 
 func (p *PlatformService) SetPlatformBackground(platformKey, imagePath string) error {
@@ -431,8 +418,9 @@ func (p *PlatformService) SetPlatformBackground(platformKey, imagePath string) e
 	ps := s.PlatformBgs[platformKey]
 	ps.Image = dstName
 	ps.Luma = measureInstalledBg(dir, dstName)
-	if ps.Opacity <= 0 {
-		ps.Opacity = defaultBgOpacity
+	if ps.Opacity == nil {
+		opacity := defaultBgOpacity
+		ps.Opacity = &opacity
 	}
 	if ps.Blur < 0 {
 		ps.Blur = defaultBgBlur
@@ -473,7 +461,8 @@ func (p *PlatformService) ClearPlatformBackground(platformKey string) error {
 }
 
 func (p *PlatformService) SetPlatformBackgroundOpacity(platformKey string, opacity float64) error {
-	return p.updatePlatformBg(platformKey, func(ps *PlatformBgSettings) { ps.Opacity = min(max(opacity, 0), 1) })
+	clamped := min(max(opacity, 0), 1)
+	return p.updatePlatformBg(platformKey, func(ps *PlatformBgSettings) { ps.Opacity = &clamped })
 }
 
 func (p *PlatformService) SetPlatformBackgroundBlur(platformKey string, blur float64) error {

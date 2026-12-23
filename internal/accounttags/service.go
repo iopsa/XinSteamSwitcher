@@ -37,19 +37,20 @@ func (b *Service) SetAccountNote(platformKey, uniqueID, note string) error {
 	if err := security.RequireUnlocked(); err != nil {
 		return err
 	}
-	ps, err := platform.LoadPlatformSettings(platformKey)
-	if err != nil {
-		return err
-	}
-	if ps.AccountNotes == nil {
-		ps.AccountNotes = map[string]string{}
-	}
 	uniqueID = strings.TrimSpace(uniqueID)
 	if uniqueID == "" {
 		return nil
 	}
-	ps.AccountNotes[uniqueID] = note
-	return platform.SavePlatformSettings(strings.TrimSpace(platformKey), ps)
+	// Merge under the settings file lock from a fresh read: saving a whole
+	// snapshot here reverted admin/tray/launch fields changed since the
+	// snapshot (or its cache entry) was taken.
+	return platform.UpdatePlatformSettings(strings.TrimSpace(platformKey), func(ps *platform.PlatformSettings) error {
+		if ps.AccountNotes == nil {
+			ps.AccountNotes = map[string]string{}
+		}
+		ps.AccountNotes[uniqueID] = note
+		return nil
+	})
 }
 
 func (b *Service) RenameAccount(platformKey, uniqueID, newName string) error {

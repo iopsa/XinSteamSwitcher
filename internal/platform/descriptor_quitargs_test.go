@@ -11,7 +11,7 @@ func TestDescriptorQuitArgsParse(t *testing.T) {
 	}{
 		{"with quit", `{"Platforms":{"Steam":{"ExesToEnd":["steam.exe"],"Extras":{"QuitArgs":"-shutdown"}}}}`, []string{"-shutdown"}},
 		{"multi arg", `{"Platforms":{"Steam":{"ExesToEnd":["steam.exe"],"Extras":{"QuitArgs":"  --quit  --now "}}}}`, []string{"--quit", "--now"}},
-		{"no quit", `{"Platforms":{"Steam":{"ExesToEnd":["steam.exe"],"Extras":{"CachePaths":["x"]}}}}`, nil},
+		{"no quit", `{"Platforms":{"Steam":{"ExesToEnd":["steam.exe"]}}}`, nil},
 	} {
 		d, err := ParseDescriptor([]byte(tc.raw), SteamPlatformName)
 		if err != nil {

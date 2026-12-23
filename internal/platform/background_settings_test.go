@@ -65,12 +65,12 @@ func TestNormalizeAppSettingsDefaultsSanitizesBackgroundLayout(t *testing.T) {
 }
 
 func TestBuildAppBgInfoAlwaysReturnsNormalizedBackgroundLayout(t *testing.T) {
-	info := buildAppBgInfo("", 0, 0, "Top", "contain", false, BackgroundLuma{}, "")
+	info := buildAppBgInfo("", nil, 0, "Top", "contain", BackgroundLuma{}, "")
 	if info.Alignment != "top" || info.Fit != "contain" {
 		t.Fatalf("background info layout = %q/%q, want top/contain", info.Alignment, info.Fit)
 	}
 
-	info = buildAppBgInfo("app-bg.webp", 0.5, 2, "diagonal", "crop", true, BackgroundLuma{}, "")
+	info = buildAppBgInfo("app-bg.webp", opacityPtr(0.5), 2, "diagonal", "crop", BackgroundLuma{}, "")
 	if info.Alignment != defaultBgAlignment || info.Fit != defaultBgFit {
 		t.Fatalf("invalid background info layout = %q/%q, want %q/%q", info.Alignment, info.Fit, defaultBgAlignment, defaultBgFit)
 	}
@@ -78,14 +78,14 @@ func TestBuildAppBgInfoAlwaysReturnsNormalizedBackgroundLayout(t *testing.T) {
 
 func TestBuildAppBgInfoCarriesMeasuredLuma(t *testing.T) {
 	luma := BackgroundLuma{Measured: true, Mean: 0.12, Low: 0.04, High: 0.31}
-	info := buildAppBgInfo("app-bg.png", 0.5, 2, "top", "cover", true, luma, "")
+	info := buildAppBgInfo("app-bg.png", opacityPtr(0.5), 2, "top", "cover", luma, "")
 	if info.Luma != luma {
 		t.Fatalf("luma = %+v, want %+v", info.Luma, luma)
 	}
 
 	// No image means no background to measure, so the luma must not leak through
 	// and tell the UI how bright a picture that is not showing is.
-	if info := buildAppBgInfo("", 0, 0, "top", "cover", false, luma, ""); info.Luma.Measured {
+	if info := buildAppBgInfo("", nil, 0, "top", "cover", luma, ""); info.Luma.Measured {
 		t.Fatalf("luma = %+v, want unmeasured when there is no image", info.Luma)
 	}
 }
@@ -117,13 +117,52 @@ func TestBgCacheTokenChangesWhenImageIsReplaced(t *testing.T) {
 }
 
 func TestBuildAppBgInfoAppendsCacheTokenToImageURL(t *testing.T) {
-	info := buildAppBgInfo("app-bg.jpg", 0.5, 2, "top", "cover", true, BackgroundLuma{}, "123-45")
+	info := buildAppBgInfo("app-bg.jpg", opacityPtr(0.5), 2, "top", "cover", BackgroundLuma{}, "123-45")
 	if info.ImageURL != "/backgrounds/app-bg.jpg?_xssv=123-45" {
 		t.Fatalf("image URL = %q", info.ImageURL)
 	}
 
-	info = buildAppBgInfo("app-bg.jpg", 0.5, 2, "top", "cover", true, BackgroundLuma{}, "")
+	info = buildAppBgInfo("app-bg.jpg", opacityPtr(0.5), 2, "top", "cover", BackgroundLuma{}, "")
 	if info.ImageURL != "/backgrounds/app-bg.jpg" {
 		t.Fatalf("image URL without a token = %q", info.ImageURL)
+	}
+}
+
+func opacityPtr(v float64) *float64 { return &v }
+
+// An explicit 0% on the opacity slider is a choice, not "unset": it must
+// survive a restart instead of reading back as the 60% default.
+func TestBackgroundOpacityZeroIsHonored(t *testing.T) {
+	info := buildAppBgInfo("app-bg.jpg", opacityPtr(0), 2, "top", "cover", BackgroundLuma{}, "")
+	if info.Opacity != 0 {
+		t.Fatalf("explicit 0 opacity = %v, want 0", info.Opacity)
+	}
+	info = buildAppBgInfo("app-bg.jpg", nil, 2, "top", "cover", BackgroundLuma{}, "")
+	if info.Opacity != defaultBgOpacity {
+		t.Fatalf("unset opacity = %v, want default %v", info.Opacity, defaultBgOpacity)
+	}
+
+	// The stored form round-trips: 0 is written, unset is omitted.
+	data, err := json.Marshal(AppSettings{AppBgOpacity: opacityPtr(0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded AppSettings
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.AppBgOpacity == nil || *decoded.AppBgOpacity != 0 {
+		t.Fatalf("round-tripped AppBgOpacity = %v, want explicit 0 (json %s)", decoded.AppBgOpacity, data)
+	}
+	data, err = json.Marshal(PlatformBgSettings{Opacity: opacityPtr(0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decodedBg PlatformBgSettings
+	if err := json.Unmarshal(data, &decodedBg); err != nil {
+		t.Fatal(err)
+	}
+	if decodedBg.Opacity == nil || *decodedBg.Opacity != 0 {
+		t.Fatalf("round-tripped platform Opacity = %v, want explicit 0 (json %s)", decodedBg.Opacity, data)
 	}
 }

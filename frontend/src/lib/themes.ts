@@ -4,7 +4,6 @@ export { listThemes } from "./theme/catalog";
 export { supportsWindowsThemeAccent } from "./theme/dom";
 export {
   currentThemeId,
-  currentThemeBgUrl,
   currentThemeAccentKey,
   currentThemeCustomAccentColor,
   currentWindowsThemeAccentColor,

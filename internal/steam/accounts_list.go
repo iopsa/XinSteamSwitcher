@@ -50,25 +50,25 @@ type SteamAccountEnrichmentDTO struct {
 	// HasVisibleBan reports a ban the global settings are set to show, whether
 	// or not this account is hidden. It is what decides that the context menu
 	// has anything to offer; BanStatusHidden decides which way it reads.
-	HasVisibleBan       bool                  `json:"hasVisibleBan"`
-	BanStatusHidden     bool                  `json:"banStatusHidden"`
-	ShowSteamID         bool                  `json:"showSteamId"`
-	ShowVAC             bool                  `json:"showVac"`
-	ShowLimited         bool                  `json:"showLimited"`
-	ShowLastLogin       bool                  `json:"showLastLogin"`
-	ShowAccUsername     bool                  `json:"showAccUsername"`
-	CollectInfo         bool                  `json:"collectInfo"`
-	ShowShortNotes      bool                  `json:"showShortNotes"`
-	Note                string                `json:"note"`
-	AvatarFrameURL      string                `json:"avatarFrameUrl"`
-	AvatarFrameStillURL string                `json:"avatarFrameStillUrl"`
-	MiniProfileHTML     string                `json:"miniProfileHtml"`
-	ShowMiniProfile     bool                  `json:"showMiniProfile"`
-	ShowAvatarFrame     bool                  `json:"showAvatarFrame"`
-	ShowSteamGuardLock  bool                  `json:"showSteamGuardLock"`
-	SyncError           string                `json:"syncError"`
+	HasVisibleBan       bool                        `json:"hasVisibleBan"`
+	BanStatusHidden     bool                        `json:"banStatusHidden"`
+	ShowSteamID         bool                        `json:"showSteamId"`
+	ShowVAC             bool                        `json:"showVac"`
+	ShowLimited         bool                        `json:"showLimited"`
+	ShowLastLogin       bool                        `json:"showLastLogin"`
+	ShowAccUsername     bool                        `json:"showAccUsername"`
+	CollectInfo         bool                        `json:"collectInfo"`
+	ShowShortNotes      bool                        `json:"showShortNotes"`
+	Note                string                      `json:"note"`
+	AvatarFrameURL      string                      `json:"avatarFrameUrl"`
+	AvatarFrameStillURL string                      `json:"avatarFrameStillUrl"`
+	MiniProfileHTML     string                      `json:"miniProfileHtml"`
+	ShowMiniProfile     bool                        `json:"showMiniProfile"`
+	ShowAvatarFrame     bool                        `json:"showAvatarFrame"`
+	ShowSteamGuardLock  bool                        `json:"showSteamGuardLock"`
+	SyncError           string                      `json:"syncError"`
 	Tags                []accounttags.AccountTagDTO `json:"tags"`
-	ManualProfileImage  bool                  `json:"manualProfileImage"`
+	ManualProfileImage  bool                        `json:"manualProfileImage"`
 
 	// CS2CooldownExpiresAt is RFC3339 UTC, empty when there is no cooldown. An
 	// absolute instant rather than a remaining duration, so the tile can count
@@ -360,13 +360,38 @@ func steamEnrichmentFor(ctx *steamListContext, u LoginUser, avatars *profileimag
 		ShowMiniProfile:     ctx.st.SteamShowMiniProfile,
 		ShowAvatarFrame:     ctx.st.SteamShowAvatarFrame,
 		ShowSteamGuardLock:  ctx.st.SteamShowSteamGuardLock,
-		Tags:                ctx.tagByUID[u.SteamID64],
+		Tags:                visibleManagedTags(ctx.tagByUID[u.SteamID64], ctx.st),
 		ManualProfileImage:  isManualAvatar,
 
 		CS2CooldownExpiresAt: cooldownExpiry,
 		CS2CooldownPermanent: cooldownPermanent,
 		ShowCS2Cooldown:      ctx.st.SteamCollectCS2Cooldowns,
 	}
+}
+
+// visibleManagedTags hides managed CS2 tags whose feature is off, so a tag
+// left behind by a hand-edited settings file (or an older build) does not
+// paint while its toggle says off. Storage is left alone; the settings save
+// clears it for real.
+func visibleManagedTags(tags []accounttags.AccountTagDTO, st Settings) []accounttags.AccountTagDTO {
+	if st.SteamCollectCS2Cooldowns && st.SteamShowCS2PrimeTag {
+		return tags
+	}
+	out := make([]accounttags.AccountTagDTO, 0, len(tags))
+	for _, tag := range tags {
+		switch tag.Name {
+		case accounttags.ManagedTagCS2Cooldown:
+			if !st.SteamCollectCS2Cooldowns {
+				continue
+			}
+		case accounttags.ManagedTagCS2Prime, accounttags.ManagedTagCS2NonPrime:
+			if !st.SteamShowCS2PrimeTag {
+				continue
+			}
+		}
+		out = append(out, tag)
+	}
+	return out
 }
 
 // banDisplay is what the account list says about one account's bans.

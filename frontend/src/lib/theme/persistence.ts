@@ -1,7 +1,5 @@
 import { get } from "svelte/store";
 import * as PlatformService from "../../../bindings/XinSteamSwitcher/internal/platform/platformservice.js";
-import { offlineMode } from "../../stores/offlineMode";
-import { setUserOverride } from "../../stores/backgroundImage";
 import {
   DEFAULT_THEME_ID,
   LEGACY_DEFAULT_THEME_ID,
@@ -12,17 +10,15 @@ import type { ResolvedThemeAccent } from "./types";
 import { getThemeOptionById, isKnownThemeId, styleLoaderPathForId, themeStyles } from "./catalog";
 import { normalizeHexColor } from "./color";
 import {
-  syncThemeGoogleFonts,
   removeThemeOverlay,
   removeAccentOverlay,
-  removeThemeGoogleFontLinks,
   applyResolvedAccent,
   validateAccentKey,
   clearThemeAccentState,
   ensureWindowsAccentSubscription,
 } from "./dom";
 import { supportsWindowsThemeAccent } from "./dom";
-import { currentThemeId, currentThemeBgUrl, currentThemeAccentKey, currentThemeCustomAccentColor, currentWindowsThemeAccentColor } from "./stores";
+import { currentThemeId, currentThemeAccentKey, currentThemeCustomAccentColor, currentWindowsThemeAccentColor } from "./stores";
 
 const THEME_STORAGE_KEY = "xss:theme";
 const THEME_ACCENT_STORAGE_KEY = "xss:theme-accent";
@@ -137,14 +133,21 @@ async function loadStoredAccentState(): Promise<{ accentKey: string; customColor
   }
 }
 
+/**
+ * Persists the accent to the settings file, mirroring it in localStorage as
+ * the early-boot fallback. A backend failure still updates the mirror, then
+ * rethrows so the caller can tell the user the choice may not survive a
+ * restart instead of silently swallowing it.
+ */
 async function persistAccentState(accentKey: string, customColor: string): Promise<void> {
+  let failure: unknown = null;
   try {
     await Promise.all([
       PlatformService.SetThemeAccentPreset(accentKey),
       PlatformService.SetThemeAccentCustom(customColor),
     ]);
-  } catch {
-    /* offline / early boot */
+  } catch (e) {
+    failure = e;
   }
 
   if (accentKey) {
@@ -158,13 +161,16 @@ async function persistAccentState(accentKey: string, customColor: string): Promi
   } else {
     localStorage.removeItem(THEME_ACCENT_CUSTOM_STORAGE_KEY);
   }
+
+  if (failure) {
+    throw failure;
+  }
 }
 
 async function applyTheme(id: string): Promise<void> {
   const requestId = ++activeThemeRequestId;
   removeThemeOverlay();
   removeAccentOverlay();
-  removeThemeGoogleFontLinks();
 
   const key = styleLoaderPathForId(id);
   if (!key) {
@@ -173,8 +179,6 @@ async function applyTheme(id: string): Promise<void> {
       await applyTheme(DEFAULT_THEME_ID);
     } else {
       currentThemeId.set(DEFAULT_THEME_ID);
-      currentThemeBgUrl.set("");
-      syncThemeGoogleFonts(DEFAULT_THEME_ID);
     }
     return;
   }
@@ -192,8 +196,6 @@ async function applyTheme(id: string): Promise<void> {
   style.textContent = css;
   document.head.appendChild(style);
   currentThemeId.set(id);
-  currentThemeBgUrl.set(getThemeOptionById(id).backgroundUrl ?? "");
-  syncThemeGoogleFonts(id);
 }
 
 export async function initTheme(): Promise<void> {
@@ -205,34 +207,46 @@ export async function initTheme(): Promise<void> {
   if (migrated) {
     // The stored accent was picked against the old default palette; start
     // Dark on its own orange instead of carrying e.g. cyan over.
-    await persistAccentState("", "");
+    // Boot-time migration: a failed clear is retried next launch, and there
+    // is no user action to attach an error toast to yet.
+    await persistAccentState("", "").catch(() => {});
     clearThemeAccentState();
     return;
   }
   applyResolvedAccent(id, storedAccent.accentKey, storedAccent.customColor);
 }
 
+/**
+ * Applies the theme locally even when persisting it fails, then rethrows the
+ * first save failure so the picker can surface it.
+ */
 export async function setUserTheme(id: string): Promise<void> {
   const next = normalizeStoredThemeId(id).id;
   const previous = get(currentThemeId);
   const persist = next === DEFAULT_THEME_ID ? "" : next;
 
+  let failure: unknown = null;
   try {
     await PlatformService.SetTheme(persist);
-  } catch {
-    /* offline / early boot */
+  } catch (e) {
+    failure = e;
   }
 
   localStorage.setItem(THEME_STORAGE_KEY, next);
 
-  if (next === previous) {
-    return;
+  if (next !== previous) {
+    try {
+      await persistAccentState("", "");
+    } catch (e) {
+      failure ??= e;
+    }
+    clearThemeAccentState();
+    await applyTheme(next);
   }
 
-  await persistAccentState("", "");
-  clearThemeAccentState();
-  await applyTheme(next);
-  await setUserOverride(false);
+  if (failure) {
+    throw failure;
+  }
 }
 
 export async function setUserThemeAccentPreset(accentKey: string): Promise<void> {
@@ -244,24 +258,24 @@ export async function setUserThemeAccentPreset(accentKey: string): Promise<void>
     await refreshWindowsThemeAccentColor();
   }
 
-  if (!validAccentKey || validAccentKey === theme.defaultAccentKey) {
-    await persistAccentState("", customColor);
-    applyResolvedAccent(theme.id, "", customColor);
-    return;
+  const storedKey =
+    !validAccentKey || validAccentKey === theme.defaultAccentKey ? "" : validAccentKey;
+  try {
+    await persistAccentState(storedKey, customColor);
+  } finally {
+    // Show the picked accent even if saving it failed; the error still
+    // propagates to the picker for a toast.
+    applyResolvedAccent(theme.id, storedKey, customColor);
   }
-
-  await persistAccentState(validAccentKey, customColor);
-  applyResolvedAccent(theme.id, validAccentKey, customColor);
 }
 
 export async function setUserThemeAccentCustom(color: string): Promise<void> {
   const theme = getThemeOptionById(get(currentThemeId));
   const normalized =
     normalizeHexColor(color) ?? resolveThemeAccent(theme.id).color ?? theme.defaultAccentColor;
-  await persistAccentState(CUSTOM_THEME_ACCENT_KEY, normalized);
-  applyResolvedAccent(theme.id, CUSTOM_THEME_ACCENT_KEY, normalized);
+  try {
+    await persistAccentState(CUSTOM_THEME_ACCENT_KEY, normalized);
+  } finally {
+    applyResolvedAccent(theme.id, CUSTOM_THEME_ACCENT_KEY, normalized);
+  }
 }
-
-offlineMode.subscribe(() => {
-  syncThemeGoogleFonts(get(currentThemeId));
-});

@@ -283,7 +283,7 @@ export function openFolderPicker(
     negativeLabel?: string;
     dirsOnly?: boolean;
     soughtFilename?: string;
-    /** Folder-name pattern to highlight, e.g. `XinSteamSwitcher-SteamGuard*`. */
+    /** Folder-name pattern to highlight, e.g. `XinSteamSwitcher-Authenticators-Backup-*`. */
     suggestedFolder?: string;
     showPortableButton?: boolean;
   } & ModalBodyOptions,

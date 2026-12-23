@@ -139,9 +139,11 @@
     }
 
     try {
-      await steamGuardSettings.changePassword(
+      const changed = await steamGuardSettings.changePassword(
         auth.password, nextPassword, auth.keyfilePath, auth.backupKey,
       );
+      // Cancelling the app-password prompt inside changes nothing.
+      if (!changed) return;
       pushToast({ type: "success", message: $t("SteamGuard_Settings_PasswordChanged"), duration: 4000 });
       await loadFactors();
       const folder = $steamGuardSettings.status.folderPath;
@@ -184,7 +186,8 @@
 
   async function createBackup(): Promise<void> {
     try {
-      await steamGuardSettings.createVerifiedBackup();
+      const created = await steamGuardSettings.createVerifiedBackup();
+      if (!created) return;
       pushToast({ type: "success", message: $t("SteamGuard_Settings_BackupCreated"), duration: 5000 });
     } catch (error) {
       actionError(error);
@@ -514,8 +517,17 @@
     return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
   }
 
+  async function retryLoad(): Promise<void> {
+    try {
+      await steamGuardSettings.refresh();
+      await loadFactors();
+    } catch {
+      // The error state (with this retry) is the report; no toast on top.
+    }
+  }
+
   onMount(() => {
-    void steamGuardSettings.refresh().then(loadFactors).catch(() => undefined);
+    void retryLoad();
   });
 </script>
 
@@ -525,9 +537,21 @@
     <!-- h2 to match the sibling sections of the Steam settings page it lives on. -->
     <h2 id="steam-guard-settings-title" class="SettingsHeader">{$t("Authenticator_Settings_Title")}</h2>
     {#if $steamGuardSettings.availability === "error"}
-      <span class="steam-guard-service-state" role="status">{$t("SteamGuard_Settings_StatusError")}</span>
+      <span class="steam-guard-service-state" role="alert">
+        {$t("SteamGuard_Settings_StatusError")}
+        <button type="button" class="fancyLink steam-guard-factor-remove" on:click={() => void retryLoad()}>
+          ({$t("SteamGuard_TryAgain")})
+        </button>
+      </span>
+    {:else if $steamGuardSettings.availability === "loading"}
+      <span class="steam-guard-service-state" role="status">{$t("SteamGuard_Loading")}</span>
     {:else if !ready}
-      <span class="steam-guard-service-state" role="status">{$t("SteamGuard_Settings_StatusUnavailable")}</span>
+      <span class="steam-guard-service-state" role="status">
+        {$t("SteamGuard_Settings_StatusUnavailable")}
+        <button type="button" class="fancyLink steam-guard-factor-remove" on:click={() => void retryLoad()}>
+          ({$t("SteamGuard_TryAgain")})
+        </button>
+      </span>
     {/if}
   </div>
 

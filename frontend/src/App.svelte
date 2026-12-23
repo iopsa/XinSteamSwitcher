@@ -52,9 +52,8 @@
     securityStatus,
     securityStatusLoaded,
   } from "./stores/security";
-  import { appBgInfo, platformBgInfo, userOverriddenAppBg, UNMEASURED_LUMA } from "./stores/backgroundImage";
+  import { appBgInfo, platformBgInfo, UNMEASURED_LUMA } from "./stores/backgroundImage";
   import type { AppBackgroundInfo } from "./stores/backgroundImage";
-  import { currentThemeBgUrl } from "./lib/themes";
   import { currentThemeId } from "./lib/theme/stores";
   import { syncBackdropInk, applyBackdropInk } from "./lib/theme/backdropDom";
   import {
@@ -72,9 +71,7 @@
   function resolveActiveBg(
     r: typeof $route,
     app: AppBackgroundInfo,
-    plat: AppBackgroundInfo,
-    themeBgUrl: string,
-    userOverridden: boolean
+    plat: AppBackgroundInfo
   ): AppBackgroundInfo | null {
     const isPlatformPage =
       r.page === "platform" ||
@@ -84,33 +81,18 @@
       r.page === "steam-server-picker";
     if (isPlatformPage && plat.hasImage) return plat;
     if (app.hasImage) return app;
-    if (!userOverridden && themeBgUrl) {
-      return {
-        hasImage: true,
-        imageUrl: themeBgUrl,
-        opacity: 1.0,
-        blur: 0,
-        alignment: "center",
-        fit: "cover",
-        themeBgOverride: false,
-        // A theme's bundled background never goes through the backend's measure
-        // step, so its brightness is sampled on the client instead.
-        luma: UNMEASURED_LUMA,
-      };
-    }
     return null;
   }
 
   // The backgrounds arrive async: the app background once at startup, the
   // platform background on every transition. Until both have answered, hold
-  // whatever is already showing — recomputing meanwhile fell through to the
-  // theme background and flashed it over the user's wallpaper on every
-  // transition.
+  // whatever is already showing instead of flashing the app background over
+  // the platform one (or vice versa) on every transition.
   let activeBg: AppBackgroundInfo | null = null;
   let appBgLoaded = false;
   let platformBgPending = 0;
   $: {
-    const next = resolveActiveBg($route, $appBgInfo, $platformBgInfo, $currentThemeBgUrl, $userOverriddenAppBg);
+    const next = resolveActiveBg($route, $appBgInfo, $platformBgInfo);
     if (appBgLoaded && platformBgPending === 0) activeBg = next;
   }
   $: showActionBar = $route.page === "platform";
@@ -183,7 +165,6 @@
     blur: 4.0,
     alignment: "center",
     fit: "cover",
-    themeBgOverride: false,
     luma: UNMEASURED_LUMA,
   };
 

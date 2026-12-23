@@ -2,7 +2,10 @@
   import { viewportDropdown } from "../lib/actions/viewportDropdown";
   import { DUR, scaleFade } from "../lib/animation";
   import { dropdownDismiss } from "../lib/actions/dropdownDismiss";
+  import { get } from "svelte/store";
   import { t, availableLocales, locale, setUserLanguage } from "../stores/i18n";
+  import { pushToast } from "../stores/toast";
+  import { formatToastWithError } from "../lib/formatWailsError";
   import SettingsGroup from "./settings/SettingsGroup.svelte";
   import SettingsField from "./settings/SettingsField.svelte";
 
@@ -16,8 +19,17 @@
   $: currentLabel = nameFor($locale);
 
   async function pick(code: string): Promise<void> {
-    await setUserLanguage(code);
-    open = false;
+    try {
+      await setUserLanguage(code);
+    } catch (e) {
+      pushToast({
+        type: "error",
+        message: formatToastWithError(get(t)("Toast_SaveFailed"), e),
+        duration: 8000,
+      });
+    } finally {
+      open = false;
+    }
   }
 
 

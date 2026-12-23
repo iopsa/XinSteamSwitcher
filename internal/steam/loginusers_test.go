@@ -523,8 +523,13 @@ func TestSetShowSteamSwitcher_NoExistingLine(t *testing.T) {
 		t.Fatalf("setShowSteamSwitcher: %v", err)
 	}
 	data, _ := os.ReadFile(filepath.Join(configDir, "config.vdf"))
-	if strings.Contains(string(data), "AlwaysShowUserChooser") {
-		t.Error("AlwaysShowUserChooser should not have been added when missing")
+	// The key is created (with its section chain) instead of silently
+	// no-opping on installs where Steam never wrote it.
+	if !strings.Contains(string(data), "\"AlwaysShowUserChooser\"\t\t\"1\"") {
+		t.Errorf("AlwaysShowUserChooser should have been created, got: %s", data)
+	}
+	if !strings.Contains(string(data), "\"Steam\"") {
+		t.Errorf("Steam section should have been created, got: %s", data)
 	}
 }
 

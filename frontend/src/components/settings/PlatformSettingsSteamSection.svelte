@@ -12,7 +12,6 @@
   import {
     ARG_OFFLINE,
     ARG_SILENT,
-    ARG_VGUI,
     closingValues,
     closingLabel,
     overrideStates,
@@ -29,7 +28,6 @@
   export let steamSettings: Settings;
   export let hasDesktopShortcut: boolean = false;
   export let silentOn: boolean = false;
-  export let oldUiOn: boolean = false;
   export let steamOfflineOn: boolean = false;
   export let closingMethodUiLocked: boolean = false;
 
@@ -233,7 +231,6 @@
     <SettingsToggle
       id="ps-silent"
       checked={silentOn}
-      disabled={!steamSettings.AutoStart}
       label={$t("Steam_StartSilent")}
       on:change={() => {
         steamSettings.LaunchArguments = withLaunchArgFlag(steamSettings.LaunchArguments ?? "", ARG_SILENT, !silentOn);
@@ -241,19 +238,8 @@
       }}
     />
     <SettingsToggle
-      id="ps-oldui"
-      checked={oldUiOn}
-      disabled={!steamSettings.AutoStart}
-      label={$t("Steam_OldUi")}
-      on:change={() => {
-        steamSettings.LaunchArguments = withLaunchArgFlag(steamSettings.LaunchArguments ?? "", ARG_VGUI, !oldUiOn);
-        dispatch("save");
-      }}
-    />
-    <SettingsToggle
       id="ps-steam-offline"
       checked={steamOfflineOn}
-      disabled={!steamSettings.AutoStart}
       label={$t("Steam_OfflineMode")}
       tooltip={$t("Tooltip_SteamOfflineMode")}
       on:change={() => {
@@ -277,7 +263,6 @@
     label={$t("Settings_LaunchArgumentsForPlatform", { platform: name })}
     forId="ps-launch-args"
     note={$t("Settings_LaunchArguments_Hint")}
-    disabled={!steamSettings.AutoStart}
     wide
   >
     <input
@@ -285,7 +270,6 @@
       type="text"
       spellcheck="false"
       autocomplete="off"
-      disabled={!steamSettings.AutoStart}
       bind:value={steamSettings.LaunchArguments}
       on:input={() => dispatch("save")}
     />
@@ -367,7 +351,11 @@
       }}
     />
   </div>
-  <SettingsField label={$t("Settings_ImageExpiry")} forId="ps-image-expiry">
+  <SettingsField
+    label={$t("Settings_ImageExpiry")}
+    forId="ps-image-expiry"
+    note={$t("Settings_ImageExpiry_Hint")}
+  >
     <input
       id="ps-image-expiry"
       type="number"

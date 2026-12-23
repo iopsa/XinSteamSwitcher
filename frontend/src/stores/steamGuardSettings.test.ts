@@ -18,10 +18,10 @@ function adapter(status = configuredStatus()): SteamGuardSettingsAdapter {
   return {
     getSettingsStatus: vi.fn().mockResolvedValue(status),
     setRememberPasswordForSession: vi.fn().mockResolvedValue(undefined),
-    changePassword: vi.fn().mockResolvedValue(undefined),
+    changePassword: vi.fn().mockResolvedValue(true),
     lockNow: vi.fn().mockResolvedValue(undefined),
     openFolder: vi.fn().mockResolvedValue(undefined),
-    createVerifiedBackup: vi.fn().mockResolvedValue(undefined),
+    createVerifiedBackup: vi.fn().mockResolvedValue(true),
     restoreFromBackup: vi.fn().mockResolvedValue(undefined),
     listVaultFactors: vi.fn().mockResolvedValue({
       factors: [{
@@ -115,6 +115,16 @@ describe("Steam Guard settings store", () => {
       status: { lastVerifiedBackup: null },
       error,
     });
+  });
+
+  it("reports a cancelled backup or password change as not done", async () => {
+    vi.mocked(service.createVerifiedBackup).mockResolvedValue(false);
+    vi.mocked(service.changePassword).mockResolvedValue(false);
+    const store = createSteamGuardSettingsStore(service);
+    await store.refresh();
+
+    await expect(store.createVerifiedBackup()).resolves.toBe(false);
+    await expect(store.changePassword("current", "next")).resolves.toBe(false);
   });
 
   it("rejects mutations when no adapter has been installed", async () => {

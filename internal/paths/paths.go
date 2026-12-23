@@ -105,6 +105,19 @@ var (
 func ResetForTest(dataDir string) {
 	InitDataRoot(dataDir)
 
+	// SettingsDir/LogDir cache off DataRoot; without resetting them they keep
+	// pointing at whichever test's data dir resolved first, while platform
+	// settings resolve from the current DataRoot - two different files.
+	settingsDir = filepath.Join(dataDir, "Settings")
+	settingsDirErr = nil
+	settingsDirOnce = sync.Once{}
+	settingsDirOnce.Do(func() {})
+
+	logDir = filepath.Join(dataDir, "Logs")
+	logDirErr = nil
+	logDirOnce = sync.Once{}
+	logDirOnce.Do(func() {})
+
 	loginCacheDirBase = filepath.Join(dataDir, "LoginCache")
 	loginCacheDirErr = nil
 	loginCacheDirOnce = sync.Once{}

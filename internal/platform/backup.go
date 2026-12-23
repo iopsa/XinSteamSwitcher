@@ -10,11 +10,9 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"XinSteamSwitcher/internal/fsutil"
-	"XinSteamSwitcher/internal/paths"
 )
 
 type BackupResult struct {
@@ -22,57 +20,14 @@ type BackupResult struct {
 	Files        int    `json:"files"`
 	Bytes        int64  `json:"bytes"`
 	RestoredFrom string `json:"restoredFrom,omitempty"`
+	// SafetyBackupPath is the archive of the pre-restore config/userdata a
+	// restore wrote before overwriting anything.
+	SafetyBackupPath string `json:"safetyBackupPath,omitempty"`
 }
 
 type backupMapping struct {
 	sourcePath string
 	archiveRel string
-}
-
-var credentialSessionBackups struct {
-	sync.RWMutex
-	backup  func(string) (BackupResult, error)
-	restore func(string) (BackupResult, error)
-}
-
-func SetCredentialSessionBackupHandlers(backup, restore func(string) (BackupResult, error)) {
-	credentialSessionBackups.Lock()
-	defer credentialSessionBackups.Unlock()
-	credentialSessionBackups.backup = backup
-	credentialSessionBackups.restore = restore
-}
-
-func runCredentialSessionBackup(platformKey string, restore bool) (BackupResult, error) {
-	credentialSessionBackups.RLock()
-	handler := credentialSessionBackups.backup
-	if restore {
-		handler = credentialSessionBackups.restore
-	}
-	credentialSessionBackups.RUnlock()
-	if handler == nil {
-		return BackupResult{}, errors.New("credential session backup handling is unavailable")
-	}
-	return handler(platformKey)
-}
-
-func (p *PlatformService) unlockAndBackupCredentialSession(platformKey string, restore bool) (BackupResult, error) {
-	p.mu.Unlock()
-	return runCredentialSessionBackup(platformKey, restore)
-}
-
-func CredentialSessionBackupDirectory(platformKey string) (string, error) {
-	if err := RequireSteamPlatform(platformKey); err != nil {
-		return "", err
-	}
-	segment := paths.SanitizePathSegment(SteamPlatformName)
-	if segment == "" {
-		return "", errors.New("invalid credential session backup platform")
-	}
-	root, err := paths.DataRoot()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(root, "SessionRecovery", segment), nil
 }
 
 func (p *PlatformService) HasPlatformBackupFolders(platformKey string) (bool, error) {
@@ -82,9 +37,6 @@ func (p *PlatformService) HasPlatformBackupFolders(platformKey string) (bool, er
 	d, err := p.loadDescriptorUnlocked(platformKey)
 	if err != nil {
 		return false, err
-	}
-	if d.Extras.CredentialSession != nil {
-		return true, nil
 	}
 	for src := range d.Extras.BackupFolders {
 		if strings.TrimSpace(src) != "" {
@@ -102,13 +54,13 @@ func (p *PlatformService) BackupPlatform(platformKey string, everything bool) (B
 		p.mu.Unlock()
 		return BackupResult{}, err
 	}
-	if d.Extras.CredentialSession != nil {
-		return p.unlockAndBackupCredentialSession(platformKey, false)
-	}
 	folder, err := p.getPlatformInstallFolderUnlocked(platformKey)
 	p.mu.Unlock()
 	if err != nil {
 		return BackupResult{}, err
+	}
+	if strings.TrimSpace(folder) == "" {
+		return BackupResult{}, fmt.Errorf("%s install location not found", platformKey)
 	}
 
 	mappings, err := resolveBackupMappings(d, PathTokenContext{PlatformFolder: folder})
@@ -144,17 +96,12 @@ func (p *PlatformService) BackupPlatform(platformKey string, everything bool) (B
 func (p *PlatformService) OpenPlatformBackupFolder(platformKey string) error {
 	platformKey = SteamPlatformName
 	p.mu.Lock()
-	d, err := p.loadDescriptorUnlocked(platformKey)
+	_, err := p.loadDescriptorUnlocked(platformKey)
 	p.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	var backupDir string
-	if d.Extras.CredentialSession != nil {
-		backupDir, err = CredentialSessionBackupDirectory(platformKey)
-	} else {
-		backupDir, err = platformBackupDir(platformKey)
-	}
+	backupDir, err := platformBackupDir(platformKey)
 	if err != nil {
 		return err
 	}
@@ -162,6 +109,24 @@ func (p *PlatformService) OpenPlatformBackupFolder(platformKey string) error {
 		return err
 	}
 	return OpenPathInFileManager(backupDir)
+}
+
+// LatestPlatformBackupArchive names the archive RestoreLatestPlatformBackup
+// would restore, so the UI can ask for confirmation naming that exact file
+// instead of overwriting config/userdata sight unseen.
+func (p *PlatformService) LatestPlatformBackupArchive(platformKey string) (string, error) {
+	platformKey = SteamPlatformName
+	p.mu.Lock()
+	_, err := p.loadDescriptorUnlocked(platformKey)
+	p.mu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	backupDir, err := platformBackupDir(platformKey)
+	if err != nil {
+		return "", err
+	}
+	return latestBackupZip(backupDir, safeBackupPlatformName(platformKey))
 }
 
 func (p *PlatformService) RestoreLatestPlatformBackup(platformKey string) (BackupResult, error) {
@@ -172,13 +137,13 @@ func (p *PlatformService) RestoreLatestPlatformBackup(platformKey string) (Backu
 		p.mu.Unlock()
 		return BackupResult{}, err
 	}
-	if d.Extras.CredentialSession != nil {
-		return p.unlockAndBackupCredentialSession(platformKey, true)
-	}
 	folder, err := p.getPlatformInstallFolderUnlocked(platformKey)
 	p.mu.Unlock()
 	if err != nil {
 		return BackupResult{}, err
+	}
+	if strings.TrimSpace(folder) == "" {
+		return BackupResult{}, fmt.Errorf("%s install location not found", platformKey)
 	}
 
 	mappings, err := resolveBackupMappings(d, PathTokenContext{PlatformFolder: folder})
@@ -208,15 +173,29 @@ func (p *PlatformService) RestoreLatestPlatformBackup(platformKey string) (Backu
 	if err != nil {
 		return BackupResult{}, err
 	}
+	// Safety backup of the current config/userdata before anything is
+	// overwritten. Everything, not just the backup file types: a restore
+	// replaces whatever the archive holds. The distinct prefix keeps it out
+	// of latestBackupZip, so the next restore does not silently pick the
+	// pre-restore state. If this fails, nothing has been overwritten yet.
+	safetyArchive := filepath.Join(
+		backupDir,
+		fmt.Sprintf("SafetyBackup_%s_%s_%d.zip", safeBackupPlatformName(platformKey),
+			time.Now().Format("2006-01-02_15-04-05"), time.Now().UnixNano()),
+	)
+	if _, _, err := writeBackupArchive(safetyArchive, mappings, nil, nil, true); err != nil {
+		return BackupResult{}, fmt.Errorf("safety backup before restore failed, nothing was overwritten: %w", err)
+	}
 	if err := restoreExtractedBackup(restoreRoot, mappings); err != nil {
 		return BackupResult{}, err
 	}
 
 	return BackupResult{
-		ArchivePath:  archive,
-		Files:        files,
-		Bytes:        bytesWritten,
-		RestoredFrom: archive,
+		ArchivePath:      archive,
+		Files:            files,
+		Bytes:            bytesWritten,
+		RestoredFrom:     archive,
+		SafetyBackupPath: safetyArchive,
 	}, nil
 }
 
@@ -312,7 +291,13 @@ func writeBackupArchive(archivePath string, mappings []backupMapping, include, i
 	if err != nil {
 		return 0, 0, err
 	}
-	defer func() { _ = f.Close() }()
+	complete := false
+	defer func() {
+		_ = f.Close()
+		if !complete {
+			_ = os.Remove(archivePath)
+		}
+	}()
 
 	zw := zip.NewWriter(f)
 	zw.RegisterCompressor(zip.Deflate, func(w io.Writer) (io.WriteCloser, error) {
@@ -383,6 +368,7 @@ func writeBackupArchive(archivePath string, mappings []backupMapping, include, i
 	if err := f.Sync(); err != nil {
 		return 0, 0, err
 	}
+	complete = true
 	return files, bytesWritten, nil
 }
 
@@ -556,4 +542,52 @@ func platformBackupDir(platformKey string) (string, error) {
 
 func safeBackupPlatformName(platformKey string) string {
 	return sanitizePlatformSettingsFilePrefix(platformKey)
+}
+
+// loadDescriptorUnlocked reads the Steam descriptor from the catalog.
+// Callers must hold p.mu (the name is the reminder).
+func (p *PlatformService) loadDescriptorUnlocked(platformKey string) (Descriptor, error) {
+	platformKey = strings.TrimSpace(platformKey)
+	if err := RequireSteamPlatform(platformKey); err != nil {
+		return Descriptor{}, err
+	}
+	platformKey = SteamPlatformName
+	exeDir, err := ResolveExeDir()
+	if err != nil {
+		return Descriptor{}, err
+	}
+	raw, err := LoadPlatformsJSON(exeDir)
+	if err != nil {
+		return Descriptor{}, err
+	}
+	return ParseDescriptor(raw, platformKey)
+}
+
+// ValidateDeleteTargetPath refuses a delete/overwrite target that is empty,
+// "." or a volume root.
+func ValidateDeleteTargetPath(path string) error {
+	path = filepath.Clean(strings.TrimSpace(path))
+	if path == "" || path == "." || isVolumeRoot(path) {
+		return errors.New("unsafe delete target resolves to root")
+	}
+	return nil
+}
+
+// hasPlaceholderToken reports whether path still contains an unresolved
+// %PLACEHOLDER% token.
+func hasPlaceholderToken(path string) bool {
+	start := strings.Index(path, "%")
+	if start < 0 {
+		return false
+	}
+	return strings.Contains(path[start+1:], "%")
+}
+
+func isVolumeRoot(path string) bool {
+	vol := filepath.VolumeName(path)
+	if vol == "" {
+		return path == string(filepath.Separator)
+	}
+	rest := strings.TrimPrefix(path, vol)
+	return rest == "" || rest == string(filepath.Separator)
 }

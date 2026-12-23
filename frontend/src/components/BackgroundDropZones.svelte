@@ -59,7 +59,7 @@
         if (zone === "app") {
           await PlatformService.SetAppBackground(paths[0]);
           const appInfo = await PlatformService.GetAppBackground();
-          appBgInfo.set(appInfo); // appInfo.themeBgOverride is true — backend auto-sets it
+          appBgInfo.set(appInfo);
           pushToast({ type: "success", message: get(t)("Toast_AppBgSet"), duration: 4000 });
         } else if (zone === "platform" && platform) {
           await PlatformService.SetPlatformBackground(platform, paths[0]);

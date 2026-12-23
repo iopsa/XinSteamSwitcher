@@ -194,8 +194,16 @@
     // they come from an authenticated GCPD read that only the Steam Guard sweep
     // can make, so without the second call a refresh can never move them.
     refreshAccounts: async () => {
-      await SteamService.RefreshAllSteamImages();
+      // Images first, but a refusal there (CollectInfo off) must not skip
+      // the Guard sweep; it is rethrown after so the toast stays honest.
+      let imageError: unknown = null;
+      try {
+        await SteamService.RefreshAllSteamImages();
+      } catch (e) {
+        imageError = e;
+      }
       await SteamService.RefreshSteamGuardData();
+      if (imageError) throw imageError;
     },
     refreshAllProfileImages: () => SteamService.RefreshAllSteamImages(),
 

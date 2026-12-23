@@ -140,6 +140,9 @@ func (s *Service) createVerifiedBackupAtWith(parent string, creds vault.Credenti
 	if err := verifyCopiedVault(destination, creds, appPassword, securityStatus, s.vaultOptions); err != nil {
 		return "", err
 	}
+	if info, err := os.Stat(destination); err != nil || !info.IsDir() {
+		return "", errors.Join(ErrInvalidBackupDestination, err)
+	}
 	settings, err := LoadSettings()
 	if err != nil {
 		return "", err

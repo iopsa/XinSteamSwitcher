@@ -7,9 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-
-	"XinSteamSwitcher/internal/appclient"
-	"XinSteamSwitcher/internal/stats"
 )
 
 type platformsFile struct {
@@ -150,9 +147,8 @@ func (p *PlatformService) startupSnapshot(withCounts bool) (PlatformStartup, err
 	if _, err := parsePlatformNames(raw); err != nil {
 		return PlatformStartup{}, err
 	}
-	// Steam-only: the catalog load already filtered to Steam and settings
-	// normalization forces order=[Steam], disabled=[], known=[Steam], so
-	// there is no seeding/adoption pass and nothing to persist here.
+	// Steam-only: the catalog load already filtered to Steam, so there is
+	// no seeding/adoption pass and nothing to persist here.
 	home := []string{SteamPlatformName}
 	disList := []string{}
 	nav := ConsumeStartupNavigateHint()
@@ -206,21 +202,11 @@ func (p *PlatformService) ReadSettings() (PlatformStartup, error) {
 	return p.startupSnapshot(false)
 }
 
+// SettingsBatchUpdate carries the two settings that have no dedicated
+// setter. Everything else goes through its own Set* method, which also
+// applies that setting's side effects (offline mode, stats, autostart…).
 type SettingsBatchUpdate struct {
-	OfflineMode              *bool   `json:"offlineMode,omitempty"`
-	ProtocolEnabled          *bool   `json:"protocolEnabled,omitempty"`
-	ExitToTray               *bool   `json:"exitToTray,omitempty"`
-	MinimizeOnSwitch         *bool   `json:"minimizeOnSwitch,omitempty"`
-	StartTrayWithWindows     *bool   `json:"startTrayWithWindows,omitempty"`
-	AlwaysRunAsAdmin         *bool   `json:"alwaysRunAsAdmin,omitempty"`
-	StartProgramCentered     *bool   `json:"startProgramCentered,omitempty"`
-	AnimationsEnabled        *bool   `json:"animationsEnabled,omitempty"`
 	ControllerSupportEnabled *bool   `json:"controllerSupportEnabled,omitempty"`
-	StatsEnabled             *bool   `json:"statsEnabled,omitempty"`
-	Language                 *string `json:"language,omitempty"`
-	Theme                    *string `json:"theme,omitempty"`
-	ThemeAccentPreset        *string `json:"themeAccentPreset,omitempty"`
-	ThemeAccentCustom        *string `json:"themeAccentCustom,omitempty"`
 	CommandPaletteHotkey     *string `json:"commandPaletteHotkey,omitempty"`
 }
 
@@ -242,19 +228,8 @@ func (p *PlatformService) UpdateSettings(req SettingsBatchUpdate) error {
 	if err := saveSettingsAtomic(exeDir, s); err != nil {
 		return err
 	}
-	if effects.statsEnabled != nil {
-		stats.SetStatsCollectionEnabled(*effects.statsEnabled)
-	}
-	if effects.offlineMode != nil {
-		appclient.SetOfflineMode(*effects.offlineMode)
-	}
 	if effects.controllerSupport != nil {
 		TriggerControllerSupportChanged(*effects.controllerSupport)
-	}
-	if effects.autostart {
-		if err := SetAutostartPreference(s.StartTrayWithWindows, s.AlwaysRunAsAdmin); err != nil {
-			return err
-		}
 	}
 	return nil
 }

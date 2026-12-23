@@ -33,7 +33,7 @@
   export let selectedPath: string;
   export let dirsOnly = true;
   export let soughtFilename = "";
-  /** Folder-name pattern to highlight, e.g. `XinSteamSwitcher-SteamGuard*`. */
+  /** Folder-name pattern to highlight, e.g. `XinSteamSwitcher-Authenticators-Backup-*`. */
   export let suggestedFolder = "";
   export let onPick: (p: string, entryIsDir: boolean) => void;
 

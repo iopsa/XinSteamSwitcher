@@ -717,13 +717,24 @@ func (s *Service) GetSettingsStatus() (SettingsStatus, error) {
 		status.HasSecurityKey = factors.SecurityKeyCount > 0
 		status.PasswordOpens = factors.PasswordOpens
 	}
-	if settings.LastVerifiedBackup != "" {
+	// A stamp whose folder is gone (deleted, moved, drive unplugged) must not
+	// be reported as a backup the user still has. The stamp itself is kept, so
+	// it counts again if the folder comes back.
+	if settings.LastVerifiedBackup != "" && verifiedBackupFolderExists(settings.LastVerifiedBackupPath) {
 		status.LastVerifiedBackup = &BackupStatus{
 			VerifiedAt: settings.LastVerifiedBackup,
 			Path:       settings.LastVerifiedBackupPath,
 		}
 	}
 	return status, nil
+}
+
+func verifiedBackupFolderExists(path string) bool {
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 func (s *Service) SetFeatureEnabled(enabled bool) error {

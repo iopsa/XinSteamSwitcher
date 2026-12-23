@@ -118,13 +118,22 @@ export async function initI18n() {
   await loadLocale(resolveLocale(saved));
 }
 
+/**
+ * Applies the language locally even when persisting it fails, then rethrows
+ * the save failure so the picker can tell the user it may not survive a
+ * restart instead of silently swallowing it.
+ */
 export async function setUserLanguage(code: string) {
   const next = resolveLocale(code);
+  let failure: unknown = null;
   try {
     await PlatformService.SetLanguage(next);
-  } catch {
-    /* offline / early boot */
+  } catch (e) {
+    failure = e;
   }
   localStorage.setItem(STORAGE_KEY, next);
   await loadLocale(next);
+  if (failure) {
+    throw failure;
+  }
 }

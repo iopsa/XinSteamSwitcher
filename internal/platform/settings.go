@@ -34,15 +34,6 @@ type AppSettings struct {
 
 	CommandPaletteHotkey string `json:"commandPaletteHotkey,omitempty"`
 
-	PlatformOrder []string `json:"platformOrder"`
-
-	DisabledPlatforms []string `json:"disabledPlatforms"`
-
-	// KnownPlatforms are the catalog platforms the enabled set already accounts
-	// for. One missing here is new to this install and gets its default state
-	// rather than counting as enabled because DisabledPlatforms does not list it.
-	KnownPlatforms []string `json:"knownPlatforms,omitempty"`
-
 	PlatformExePaths map[string]string `json:"platformExePaths,omitempty"`
 
 	PlatformsJSONPath string `json:"platformsJsonPath,omitempty"`
@@ -53,7 +44,8 @@ type AppSettings struct {
 	// ProtocolEnabled registers the xss:// URL scheme on Windows when true.
 	ProtocolEnabled bool `json:"protocolEnabled,omitempty"`
 
-	// OfflineMode blocks outbound HTTP (avatars, Steam APIs, etc.) when true.
+	// OfflineMode blocks this app's own outbound HTTP (avatars, Steam APIs,
+	// etc.) when true. It does not stop the Steam client itself.
 	OfflineMode bool `json:"offlineMode,omitempty"`
 
 	// ExitToTray keeps the app running when the main window is closed; the window is hidden instead.
@@ -112,8 +104,10 @@ type AppSettings struct {
 	// AppBgImage is the filename (under wwwroot/backgrounds/) of the app-wide background image.
 	AppBgImage string `json:"appBgImage,omitempty"`
 
-	// AppBgOpacity is the opacity of the app-wide background (0.0–1.0). 0 means use default (0.6).
-	AppBgOpacity float64 `json:"appBgOpacity,omitempty"`
+	// AppBgOpacity is the opacity of the app-wide background (0.0–1.0).
+	// A pointer so an explicit 0 round-trips: nil means unset (default 0.6),
+	// while a stored 0 is a choice the user made on the slider.
+	AppBgOpacity *float64 `json:"appBgOpacity,omitempty"`
 
 	// AppBgBlur is the blur radius in px for the app-wide background. 0 means use default (4.0).
 	AppBgBlur float64 `json:"appBgBlur,omitempty"`
@@ -127,10 +121,6 @@ type AppSettings struct {
 	// answer "is this dark?" on every start would be wasteful.
 	AppBgLuma BackgroundLuma `json:"appBgLuma,omitempty"`
 
-	// ThemeBgOverride is true when the user has explicitly set or cleared the app background,
-	// overriding any background image bundled with the active theme.
-	ThemeBgOverride bool `json:"themeBgOverride,omitempty"`
-
 	// PlatformBgs stores per-platform background image settings keyed by platform name.
 	PlatformBgs map[string]PlatformBgSettings `json:"platformBgs,omitempty"`
 }
@@ -139,8 +129,9 @@ type AppSettings struct {
 type PlatformBgSettings struct {
 	// Image is the filename (under wwwroot/backgrounds/) of the platform background.
 	Image string `json:"image,omitempty"`
-	// Opacity is the opacity (0.0–1.0). 0 means use default (0.6).
-	Opacity float64 `json:"opacity,omitempty"`
+	// Opacity is the opacity (0.0–1.0). A pointer so an explicit 0
+	// round-trips: nil means unset (default 0.6).
+	Opacity *float64 `json:"opacity,omitempty"`
 	// Blur is the blur radius in px. 0 means use default (4.0).
 	Blur      float64 `json:"blur,omitempty"`
 	Alignment string  `json:"alignment,omitempty"`
@@ -151,13 +142,12 @@ type PlatformBgSettings struct {
 
 // AppBackgroundInfo is returned to the frontend with background image state.
 type AppBackgroundInfo struct {
-	HasImage        bool    `json:"hasImage"`
-	ImageURL        string  `json:"imageUrl"`
-	Opacity         float64 `json:"opacity"`
-	Blur            float64 `json:"blur"`
-	Alignment       string  `json:"alignment"`
-	Fit             string  `json:"fit"`
-	ThemeBgOverride bool    `json:"themeBgOverride"`
+	HasImage  bool    `json:"hasImage"`
+	ImageURL  string  `json:"imageUrl"`
+	Opacity   float64 `json:"opacity"`
+	Blur      float64 `json:"blur"`
+	Alignment string  `json:"alignment"`
+	Fit       string  `json:"fit"`
 	// Luma is unset (Measured false) for backgrounds chosen before the app started
 	// measuring them; the frontend samples those on a canvas instead.
 	Luma BackgroundLuma `json:"luma"`
@@ -168,9 +158,6 @@ func defaultSettings() AppSettings {
 		Version:                  1,
 		Language:                 "en-US",
 		PlatformExePaths:         map[string]string{},
-		PlatformOrder:            []string{SteamPlatformName},
-		DisabledPlatforms:        []string{},
-		KnownPlatforms:           []string{SteamPlatformName},
 		StatsEnabled:             true,
 		AnimationsEnabled:        true,
 		ControllerSupportEnabled: true,
@@ -199,14 +186,12 @@ func normalizeAppSettingsShape(s *AppSettings) {
 		s.InterfaceScale = 0
 	}
 	// Steam-only invariants: whatever an older or hand-edited settings file
-	// says, Steam is the one platform, it is enabled, and it is known. Keys
-	// for removed platforms (discordRpc, prereleaseUpdates, ...) are unknown
-	// JSON fields and are ignored on load, then dropped on the next save.
-	// The same applies to the removed telemetry keys (statsShare,
-	// crashReportAutoSubmit): old files still load, nothing is ever sent.
-	s.PlatformOrder = []string{SteamPlatformName}
-	s.DisabledPlatforms = []string{}
-	s.KnownPlatforms = []string{SteamPlatformName}
+	// says, Steam is the one platform. Keys for removed platforms
+	// (discordRpc, prereleaseUpdates, platformOrder, disabledPlatforms,
+	// knownPlatforms, ...) are unknown JSON fields and are ignored on load,
+	// then dropped on the next save. The same applies to the removed
+	// telemetry keys (statsShare, crashReportAutoSubmit): old files still
+	// load, nothing is ever sent.
 	s.PlatformExePaths = steamOnlyStringMap(s.PlatformExePaths)
 	if len(s.PlatformBgs) > 0 {
 		bgs := make(map[string]PlatformBgSettings, 1)

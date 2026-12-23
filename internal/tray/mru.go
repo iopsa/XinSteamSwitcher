@@ -216,12 +216,10 @@ func sortedTrayMap(m map[string][]TrayUser) map[string][]TrayUser {
 
 // SyncPlatformUsers removes stale/duplicate entries for a platform and refreshes
 // names for entries that are still valid. It does not add accounts that are not
-// already present in the tray MRU.
+// already present in the tray MRU. maxAccounts <= 0 means no tray accounts:
+// the list is cleared, not left showing forever.
 func SyncPlatformUsers(platformKey string, argNames map[string]string, maxAccounts int) error {
 	platformKey = strings.TrimSpace(platformKey)
-	if maxAccounts <= 0 {
-		return nil
-	}
 	if !strings.EqualFold(platformKey, "Steam") {
 		return fmt.Errorf("unsupported platform %q: only Steam is supported", platformKey)
 	}
@@ -243,6 +241,10 @@ func SyncPlatformUsers(platformKey string, argNames map[string]string, maxAccoun
 	list := trayUsers[platformKey]
 	if len(list) == 0 {
 		return nil
+	}
+	if maxAccounts <= 0 {
+		trayUsers[platformKey] = []TrayUser{}
+		return saveUsers(trayUsers)
 	}
 
 	filtered := make([]TrayUser, 0, len(list))
@@ -269,13 +271,43 @@ func SyncPlatformUsers(platformKey string, argNames map[string]string, maxAccoun
 	return saveUsers(trayUsers)
 }
 
-// AddUser inserts or moves an account to the front of the platform list and trims to max (max<=0 skips).
+// PruneToMax trims the platform list to maxAccounts entries (<= 0 clears it)
+// without needing account data, so a lowered tray max applies immediately
+// even when the Steam folder cannot be resolved for a full sync.
+func PruneToMax(platformKey string, maxAccounts int) error {
+	if !strings.EqualFold(strings.TrimSpace(platformKey), "Steam") {
+		return fmt.Errorf("unsupported platform %q: only Steam is supported", platformKey)
+	}
+	trayUsers, err := LoadUsers()
+	if err != nil {
+		return err
+	}
+	list := trayUsers["Steam"]
+	if maxAccounts <= 0 {
+		if len(list) == 0 {
+			return nil
+		}
+		trayUsers["Steam"] = []TrayUser{}
+		return saveUsers(trayUsers)
+	}
+	if len(list) <= maxAccounts {
+		return nil
+	}
+	trayUsers["Steam"] = list[:maxAccounts]
+	return saveUsers(trayUsers)
+}
+
+// AddUser inserts or moves an account to the front of the platform list and
+// trims to max. max<=0 records nothing and clears what was there.
 func AddUser(platformKey, arg, name string, maxAccounts int) error {
 	platformKey = strings.TrimSpace(platformKey)
 	arg = strings.TrimSpace(arg)
 	name = strings.TrimSpace(name)
-	if arg == "" || maxAccounts <= 0 {
+	if arg == "" {
 		return nil
+	}
+	if maxAccounts <= 0 {
+		return PruneToMax(platformKey, 0)
 	}
 	if !strings.EqualFold(platformKey, "Steam") {
 		return fmt.Errorf("unsupported platform %q: only Steam is supported", platformKey)

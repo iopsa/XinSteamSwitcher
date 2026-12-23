@@ -4,17 +4,13 @@
   import { t } from "../stores/i18n";
   import { pushToast } from "../stores/toast";
   import { formatToastWithError } from "../lib/formatWailsError";
-  import * as PlatformService from "../../bindings/XinSteamSwitcher/internal/platform/platformservice.js";
-  import { appBgInfo, platformBgInfo, userOverriddenAppBg, setUserOverride } from "../stores/backgroundImage";
-  import { currentThemeBgUrl } from "../lib/themes";
+  import { appBgInfo, platformBgInfo } from "../stores/backgroundImage";
   import ThemePickerControls from "./ThemePickerControls.svelte";
   import BackgroundSettings from "./BackgroundSettings.svelte";
   import SettingsGroup from "./settings/SettingsGroup.svelte";
   import SettingsToggle from "./settings/SettingsToggle.svelte";
   import { animationsEnabled, setAnimationsEnabled } from "../stores/animationSettings";
   import InterfaceScaleSettings from "./InterfaceScaleSettings.svelte";
-
-  $: showResetToThemeBg = !!$currentThemeBgUrl && ($appBgInfo.hasImage || $userOverriddenAppBg);
 
   let savingReduceMotion = false;
 
@@ -40,23 +36,6 @@
       });
     } finally {
       savingReduceMotion = false;
-    }
-  }
-
-  async function resetToThemeBg(): Promise<void> {
-    try {
-      if ($appBgInfo.hasImage) {
-        await PlatformService.ClearAppBackground();
-      }
-      await setUserOverride(false);
-      const info = await PlatformService.GetAppBackground();
-      appBgInfo.set(info);
-    } catch (e) {
-      pushToast({
-        type: "error",
-        message: formatToastWithError(get(t)("Toast_SaveFailed"), e),
-        duration: 8000,
-      });
     }
   }
 </script>
@@ -89,17 +68,11 @@
     />
   </div>
 
-  {#if $appBgInfo.hasImage || showResetToThemeBg}
+  <p class="settings-note theme-bg-hint">{$t("Settings_BgDropHint")}</p>
+
+  {#if $appBgInfo.hasImage}
     <div class="bg-settings-row theme-bg-row">
-      {#if showResetToThemeBg}
-        <button type="button" class="btnicontext" on:click={() => void resetToThemeBg()}>
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M11.29 4.53A8.2 8.2 0 1 1 4.57 9.24L7.47 10.59A5 5 0 1 0 11.56 7.72ZM12.38 1.91 12.12 9.3 5.05 5.35Z"/></svg>
-          {$t("Settings_ResetToThemeBackground")}
-        </button>
-      {/if}
-      {#if $appBgInfo.hasImage}
-        <BackgroundSettings target="app" />
-      {/if}
+      <BackgroundSettings target="app" />
     </div>
   {/if}
 
@@ -119,7 +92,8 @@
   /* The same gutter every settings row carries, taken from the variable rather
      than repeated, so a theme that widens it moves these with the toggles. */
   .theme-controls,
-  .theme-bg-row {
+  .theme-bg-row,
+  .theme-bg-hint {
     padding-inline: var(--settings-toggle-pad-x, 0.4rem);
   }
 </style>

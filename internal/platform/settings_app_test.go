@@ -92,8 +92,8 @@ func TestAppSettingsJSON_AnimationsEnabled(t *testing.T) {
 }
 
 // Settings files from before the Steam-only trim carry discordRpc /
-// prereleaseUpdates and multi-platform lists. They must load cleanly, force
-// Steam-only platform lists, and drop the removed keys on the next save.
+// prereleaseUpdates and multi-platform lists. They must load cleanly and
+// drop the removed keys on the next save.
 func TestAppSettingsJSON_RemovedFieldsIgnoredAndSteamOnlyForced(t *testing.T) {
 	dir := testExeDirWithPortable(t)
 	p := filepath.Join(PortableUserDataDir(dir), settingsFileName)
@@ -108,15 +108,6 @@ func TestAppSettingsJSON_RemovedFieldsIgnoredAndSteamOnlyForced(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(loaded.PlatformOrder) != 1 || loaded.PlatformOrder[0] != SteamPlatformName {
-		t.Fatalf("platformOrder = %v, want [Steam]", loaded.PlatformOrder)
-	}
-	if len(loaded.DisabledPlatforms) != 0 {
-		t.Fatalf("disabledPlatforms = %v, want []", loaded.DisabledPlatforms)
-	}
-	if len(loaded.KnownPlatforms) != 1 || loaded.KnownPlatforms[0] != SteamPlatformName {
-		t.Fatalf("knownPlatforms = %v, want [Steam]", loaded.KnownPlatforms)
-	}
 	if _, ok := loaded.PlatformExePaths["Epic Games"]; ok {
 		t.Fatalf("non-Steam exe path survived: %v", loaded.PlatformExePaths)
 	}
@@ -127,7 +118,7 @@ func TestAppSettingsJSON_RemovedFieldsIgnoredAndSteamOnlyForced(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, removed := range []string{"discordRpc", "prereleaseUpdates", "Epic Games"} {
+	for _, removed := range []string{"discordRpc", "prereleaseUpdates", "Epic Games", "platformOrder", "disabledPlatforms", "knownPlatforms"} {
 		if bytes.Contains(saved, []byte(removed)) {
 			t.Fatalf("saved settings still contain %q: %s", removed, saved)
 		}

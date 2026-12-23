@@ -8,17 +8,6 @@ import (
 
 const SameAsLoginFiles = "SAME_AS_LOGIN_FILES"
 
-type CredentialSessionDescriptor struct {
-	Target string `json:"Target"`
-	// FallbackTokenSelector is "<file in the login directory>::<JSON path>". Some
-	// launchers seal a session that is too large for Credential Manager into
-	// that file instead; a session then needs no credential.
-	FallbackTokenSelector string   `json:"FallbackTokenSelector,omitempty"`
-	SnapshotFile          string   `json:"SnapshotFile"`
-	JSONFiles             []string `json:"JSONFiles,omitempty"`
-	RecoveryCopies        int      `json:"RecoveryCopies,omitempty"`
-}
-
 // ConfigOverride sets a scalar value in a launcher-owned JSON or YAML file.
 // Overrides run before close, after restore and before a managed launch.
 type ConfigOverride struct {
@@ -29,16 +18,14 @@ type ConfigOverride struct {
 }
 
 type DescriptorExtras struct {
-	ConfigOverrides       []ConfigOverride             `json:"ConfigOverrides,omitempty"`
-	AuthenticatorProvider string                       `json:"AuthenticatorProvider,omitempty"`
-	CredentialSession     *CredentialSessionDescriptor `json:"CredentialSession,omitempty"`
-	CachePaths            []string                     `json:"CachePaths,omitempty"`
-	BackupFolders         map[string]string            `json:"BackupFolders,omitempty"`
-	Variables             map[string]string            `json:"variables,omitempty"`
-	ProfilePicPath        string                       `json:"ProfilePicPath,omitempty"`
-	ProfilePicFromFile    string                       `json:"ProfilePicFromFile,omitempty"`
-	ProfilePicRegex       string                       `json:"ProfilePicRegex,omitempty"`
-	BuiltInUsernameFile   string                       `json:"BuiltInUsernameFile,omitempty"`
+	ConfigOverrides       []ConfigOverride  `json:"ConfigOverrides,omitempty"`
+	AuthenticatorProvider string            `json:"AuthenticatorProvider,omitempty"`
+	BackupFolders         map[string]string `json:"BackupFolders,omitempty"`
+	Variables             map[string]string `json:"variables,omitempty"`
+	ProfilePicPath        string            `json:"ProfilePicPath,omitempty"`
+	ProfilePicFromFile    string            `json:"ProfilePicFromFile,omitempty"`
+	ProfilePicRegex       string            `json:"ProfilePicRegex,omitempty"`
+	BuiltInUsernameFile   string            `json:"BuiltInUsernameFile,omitempty"`
 	// Select a string from JSON objects embedded in browser cache files.
 	BuiltInUsernameJSONPath string `json:"BuiltInUsernameJSONPath,omitempty"`
 	// When set, this JSON field must equal the launcher's current unique ID.
@@ -61,7 +48,6 @@ type DescriptorExtras struct {
 	// Only ever run against the executable this descriptor already launches, never an
 	// arbitrary path: it must not be able to widen what a catalog can spawn.
 	QuitArgs string `json:"QuitArgs,omitempty"`
-
 }
 
 type Descriptor struct {

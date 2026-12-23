@@ -1,9 +1,8 @@
 import * as AppEvents from "../../../bindings/events/index.js";
 import { Events } from "@wailsio/runtime";
 import { get } from "svelte/store";
-import { offlineMode } from "../../stores/offlineMode";
 import modalPrimaryCss from "../../styles/modal-primary.scss?inline";
-import { DEFAULT_THEME_ID, WINDOWS_THEME_ACCENT_KEY, CUSTOM_THEME_ACCENT_KEY } from "./types";
+import { WINDOWS_THEME_ACCENT_KEY, CUSTOM_THEME_ACCENT_KEY } from "./types";
 import type { ThemeOption } from "./types";
 import { getThemeOptionById } from "./catalog";
 import { normalizeHexColor, buildAccentOverlayCss } from "./color";
@@ -19,7 +18,6 @@ const ACCENT_OVERLAY_STYLE_ID = "xss-theme-accent-overlay";
 const ACCENT_OVERLAY_STYLE_ATTR = "data-xss-theme-accent-overlay";
 const MODAL_PRIMARY_STYLE_ID = "xss-modal-primary-overlay";
 const MODAL_PRIMARY_STYLE_ATTR = "data-xss-modal-primary-overlay";
-const THEME_FONT_LINK_ATTR = "data-xss-google-fonts-theme";
 
 const WINDOWS_ACCENT_CHANGED_EVENT = AppEvents.WindowsAccentChanged;
 
@@ -30,32 +28,6 @@ export function supportsWindowsThemeAccent(): boolean {
     return false;
   }
   return /windows/i.test(navigator.userAgent) || /win32/i.test(navigator.userAgent);
-}
-
-export function removeThemeGoogleFontLinks(): void {
-  if (typeof document === "undefined") {
-    return;
-  }
-  document.querySelectorAll(`link[${THEME_FONT_LINK_ATTR}]`).forEach((node) => node.remove());
-}
-
-export function syncThemeGoogleFonts(themeId: string): void {
-  if (typeof document === "undefined") {
-    return;
-  }
-  removeThemeGoogleFontLinks();
-  if (themeId === DEFAULT_THEME_ID || get(offlineMode)) {
-    return;
-  }
-  const theme = getThemeOptionById(themeId);
-  if (!theme?.googleFontsCss) {
-    return;
-  }
-  const link = document.createElement("link");
-  link.rel = "stylesheet";
-  link.href = theme.googleFontsCss;
-  link.setAttribute(THEME_FONT_LINK_ATTR, themeId);
-  document.head.appendChild(link);
 }
 
 export function removeThemeOverlay(): void {

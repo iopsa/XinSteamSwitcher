@@ -53,7 +53,15 @@ func RecordTrayRecentAfterSwap(steamID64 string) {
 
 func SyncTrayKnownAccounts() {
 	st, err := LoadSettings()
-	if err != nil || st.TrayAccNumber <= 0 {
+	if err != nil {
+		return
+	}
+	// Prune first, from settings alone: a lowered max (including 0) and the
+	// menu rebuild must not wait for the Steam folder to resolve, a swap, or
+	// a restart.
+	_ = tray.PruneToMax(PlatformKey, st.TrayAccNumber)
+	defer tray.RefreshMenuIfSet()
+	if st.TrayAccNumber <= 0 {
 		return
 	}
 	exeDir, err := platform.ResolveExeDir()

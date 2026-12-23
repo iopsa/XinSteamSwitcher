@@ -78,3 +78,55 @@ func TestLatestBackupZipSelectsNewest(t *testing.T) {
 		t.Fatalf("expected newest backup, got %q", got)
 	}
 }
+
+func TestLatestBackupZipIgnoresSafetyBackups(t *testing.T) {
+	dir := t.TempDir()
+	archive := filepath.Join(dir, "Backup_Steam_2001-01-01_00-00-00.zip")
+	safety := filepath.Join(dir, "SafetyBackup_Steam_2002-01-01_00-00-00_1.zip")
+	for _, path := range []string{archive, safety} {
+		if err := os.WriteFile(path, []byte("zip"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	newer := time.Now()
+	if err := os.Chtimes(safety, newer, newer); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(archive, newer.Add(-time.Hour), newer.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := latestBackupZip(dir, "Steam")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != archive {
+		t.Fatalf("latest = %q, want the restore archive %q, not the safety backup", got, archive)
+	}
+}
+
+func TestWriteBackupArchiveRemovesPartialArchiveOnFailure(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, "loginusers.vdf")
+	if err := os.WriteFile(source, []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(dir, "Backup_Steam_partial.zip")
+	mappings := []backupMapping{{sourcePath: source, archiveRel: "../evil"}}
+	if _, _, err := writeBackupArchive(archive, mappings, nil, nil, true); err == nil {
+		t.Fatal("expected unsafe archive entry to fail")
+	}
+	if _, err := os.Stat(archive); !os.IsNotExist(err) {
+		t.Fatalf("partial archive left behind (stat err = %v); it would become the latest restore candidate", err)
+	}
+}
+
+func TestValidateDeleteTargetPathRejectsRoot(t *testing.T) {
+	for _, path := range []string{"", "  ", ".", string(filepath.Separator)} {
+		if err := ValidateDeleteTargetPath(path); err == nil {
+			t.Fatalf("ValidateDeleteTargetPath(%q) = nil, want error", path)
+		}
+	}
+	if err := ValidateDeleteTargetPath(filepath.Join(t.TempDir(), "cache")); err != nil {
+		t.Fatalf("ValidateDeleteTargetPath(child) = %v, want nil", err)
+	}
+}

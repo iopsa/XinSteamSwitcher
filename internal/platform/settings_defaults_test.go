@@ -61,12 +61,6 @@ func TestSavingStillNormalisesShape(t *testing.T) {
 	s.Version = 0
 	s.Language = ""
 	s.AppBgAlignment = "nonsense"
-	// Multi-platform lists from an older file are not a meaningful state to
-	// leave behind either.
-	s.PlatformOrder = []string{"Epic Games"}
-	s.DisabledPlatforms = []string{"Steam"}
-	s.KnownPlatforms = []string{"Epic Games", "Steam"}
-
 	if err := SaveAppSettings(dir, s); err != nil {
 		t.Fatal(err)
 	}
@@ -82,12 +76,6 @@ func TestSavingStillNormalisesShape(t *testing.T) {
 	}
 	if loaded.AppBgAlignment == "nonsense" {
 		t.Error("AppBgAlignment kept a value outside its set")
-	}
-	if len(loaded.PlatformOrder) != 1 || loaded.PlatformOrder[0] != SteamPlatformName ||
-		len(loaded.DisabledPlatforms) != 0 ||
-		len(loaded.KnownPlatforms) != 1 || loaded.KnownPlatforms[0] != SteamPlatformName {
-		t.Errorf("platform lists not forced Steam-only: order=%v disabled=%v known=%v",
-			loaded.PlatformOrder, loaded.DisabledPlatforms, loaded.KnownPlatforms)
 	}
 }
 

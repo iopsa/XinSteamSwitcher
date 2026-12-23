@@ -5,17 +5,18 @@
   // Swap this single asset path when the final XSS logo is chosen.
   const APP_LOGO_SRC = "img/XinSteamSwitcher500.webp";
   const APP_NAME = "XinSteamSwitcher";
-  const FALLBACK_VERSION = "0.1.1";
 
-  let currentVersion = FALLBACK_VERSION;
+  // The backend build config is the single source for the version; no
+  // hardcoded fallback here to go stale on the next release.
+  let currentVersion = "";
 
   onMount(() => {
     void PlatformService.GetAppVersion()
       .then((v) => {
-        currentVersion = (v || FALLBACK_VERSION).replace(/^v/i, "");
+        currentVersion = (v || "").replace(/^v/i, "");
       })
       .catch(() => {
-        currentVersion = FALLBACK_VERSION;
+        currentVersion = "";
       });
   });
 </script>
@@ -23,7 +24,7 @@
 <div class="about-info">
   <img class="about-info__logo" src={APP_LOGO_SRC} draggable="false" alt="{APP_NAME} logo" />
   <h2 class="about-info__name">{APP_NAME}</h2>
-  <p class="about-info__version">App Version v{currentVersion}</p>
+  <p class="about-info__version">App Version {currentVersion ? `v${currentVersion}` : "unknown"}</p>
   <p class="about-info__attribution">
     XinSteamSwitcher — licensed under the MIT License.
   </p>
