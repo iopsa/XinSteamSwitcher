@@ -64,8 +64,12 @@ type RestoreMergeResult struct {
 
 // PlanRestoreMerge stages the encrypted backup at source next to the vault and
 // reports its accounts against the live vault, without writing to either. A
-// stage kept by an earlier "backup_password" outcome is reused, so a retry
-// neither re-copies the backup nor asks for the folder again.
+// stage kept by an earlier "backup_password" outcome for the same source is
+// reused, so a password retry neither re-copies the backup nor asks for the
+// folder again. Any other stage - above all one a partial commit left
+// behind - is discarded and the newly chosen backup staged instead:
+// reusing it planned the old backup while the user believed they had
+// picked a new one.
 func (s *Service) PlanRestoreMerge(source, password, backupPassword, backupAppPassword string) (RestoreMergePlan, error) {
 	return s.PlanRestoreMergeWithFactors(source, password, backupPassword, backupAppPassword, "", "")
 }
@@ -83,17 +87,28 @@ func (s *Service) PlanRestoreMergeWithFactors(source, password, backupPassword, 
 	}
 	defer wipeMergeCredentials(live)
 	s.mu.Lock()
-	stage := s.restoreMergeStage
+	stage, stagedSource, reusable := s.restoreMergeStage, s.restoreMergeSourcePath, s.restoreMergeReusable
 	s.mu.Unlock()
-	if stage == "" {
-		if strings.TrimSpace(source) == "" {
+	if strings.TrimSpace(source) == "" {
+		if stage == "" {
 			return RestoreMergePlan{State: "canceled"}, nil
 		}
+	} else if stage == "" || !reusable || !sameRestoreSource(source, stagedSource) {
 		if stage, err = s.stageRestoreMerge(source); err != nil {
 			return RestoreMergePlan{}, err
 		}
 	}
-	return s.planStagedRestoreMerge(stage, live, backup, backupAppPassword)
+	plan, err := s.planStagedRestoreMerge(stage, live, backup, backupAppPassword)
+	// Only a password outcome may reuse the stage: the backup itself was
+	// never read, so the copy is still the one the user chose. A planned
+	// (or failed) merge is finished with it, and the next plan stages
+	// whatever backup is chosen then.
+	s.mu.Lock()
+	if s.restoreMergeStage == stage {
+		s.restoreMergeReusable = err != nil || plan.State == "backup_password"
+	}
+	s.mu.Unlock()
+	return plan, err
 }
 
 // mergeCredentials builds the live and backup factor sets from one set of files.
@@ -149,7 +164,20 @@ func (s *Service) stageRestoreMerge(source string) (string, error) {
 	}
 	s.restoreMergeStage = stage
 	s.restoreMergeSource = filepath.Dir(canonicalSource)
+	s.restoreMergeSourcePath = canonicalSource
+	s.restoreMergeReusable = false
 	return stage, nil
+}
+
+// sameRestoreSource reports whether source names the folder the stage was
+// copied from, comparing canonical forms so a symlinked spelling of the
+// same backup still counts as the retry it is.
+func sameRestoreSource(source, stagedSource string) bool {
+	if stagedSource == "" {
+		return false
+	}
+	canonical, err := canonicalSafeDirectory(filepath.Clean(strings.TrimSpace(source)))
+	return err == nil && canonical == stagedSource
 }
 
 func (s *Service) planStagedRestoreMerge(stage string, live, backup vault.Credentials, backupAppPassword string) (RestoreMergePlan, error) {
@@ -333,10 +361,15 @@ func (s *Service) CommitRestoreMergeWithFactors(password, backupPassword, backup
 	}
 	if result.Failed == 0 {
 		s.discardRestoreMergeStageLocked()
+	} else {
+		// With failures the stage stays for a direct re-commit:
+		// discarding it made the failed accounts unretryable without
+		// re-picking and re-staging the backup, even though
+		// re-committing them is idempotent. It is not reusable for
+		// planning, though - the next plan is a new backup choice and
+		// must not silently re-plan this copy.
+		s.restoreMergeReusable = false
 	}
-	// With failures the stage stays: discarding it made the failed
-	// accounts unretryable without re-picking and re-staging the backup,
-	// even though re-committing them is idempotent.
 	s.signalSteamDataRefresh(true)
 	serviceLogger().Info("Steam Guard restore merge committed",
 		"added", result.Added, "replaced", result.Replaced, "failed", result.Failed)
@@ -360,6 +393,8 @@ func (s *Service) discardRestoreMergeStageLocked() {
 	removeCreatedBackup(filepath.Dir(s.restoreMergeStage), s.restoreMergeStage)
 	s.restoreMergeStage = ""
 	s.restoreMergeSource = ""
+	s.restoreMergeSourcePath = ""
+	s.restoreMergeReusable = false
 }
 
 // sweepRestoreMergeStages removes staging folders a crash left behind. They

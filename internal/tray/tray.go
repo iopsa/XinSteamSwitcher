@@ -61,9 +61,12 @@ type Manager struct {
 	// destroyed is set before the systray is torn down, so a menu click or
 	// refresh already queued on the main thread cannot touch it afterwards.
 	destroyed atomic.Bool
-	// swapping keeps a second tray click from starting a concurrent swap
-	// while the first is still closing and relaunching Steam.
-	swapping atomic.Bool
+	// swapMu guards swapping; swapWG lets a quit wait for a swap that is
+	// still closing and relaunching Steam instead of killing the process
+	// halfway through it.
+	swapMu   sync.Mutex
+	swapping bool
+	swapWG   sync.WaitGroup
 }
 
 func (m *Manager) currentSystray() *application.SystemTray {
@@ -106,6 +109,51 @@ func (m *Manager) IsQuitting() bool {
 	return m.quitting.Load()
 }
 
+// beginSwap claims the single swap slot. It refuses once a quit is
+// pending, so a click racing Exit cannot start a swap the quit is
+// already waiting past.
+func (m *Manager) beginSwap() bool {
+	m.swapMu.Lock()
+	defer m.swapMu.Unlock()
+	if m.destroyed.Load() || m.IsQuitting() || m.swapping {
+		return false
+	}
+	m.swapping = true
+	m.swapWG.Add(1)
+	return true
+}
+
+func (m *Manager) endSwap() {
+	m.swapMu.Lock()
+	m.swapping = false
+	m.swapMu.Unlock()
+	m.swapWG.Done()
+}
+
+// requestQuit quits the app, waiting for an in-flight tray swap first.
+// Quitting mid-swap killed the process between closing Steam and
+// relaunching it - or worse, mid-write of loginusers.vdf. The wait runs
+// off the click handler so the main thread stays free for the swap's own
+// dispatches back to it.
+func (m *Manager) requestQuit() {
+	m.swapMu.Lock()
+	m.SetQuitting(true)
+	inFlight := m.swapping
+	m.swapMu.Unlock()
+	if !inFlight {
+		if m.app != nil {
+			m.app.Quit()
+		}
+		return
+	}
+	go func() {
+		m.swapWG.Wait()
+		if m.app != nil {
+			application.InvokeAsync(m.app.Quit)
+		}
+	}()
+}
+
 // RegisterCloseHook intercepts closing win to optionally hide it to the tray
 // instead of destroying it. released reports whether this close is the app
 // closing the window itself to free memory while it sits in the tray, which
@@ -139,13 +187,26 @@ func (m *Manager) RegisterCloseHook(win *application.WebviewWindow, released fun
 }
 
 func (m *Manager) closeWithoutTray() {
+	m.swapMu.Lock()
 	m.SetQuitting(true)
+	inFlight := m.swapping
+	m.swapMu.Unlock()
 	if st := m.takeSystray(); st != nil {
 		st.Destroy()
 	}
 	if m.deps.QuitAfterClose != nil {
+		quit := m.deps.QuitAfterClose
+		if inFlight {
+			// A tray swap is still closing/relaunching Steam; the
+			// quit waits for it rather than killing it halfway.
+			go func() {
+				m.swapWG.Wait()
+				application.InvokeAsync(quit)
+			}()
+			return
+		}
 		// Async, so the close this hook is part of finishes first.
-		application.InvokeAsync(m.deps.QuitAfterClose)
+		application.InvokeAsync(quit)
 	}
 }
 
@@ -252,8 +313,7 @@ func (m *Manager) rebuildMenuLocked() {
 			m.showHome()
 		})
 		menu.Add(trayText(tr, "Tray_Exit", nil, "Exit")).OnClick(func(_ *application.Context) {
-			m.SetQuitting(true)
-			m.app.Quit()
+			m.requestQuit()
 		})
 		if m.currentSystray() == systray && !m.destroyed.Load() {
 			systray.SetMenu(menu)
@@ -302,11 +362,11 @@ func (m *Manager) rebuildMenuLocked() {
 				// (close Steam, write, relaunch, verify) and itself dispatches
 				// tray/window work back to the main thread. Running it inline
 				// froze the UI and deadlocked on those dispatches.
-				if m.destroyed.Load() || !m.swapping.CompareAndSwap(false, true) {
+				if !m.beginSwap() {
 					return
 				}
 				go func() {
-					defer m.swapping.Store(false)
+					defer m.endSwap()
 					if err := m.handleAccountClick(plat, u.Arg); err != nil {
 						slog.Default().Warn("tray switch failed", slog.Any("err", err))
 						platform.NotifyNative("xss-tray-switch-failed", "XinSteamSwitcher", err.Error(), map[string]interface{}{
@@ -322,8 +382,7 @@ func (m *Manager) rebuildMenuLocked() {
 
 	menu.AddSeparator()
 	menu.Add(trayText(tr, "Tray_Exit", nil, "Exit")).OnClick(func(_ *application.Context) {
-		m.SetQuitting(true)
-		m.app.Quit()
+		m.requestQuit()
 	})
 
 	if m.currentSystray() == systray && !m.destroyed.Load() {

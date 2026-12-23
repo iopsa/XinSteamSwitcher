@@ -108,7 +108,7 @@ func summariseFactors(slots []vault.SlotInfo) VaultFactorStatus {
 	// nothing), a keyfile+security-key slot is two losable factors, and
 	// a slot needing the paper code is not an everyday way in however it
 	// is named.
-	var withPasswordCount, interactiveCount, losableCount int
+	var withPasswordCount, interactiveCount, losableCount, standaloneBackupCount int
 	for _, slot := range slots {
 		if slices.Contains(slot.Factors, vault.FactorPassword) {
 			withPasswordCount++
@@ -128,6 +128,7 @@ func summariseFactors(slots []vault.SlotInfo) VaultFactorStatus {
 		}
 		if len(slot.Factors) == 1 && slot.Factors[0] == vault.FactorRecoveryCode {
 			status.HasBackupKey = true
+			standaloneBackupCount++
 		}
 		if len(slot.Factors) == 1 && slot.Factors[0] == vault.FactorPassword {
 			status.PasswordOpens = true
@@ -142,6 +143,11 @@ func summariseFactors(slots []vault.SlotInfo) VaultFactorStatus {
 		losable := slices.Contains(slot.Factors, vault.FactorKeyfile) ||
 			slices.Contains(slot.Factors, vault.FactorSecurityKey)
 		standaloneBackup := len(slot.Factors) == 1 && slot.Factors[0] == vault.FactorRecoveryCode
+		usesRecovery := slices.Contains(slot.Factors, vault.FactorRecoveryCode)
+		standaloneBackupAfter := standaloneBackupCount
+		if standaloneBackup {
+			standaloneBackupAfter--
+		}
 		factor := VaultFactor{
 			ID:               slot.ID,
 			Label:            slot.Label,
@@ -167,8 +173,11 @@ func summariseFactors(slots []vault.SlotInfo) VaultFactorStatus {
 		case interactiveAfter <= 0:
 			factor.Removable, factor.Blocks = false, blockLastInteractive
 		// The rule that a losable factor needs a backup key does not stop
-		// applying the moment it is enrolled.
-		case standaloneBackup && losableAfter > 0:
+		// applying the moment it is enrolled. Judged on what remains: a
+		// recovery-code combination slot is not a standalone backup, but
+		// removing it while only a losable factor remains strands the
+		// vault just the same; and one of two standalone backups may go.
+		case usesRecovery && losableAfter > 0 && standaloneBackupAfter <= 0:
 			factor.Removable, factor.Blocks = false, blockBackupNeeded
 		}
 		factor.LastPasswordWayIn = usesPassword && withPasswordCount <= 1

@@ -18,16 +18,24 @@ type stateReader interface {
 }
 
 type Service struct {
-	mu      sync.Mutex
-	baseCtx context.Context
-	cancel  context.CancelFunc
-	enabled bool
-	visible bool
-	focused bool
-	state   pollState
-	reader  stateReader
-	clock   func() time.Time
-	emit    func(Action)
+	mu sync.Mutex
+	// pollMu serializes reader access: a loop being replaced and its
+	// successor could otherwise probe XInput (and its slot backoff)
+	// concurrently.
+	pollMu sync.Mutex
+	// generation stamps each poll loop; a poll that started under an
+	// older one - before a hide/disable/disconnect reset - must not
+	// write its held state back or emit into the new loop.
+	generation uint64
+	baseCtx    context.Context
+	cancel     context.CancelFunc
+	enabled    bool
+	visible    bool
+	focused    bool
+	state      pollState
+	reader     stateReader
+	clock      func() time.Time
+	emit       func(Action)
 }
 
 func NewService() *Service {
@@ -106,6 +114,7 @@ func (s *Service) shouldPollLocked() bool {
 // syncLoop brings the poll goroutine in line with shouldPollLocked.
 func (s *Service) syncLoop() {
 	s.mu.Lock()
+	s.generation++
 	if !s.shouldPollLocked() {
 		s.state = newPollState()
 		cancel := s.cancel
@@ -146,22 +155,28 @@ func (s *Service) run(ctx context.Context, reader stateReader) {
 }
 
 func (s *Service) pollOnce(reader stateReader) {
+	s.pollMu.Lock()
+	defer s.pollMu.Unlock()
 	s.mu.Lock()
 	state := s.state
+	generation := s.generation
 	now := s.clock()
 	s.mu.Unlock()
 
 	nextState, actions := advancePollState(state, reader.Snapshots(), now)
 
 	s.mu.Lock()
-	s.state = nextState
-	active := s.shouldPollLocked()
-	emit := s.emit
-	s.mu.Unlock()
-
-	if !active {
+	if generation != s.generation || !s.shouldPollLocked() {
+		// The window hid, lost focus, was disabled, or a new loop
+		// replaced this one while the snapshot was being read. Writing
+		// the state back revived buttons held before the disconnect
+		// and emitted them into the fresh loop.
+		s.mu.Unlock()
 		return
 	}
+	s.state = nextState
+	emit := s.emit
+	s.mu.Unlock()
 	for _, action := range actions {
 		emit(action)
 	}
@@ -169,6 +184,7 @@ func (s *Service) pollOnce(reader stateReader) {
 
 func (s *Service) stop() {
 	s.mu.Lock()
+	s.generation++
 	s.enabled = false
 	s.state = newPollState()
 	cancel := s.cancel

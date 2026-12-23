@@ -143,7 +143,7 @@ func Open(root string, opts ...Option) (*Vault, error) {
 	if err := readJSONFile(filepath.Join(genPath, headerName), maxHeader, &h); err != nil {
 		return nil, err
 	}
-	if err := validateHeader(h); err != nil {
+	if h, err = validateHeaderForOpen(h); err != nil {
 		return nil, err
 	}
 	return &Vault{root: root, opts: o, active: active, header: h}, nil
@@ -192,7 +192,7 @@ func Inspect(root string) (FolderInfo, error) {
 		}
 		return FolderInfo{}, err
 	}
-	if err := validateHeader(h); err != nil {
+	if h, err = validateHeaderForOpen(h); err != nil {
 		return FolderInfo{}, err
 	}
 	folderInfo := FolderInfo{HasRecoveryWrapper: h.Recovery != nil}
@@ -257,74 +257,136 @@ func validateSlots(slots []keySlot) error {
 	}
 	seen := make(map[string]bool, len(slots))
 	for _, slot := range slots {
-		if !validID(slot.ID) || seen[slot.ID] || len(slot.Factors) == 0 || len(slot.Factors) > 4 {
-			return ErrInvalidFormat
-		}
-		seen[slot.ID] = true
-		seenFactors := make(map[string]bool, len(slot.Factors))
-		for _, factor := range slot.Factors {
-			// The same factor twice is not two factors: both derive from
-			// the one secret the caller holds, so the slot is weaker
-			// than its factor list claims.
-			if seenFactors[factor.Type] {
-				return ErrInvalidFormat
-			}
-			seenFactors[factor.Type] = true
-		}
-		if len(slot.Label) > MaxSlotLabelBytes {
-			return ErrInvalidFormat
-		}
-		for _, factor := range slot.Factors {
-			salt, err := decodeBounded(factor.Salt, saltBytes)
-			if err != nil || len(salt) != saltBytes {
-				return ErrInvalidFormat
-			}
-			switch factor.Type {
-			case FactorPassword:
-				if factor.KDF == nil {
-					return ErrInvalidFormat
-				}
-				if err := validateKDF(*factor.KDF); err != nil {
-					return err
-				}
-				// A password factor describes no device and no file. Left
-				// unchecked these are free-form strings that slotAAD folds in
-				// between its NUL separators, where a crafted value can spell
-				// out the encoding of a different factor list entirely.
-				if factor.KeyfileID != "" || factor.CredentialID != "" || factor.RPID != "" || factor.UV {
-					return ErrInvalidFormat
-				}
-			case FactorKeyfile, FactorRecoveryCode:
-				if factor.KDF != nil || !validID(factor.KeyfileID) {
-					return ErrInvalidFormat
-				}
-				if factor.CredentialID != "" || factor.RPID != "" || factor.UV {
-					return ErrInvalidFormat
-				}
-			case FactorSecurityKey:
-				if factor.KDF != nil || factor.KeyfileID != "" {
-					return ErrInvalidFormat
-				}
-				// The descriptors have to survive a backup unchanged, so they
-				// are bounded rather than free-form.
-				if _, err := decodeCredentialID(factor.CredentialID); err != nil {
-					return err
-				}
-				if factor.CredentialID == "" || !validRPID(factor.RPID) {
-					return ErrInvalidFormat
-				}
-			default:
-				return ErrInvalidFormat
-			}
-		}
-		if _, err := decodeBounded(slot.VaultKey.Nonce, 64); err != nil {
-			return err
-		}
-		if _, err := decodeBounded(slot.VaultKey.Ciphertext, 256); err != nil {
+		if err := validateSlot(slot, seen); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func validateSlot(slot keySlot, seen map[string]bool) error {
+	if !validID(slot.ID) || seen[slot.ID] || len(slot.Factors) == 0 || len(slot.Factors) > 4 {
+		return ErrInvalidFormat
+	}
+	seen[slot.ID] = true
+	seenFactors := make(map[string]bool, len(slot.Factors))
+	for _, factor := range slot.Factors {
+		// The same factor twice is not two factors: both derive from
+		// the one secret the caller holds, so the slot is weaker
+		// than its factor list claims.
+		if seenFactors[factor.Type] {
+			return ErrInvalidFormat
+		}
+		seenFactors[factor.Type] = true
+	}
+	if len(slot.Label) > MaxSlotLabelBytes {
+		return ErrInvalidFormat
+	}
+	for _, factor := range slot.Factors {
+		salt, err := decodeBounded(factor.Salt, saltBytes)
+		if err != nil || len(salt) != saltBytes {
+			return ErrInvalidFormat
+		}
+		switch factor.Type {
+		case FactorPassword:
+			if factor.KDF == nil {
+				return ErrInvalidFormat
+			}
+			if err := validateKDF(*factor.KDF); err != nil {
+				return err
+			}
+			// A password factor describes no device and no file. Left
+			// unchecked these are free-form strings that slotAAD folds in
+			// between its NUL separators, where a crafted value can spell
+			// out the encoding of a different factor list entirely.
+			if factor.KeyfileID != "" || factor.CredentialID != "" || factor.RPID != "" || factor.UV {
+				return ErrInvalidFormat
+			}
+		case FactorKeyfile, FactorRecoveryCode:
+			if factor.KDF != nil || !validID(factor.KeyfileID) {
+				return ErrInvalidFormat
+			}
+			if factor.CredentialID != "" || factor.RPID != "" || factor.UV {
+				return ErrInvalidFormat
+			}
+		case FactorSecurityKey:
+			if factor.KDF != nil || factor.KeyfileID != "" {
+				return ErrInvalidFormat
+			}
+			// The descriptors have to survive a backup unchanged, so they
+			// are bounded rather than free-form.
+			if _, err := decodeCredentialID(factor.CredentialID); err != nil {
+				return err
+			}
+			if factor.CredentialID == "" || !validRPID(factor.RPID) {
+				return ErrInvalidFormat
+			}
+		default:
+			return ErrInvalidFormat
+		}
+	}
+	if _, err := decodeBounded(slot.VaultKey.Nonce, 64); err != nil {
+		return err
+	}
+	if _, err := decodeBounded(slot.VaultKey.Ciphertext, 256); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// sanitizeHeaderSlots drops individually invalid slots from a header read
+// off disk, keeping the vault openable through its remaining ways in. A
+// legacy or damaged slot - an unknown factor type, a bad salt, an
+// over-long label - used to fail validateHeader for the whole header and
+// brick a vault whose password slot was perfectly fine. Crypto is
+// untouched: surviving slots keep their exact bytes and AAD, and the
+// dropped slot disappears from disk at the next commit. A header with no
+// valid slot at all is still refused.
+func sanitizeHeaderSlots(h header) (header, error) {
+	if len(h.Slots) == 0 || len(h.Slots) > maxSlots {
+		return header{}, ErrInvalidFormat
+	}
+	seen := make(map[string]bool, len(h.Slots))
+	kept := make([]keySlot, 0, len(h.Slots))
+	var firstErr error
+	for _, slot := range h.Slots {
+		if err := validateSlot(slot, seen); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		kept = append(kept, slot)
+	}
+	if len(kept) == 0 {
+		// Preserve the specific refusal (e.g. KDF bounds) when no way
+		// in survives.
+		if firstErr != nil {
+			return header{}, firstErr
+		}
+		return header{}, ErrInvalidFormat
+	}
+	h.Slots = kept
+	return h, nil
+}
+
+// validateHeaderForOpen validates a header read off disk, tolerating
+// poison slots sanitizeHeaderSlots can drop.
+func validateHeaderForOpen(h header) (header, error) {
+	if err := validateHeader(h); err == nil {
+		return h, nil
+	}
+	sanitized, err := sanitizeHeaderSlots(h)
+	if err != nil {
+		return header{}, err
+	}
+	// Re-run the full validation on the sanitized header: a failure in
+	// the non-slot fields must still refuse the vault.
+	if err := validateHeader(sanitized); err != nil {
+		return header{}, err
+	}
+	return sanitized, nil
 }
 
 // Unlock starts either a fixed five-minute lease or a process-session lease.

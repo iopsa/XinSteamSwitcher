@@ -2,7 +2,15 @@ package steamguard
 
 import (
 	"context"
+	"errors"
+	"time"
 )
+
+// silentRefreshBusyWait bounds waiting for a concurrent bound operation.
+// The window attempts one silent renewal per stretch of failures, so
+// answering "busy" burned that attempt and left a re-auth banner even
+// when the operation it collided with was renewing the same session.
+var silentRefreshBusyWait = 30 * time.Second
 
 // ConfirmationsSessionRefresh reports what a silent session renewal achieved.
 // Refreshed means the confirmations window can carry on; NeedsCredentials means
@@ -43,26 +51,50 @@ func (s *Service) RefreshConfirmationsSession(token string) (ConfirmationsSessio
 
 	// Bound like every other renewal: without it this raced a concurrent
 	// EnsureFreshSession/LoginAgain for the same account, both exchanging
-	// the same refresh token.
-	boundCtx, finish, boundErr := s.startBoundSteamOperation(binding.AccountID)
-	if boundErr != nil {
-		return ConfirmationsSessionRefresh{}, boundErr
+	// the same refresh token. Busy is waited out, not answered: the
+	// operation holding the slot is usually renewing this very session.
+	var boundCtx context.Context
+	var finish func()
+	waited := false
+	deadline := time.Now().Add(silentRefreshBusyWait)
+	for {
+		var boundErr error
+		boundCtx, finish, boundErr = s.startBoundSteamOperation(binding.AccountID)
+		if boundErr == nil {
+			break
+		}
+		if !errors.Is(boundErr, ErrSteamOperationBusy) || time.Now().After(deadline) {
+			return ConfirmationsSessionRefresh{}, boundErr
+		}
+		waited = true
+		time.Sleep(50 * time.Millisecond)
 	}
 	defer finish()
+	// The renewal we waited for may already have done this one's work;
+	// exchanging the fresh token again would rotate the generation for
+	// nothing.
+	alreadyLive := false
+	if waited {
+		if live, _, _, verdictErr := sessionVerdict(v, binding.AccountID); verdictErr == nil && live {
+			alreadyLive = true
+		}
+	}
 	ctx, cancel := context.WithTimeout(boundCtx, confirmationOperationTimeout)
 	defer cancel()
-	if _, refreshErr := s.refreshSession(ctx, v, steamID); refreshErr != nil {
-		if reason, ok := refreshFailureReason(refreshErr); ok {
-			// Not an error to report: the stored session cannot be renewed, so the
-			// user has to sign in. The capability is untouched, because these
-			// classes all abort before the vault write.
-			confirmationsLogger().Info("Steam session needs re-authentication",
-				"steamId64", binding.AccountID, "reason", reason)
-			return ConfirmationsSessionRefresh{NeedsCredentials: true}, nil
+	if !alreadyLive {
+		if _, refreshErr := s.refreshSession(ctx, v, steamID); refreshErr != nil {
+			if reason, ok := refreshFailureReason(refreshErr); ok {
+				// Not an error to report: the stored session cannot be renewed, so the
+				// user has to sign in. The capability is untouched, because these
+				// classes all abort before the vault write.
+				confirmationsLogger().Info("Steam session needs re-authentication",
+					"steamId64", binding.AccountID, "reason", reason)
+				return ConfirmationsSessionRefresh{NeedsCredentials: true}, nil
+			}
+			confirmationsLogger().Warn("Steam session refresh failed",
+				"steamId64", binding.AccountID, "error", refreshErr)
+			return ConfirmationsSessionRefresh{}, refreshErr
 		}
-		confirmationsLogger().Warn("Steam session refresh failed",
-			"steamId64", binding.AccountID, "error", refreshErr)
-		return ConfirmationsSessionRefresh{}, refreshErr
 	}
 
 	s.mu.Lock()
@@ -70,7 +102,9 @@ func (s *Service) RefreshConfirmationsSession(token string) (ConfirmationsSessio
 	s.mu.Unlock()
 
 	s.confirmationWindowMu.Lock()
-	if s.confirmationAccountID == binding.AccountID {
+	// Same window instance only: a refresh finishing after the window was
+	// reopened for the same account must not revoke the new capability.
+	if s.confirmationAccountID == binding.AccountID && s.confirmationInstanceID == binding.LeaseID {
 		s.confirmationGeneration = generation
 		if s.capabilities != nil {
 			s.capabilities.RevokeWindow(confirmationsWindowName)

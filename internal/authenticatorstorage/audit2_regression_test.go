@@ -11,8 +11,11 @@ import (
 // keeping newer non-vault files.
 func TestStrandedLegacyVaultMergesOverBrokenTargetGeneration(t *testing.T) {
 	root := fixtureRoot(t)
-	writeFixture(t, filepath.Join(root, "SteamGuard", "active"), "legacy-gen")
-	writeFixture(t, filepath.Join(root, "SteamGuard", "generation-legacy-gen", "header.json"), "legacy header")
+	const legacyGen = "11111111-2222-3333-4444-555555555555"
+	writeFixture(t, filepath.Join(root, "SteamGuard", "active"), legacyGen)
+	writeFixture(t, filepath.Join(root, "SteamGuard", "generation-"+legacyGen, "header.json"), "legacy header")
+	writeFixture(t, filepath.Join(root, "SteamGuard", "generation-"+legacyGen, "keyring.bin"), "legacy keyring")
+	writeFixture(t, filepath.Join(root, "SteamGuard", "generation-"+legacyGen, "records", "keep.bin"), "record")
 	writeFixture(t, filepath.Join(root, "Authenticators", "active"), "broken-gen")
 	writeFixture(t, filepath.Join(root, "Authenticators", "registrations.json"), "current registry")
 	writeFixture(t, filepath.Join(root, ".authenticator-storage-Authenticators"), "complete\n")
@@ -21,8 +24,8 @@ func TestStrandedLegacyVaultMergesOverBrokenTargetGeneration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expectFile(t, filepath.Join(target, "active"), "legacy-gen")
-	expectFile(t, filepath.Join(target, "generation-legacy-gen", "header.json"), "legacy header")
+	expectFile(t, filepath.Join(target, "active"), legacyGen)
+	expectFile(t, filepath.Join(target, "generation-"+legacyGen, "header.json"), "legacy header")
 	expectFile(t, filepath.Join(target, "registrations.json"), "current registry")
 }
 
