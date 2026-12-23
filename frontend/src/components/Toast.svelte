@@ -7,6 +7,7 @@
   import { Events } from '@wailsio/runtime'
   import { get } from 'svelte/store'
   import { dismissToastById, pushToast, toastStore } from '../stores/toast'
+  import { activeModal } from '../stores/modal'
   import { t as translate } from '../stores/i18n'
   import { controllerSpatialNavigation } from '../lib/actions/controllerSpatialNavigation'
   import ToastTypeIcon from './ToastTypeIcon.svelte'
@@ -79,7 +80,15 @@
 </script>
 
 <!-- Type icons: edit `ToastTypeIcon.svelte` (per-type {#if} branches + HTML comment there). -->
-<div class="toast-root" aria-live="polite" aria-relevant="additions text">
+<!-- While a modal is open the banner drops to the bottom centre: at the
+     top it would cover the modal header and its close button (the About
+     card especially, which fills most of the fixed window). -->
+<div
+  class="toast-root"
+  class:toast-root--modal-open={$activeModal !== null}
+  aria-live="polite"
+  aria-relevant="additions text"
+>
   <div class="toast-stack" use:controllerSpatialNavigation>
     {#each $toastStore as t (t.id)}
       <div

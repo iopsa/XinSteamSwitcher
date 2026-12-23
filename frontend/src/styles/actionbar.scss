@@ -6,14 +6,17 @@
   gap: 0.5em;
   align-self: center;
   width: fit-content;
-  max-width: calc(100% - 2rem);
-  /* Adaptive pill: the whole bar scales with viewport width (on top of the
-     automatic interface zoom), so it stays proportional from 480p to 4K.
-     Everything inside is sized in em off this font-size. */
-  font-size: clamp(14px, 0.95vw, 22px);
+  max-width: calc(100% - 1rem);
+  min-width: 0;
+  /* Adaptive pill: 14px at the fixed 955px design width (1.466vw), and
+     genuinely smaller below it - a clamped window (manual scale larger
+     than a small screen, Game Mode) shrinks the whole bar instead of
+     overflowing at a 14px floor. Everything inside is sized in em off
+     this font-size. */
+  font-size: clamp(10px, 1.466vw, 14px);
   height: 3.6em;
   min-height: 3.6em;
-  margin: 0.5em auto 14px;
+  margin: 0.35em auto 10px;
   padding: 0.35em 0.6em;
   overflow: visible;
   border-radius: var(--radius-pill);
@@ -25,10 +28,17 @@
   button {
     height: 2.5em;
     font-size: inherit;
-    /* The status text is the flexible element here; buttons keep their content
-       width so a wider font (any Linux default) cannot wrap a label inside a
-       fixed height. */
-    flex-shrink: 0;
+    /* The status text is the flexible element here; buttons keep their
+       content width so a wider font (any Linux default) cannot wrap a
+       label inside a fixed height. Only at widths where the pill itself
+       no longer fits may a button shrink, ellipsising rather than
+       spilling out of the pill. */
+    flex-shrink: 1;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 
     svg {
       height: 1.15em;
@@ -47,11 +57,13 @@
 }
 
 .actionbar__login {
-  padding: 0.25em 3em 0.25em 3.9em;
+  /* The wide login padding is part of the design at 955px; below that it
+     gives way first so the label and icons keep their room. */
+  padding: 0.25em clamp(0.9em, 4.5vw, 3em) 0.25em clamp(1.1em, 5.8vw, 3.9em);
 }
 
 .actionbar__status {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   max-width: 22rem;
   min-width: 0;
   text-align: left;
@@ -68,7 +80,8 @@
   display: flex;
   flex-direction: row;
   align-items: center;
-  flex-shrink: 0;
+  flex-shrink: 1;
+  min-width: 0;
   gap: 0;
   overflow: visible;
   position: relative;

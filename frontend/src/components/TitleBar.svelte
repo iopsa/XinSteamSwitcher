@@ -154,7 +154,7 @@
         top: 50%;
         left: 50%;
         transform: translate(-50%, -50%);
-        max-width: calc(100% - 300px);
+        max-width: max(0px, calc(100% - 300px));
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;

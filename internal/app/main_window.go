@@ -37,6 +37,15 @@ type mainWindowHost struct {
 	setup func(win *application.WebviewWindow, visible bool)
 	// canRelease reports whether closing the hidden window is allowed now.
 	canRelease func() bool
+	// canShow reports whether showing now would show the final scaled size;
+	// onShowDeferred records a show intent for when it can. onHide cancels
+	// a pending intent. All nil-safe: without them Show/Hide act directly.
+	canShow        func() bool
+	onShowDeferred func()
+	onHide         func()
+	// onRelease runs just before the hidden window is actually closed, so
+	// per-window state (the scale applier) can retire with it.
+	onRelease func()
 
 	mu    sync.Mutex
 	win   *application.WebviewWindow
@@ -52,11 +61,13 @@ func newMainWindowHost(app *application.App, options func() application.WebviewW
 	return &mainWindowHost{app: app, options: options, setup: setup}
 }
 
-// start creates the first window from opts.
-func (h *mainWindowHost) start(opts application.WebviewWindowOptions) *application.WebviewWindow {
+// start creates the first window from opts. intendedVisible is whether the
+// launch wants it on screen; the options themselves start hidden on
+// desktop so the first visible frame has the scaled size.
+func (h *mainWindowHost) start(opts application.WebviewWindowOptions, intendedVisible bool) *application.WebviewWindow {
 	win := h.app.Window.NewWithOptions(opts)
-	h.adopt(win, !opts.Hidden)
-	if opts.Hidden {
+	h.adopt(win, intendedVisible)
+	if !intendedVisible {
 		h.scheduleRelease()
 	}
 	return win
@@ -92,7 +103,14 @@ func (h *mainWindowHost) Releasing(win *application.WebviewWindow) bool {
 // closed in the tray.
 func (h *mainWindowHost) Show() {
 	application.InvokeSync(func() {
-		h.ensure().Show().Focus()
+		win := h.ensure()
+		if h.canShow != nil && !h.canShow() {
+			if h.onShowDeferred != nil {
+				h.onShowDeferred()
+			}
+			return
+		}
+		win.Show().Focus()
 	})
 }
 
@@ -109,7 +127,6 @@ func (h *mainWindowHost) ensure() *application.WebviewWindow {
 		return win
 	}
 	opts := h.options()
-	opts.Hidden = false
 	win := h.app.Window.NewWithOptions(opts)
 	h.adopt(win, true)
 	slog.Info("main window rebuilt after being released from the tray")
@@ -118,6 +135,9 @@ func (h *mainWindowHost) ensure() *application.WebviewWindow {
 
 // Hide hides the main window if it is open.
 func (h *mainWindowHost) Hide() {
+	if h.onHide != nil {
+		h.onHide()
+	}
 	if win := h.window(); win != nil {
 		win.Hide()
 	}
@@ -173,6 +193,9 @@ func (h *mainWindowHost) release() {
 	h.released = win
 	h.win = nil
 	h.mu.Unlock()
+	if h.onRelease != nil {
+		h.onRelease()
+	}
 	win.Close()
 	slog.Info("main window released after sitting in the tray", "after", mainWindowTrayRelease)
 }

@@ -71,18 +71,23 @@ func TestMainWindowOptionsPreserveStartupPlacement(t *testing.T) {
 		t.Fatalf("centered InitialPosition = %v", centered.InitialPosition)
 	}
 
-	hidden := mainWindowOptions(platform.AppSettings{}, cli.Parsed{StartInTray: true})
-	if !hidden.Hidden {
-		t.Fatal("Hidden = false, want true for tray startup")
+	// Desktop windows are born hidden whatever the launch intent: the
+	// applier shows them once the scaled size is in, so the creation size
+	// never flashes. Tray intent travels through the host instead.
+	for _, parsed := range []cli.Parsed{{}, {StartInTray: true}} {
+		if opts := mainWindowOptions(platform.AppSettings{}, parsed); !opts.Hidden {
+			t.Fatalf("Hidden = false for %+v, want true until the scale is applied", parsed)
+		}
 	}
 }
 
 // A window rebuilt after being closed in the tray is rebuilt because something
-// is showing it, even in an app that was started in the tray.
-func TestRebuiltMainWindowOptionsAreNeverHidden(t *testing.T) {
+// is showing it, even in an app that was started in the tray. The options
+// still start hidden; the applier shows it at its scaled size.
+func TestRebuiltMainWindowOptionsStartHiddenUntilScaled(t *testing.T) {
 	opts := rebuiltMainWindowOptions(platform.AppSettings{}, cli.Parsed{StartInTray: true})
-	if opts.Hidden {
-		t.Fatal("rebuilt main window would start hidden")
+	if !opts.Hidden {
+		t.Fatal("rebuilt main window would flash its creation size")
 	}
 	if opts.Name != "main" {
 		t.Fatalf("rebuilt main window is named %q; Steam Guard finds it as \"main\"", opts.Name)
