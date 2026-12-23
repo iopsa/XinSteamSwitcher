@@ -78,7 +78,11 @@
 }
 
 .acc_list {
-  gap: 4px;
+  // Spacing A: breathing room around the grid and between tiles, so the
+  // cards no longer sit flush against the top edge or each other.
+  gap: 12px;
+  padding: 16px;
+  box-sizing: border-box;
   display: grid;
   position: relative;
   grid-template-columns: repeat(auto-fill, 100px);
