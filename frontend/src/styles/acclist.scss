@@ -302,13 +302,17 @@ label.acc {
   // Stretched by .acc_list_item_inner to the row's height; a percentage here
   // would resolve against a wrapper that has none.
   height: auto;
-  margin: -0.1em;
+  margin: -2px;
   padding: 0.5em;
-  border-width: 0.1em;
+  border-width: 2px;
   border-style: solid;
   border-color: transparent;
   border-radius: var(--radius-card);
   color: var(--whiteSecondary);
+  // Unselected tiles are plain grey with no outline, in either theme: the
+  // fill is mixed from the theme's own text colour, so Dark gets a dark grey
+  // and Light a light one. Only the clicked/selected tile earns an outline.
+  background: color-mix(in srgb, currentColor 11%, transparent);
   text-align: center;
   cursor: pointer;
   transition:
@@ -318,9 +322,9 @@ label.acc {
     background-color var(--dur-fast) var(--ease-out);
   line-height: 1em;
 
-  /* Lift and shadow only: border and fill are what mark the selected account
-     and the live one, and this hover rule outranks both - repaint either here
-     and pointing at a tile would erase the state it is in. */
+  /* Lift and shadow only: border and fill are what mark the selected
+     account, and this hover rule outranks both - repaint either here and
+     pointing at a tile would erase the state it is in. */
   &:hover:not(.acc--broken) {
     box-shadow: 0 4px 14px var(--shadow-color-35);
     transform: translateY(-2px);
@@ -453,19 +457,15 @@ label.acc .acc_name--limited,
   color: var(--yellow);
 }
 
+// The outline belongs to selection alone: the clicked tile gets a solid
+// orange border over a soft orange tint. The live account (currentAcc) no
+// longer draws its own dashed border when it is not the selected one - its
+// status dot already says it is live.
+input.acc:checked + label.acc,
 input.acc:checked + label.acc.currentAcc {
-  border-color: var(--shortcut-active-border, var(--green));
-  border-style: solid;
-}
-
-input.acc:checked + label.acc {
   border-color: var(--shortcut-active-border, var(--accent));
-  background: var(--button-bg);
-}
-
-label.acc.currentAcc {
-  border-color: var(--shortcut-active-border, var(--green));
-  border-style: dashed;
+  border-style: solid;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
 .acc_list_actionbar {
