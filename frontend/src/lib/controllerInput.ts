@@ -5,7 +5,7 @@ import { activeModal, cancelActiveModal, modalBusy } from "../stores/modal";
 import { contextMenu, closeContextMenu } from "../stores/contextMenu";
 import { navigateBackLikeButton, navigateForward } from "../stores/nav";
 import { searchOverlayCtrl, openSearchOverlay, closeSearchOverlay } from "../stores/searchOverlay";
-import { securityStatus } from "../stores/security";
+import { securityGateClosed } from "../stores/security";
 import {
   inferControllerGlyphScheme,
   getInputModality,
@@ -293,6 +293,7 @@ function canPrimePrimaryGridFocus(action: ControllerAction): boolean {
 
 function focusInitialPrimaryGridTarget(action: ControllerAction): boolean {
   if (!canPrimePrimaryGridFocus(action)) return false;
+  if (get(securityGateClosed)) return false;
   if (get(activeModal) || get(contextMenu) || get(searchOverlayCtrl).open) return false;
 
   const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -310,6 +311,7 @@ function focusInitialPrimaryGridTarget(action: ControllerAction): boolean {
 
 function focusInitialControllerSpatialNavigationTarget(action: ControllerAction): boolean {
   if (action !== "up" && action !== "down" && action !== "left" && action !== "right") return false;
+  if (get(securityGateClosed)) return false;
   if (get(activeModal) || get(contextMenu) || get(searchOverlayCtrl).open) return false;
 
   const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -470,7 +472,7 @@ function handleAction(action: ControllerAction, scheme?: ControllerGlyphScheme):
     return;
   }
 
-  if (get(securityStatus).appLocked) {
+  if (get(securityGateClosed)) {
     switch (action) {
       case "up":
       case "down":

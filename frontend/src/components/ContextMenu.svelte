@@ -121,6 +121,7 @@
 
   function contextMenuKeyboardDeps() {
     return {
+      closeMenu: closeContextMenu,
       expandSubmenuForLi,
       collapseSubmenuForLi,
     };

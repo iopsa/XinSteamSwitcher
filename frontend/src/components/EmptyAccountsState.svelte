@@ -17,9 +17,13 @@
         <span class="ghost__badge">+</span>
       </div>
     </div>
-    <h2>{$t("Empty_NoAccountDetected")}</h2>
-    <p>{$t("Empty_NoAccountHint")}</p>
-    <button type="button" {disabled} on:click={onAdd}>+ {$t("Empty_AddNewAccount")}</button>
+    <div role="status">
+      <h2>{$t("Empty_NoAccountDetected")}</h2>
+      <p>{$t("Empty_NoAccountHint")}</p>
+    </div>
+    <button type="button" {disabled} aria-label={$t("Empty_AddNewAccount")} on:click={onAdd}>
+      <span aria-hidden="true">+</span> {$t("Empty_AddNewAccount")}
+    </button>
   </div>
 </div>
 

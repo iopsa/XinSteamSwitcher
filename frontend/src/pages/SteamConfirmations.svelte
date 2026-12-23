@@ -16,6 +16,8 @@
   import { loadSteamGuardSwitcherProfile } from "../lib/steamGuardBridge";
   import { collapse, DUR, flipMotion } from "../lib/animation";
   import { Browser } from "@wailsio/runtime";
+  import { get } from "svelte/store";
+  import { securityGateClosed } from "../stores/security";
   import "../styles/steam-confirmations.scss";
 
   const confirmations = steamConfirmationsWindow;
@@ -85,6 +87,7 @@
   /** Esc closes the open confirmation, matching the close button. */
   function onWindowKeydown(event: KeyboardEvent): void {
     if (event.key !== "Escape" || $confirmations.selectedHandle === null) return;
+    if (get(securityGateClosed)) return;
     event.preventDefault();
     confirmations.deselect();
   }

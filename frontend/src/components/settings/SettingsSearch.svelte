@@ -3,6 +3,7 @@
   import { createEventDispatcher } from "svelte";
   import { t } from "../../stores/i18n";
   import { activeModal } from "../../stores/modal";
+  import { securityGateClosed } from "../../stores/security";
 
   export let value: string = "";
 
@@ -39,8 +40,10 @@
   }
 
   function onWindowKeyDown(e: KeyboardEvent): void {
-    // A modal owns the keyboard while it is open.
-    if (get(activeModal)) return;
+    // A modal owns the keyboard while it is open, and the app lock owns
+    // it absolutely: Escape here dispatches navigation, which must not
+    // happen on the page underneath the lock.
+    if (get(activeModal) || get(securityGateClosed)) return;
 
     if (e.key === "Escape") {
       // Escape belongs to whatever has focus: only claim it when the search

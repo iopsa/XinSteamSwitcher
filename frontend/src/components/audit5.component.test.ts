@@ -7,7 +7,7 @@
  * must not overwrite a manual order, and a drag released outside the
  * window must cancel instead of committing later.
  */
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
 import { get } from "svelte/store";
 import ContextMenu from "./ContextMenu.svelte";
@@ -91,10 +91,17 @@ beforeAll(async () => {
   await initI18n();
 });
 
+beforeEach(() => {
+  securityStatusLoaded.set(true);
+  securityStatus.update((s) => ({ ...s, appLocked: false }) as never);
+});
+
 afterEach(async () => {
   while (get(activeModal)) cancelActiveModal();
   closeContextMenu();
-  securityStatusLoaded.set(false);
+  // Loaded + unlocked is the post-boot state these tests run in; the
+  // not-yet-loaded gate (audit 6) would suppress modals/search entirely.
+  securityStatusLoaded.set(true);
   securityStatus.update((s) => ({ ...s, appLocked: false }) as never);
   for (const app of mounted.splice(0)) await unmount(app);
   document.body.innerHTML = "";

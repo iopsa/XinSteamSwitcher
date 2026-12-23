@@ -8,6 +8,7 @@
   import { backgroundZoneInterceptor } from "../stores/fileDrop";
   import type { FileDropContext } from "../stores/fileDrop";
   import { appBgInfo, platformBgInfo } from "../stores/backgroundImage";
+  import { securityGateClosed } from "../stores/security";
   import { pushToast } from "../stores/toast";
   import { formatToastWithError } from "../lib/formatWailsError";
   import * as PlatformService from "../../bindings/XinSteamSwitcher/internal/platform/platformservice.js";
@@ -18,6 +19,9 @@
   const appDropTargetId = "app-background-drop-zone";
   const platformDropTargetId = "platform-background-drop-zone";
 
+  // Locking mid-drag must not retain the zones (or their interceptor)
+  // under the lock screen to greet the next unlock.
+  $: if ($securityGateClosed && dragActive) endDrag();
   $: showPlatformZone = isPlatformRoute($route);
   $: currentPlatformName = getPlatformName($route);
 
@@ -89,7 +93,7 @@
   }
 
   function onDragEnter(e: DragEvent): void {
-    if (!hasFilesType(e)) return;
+    if (!hasFilesType(e) || get(securityGateClosed)) return;
     const rel = e.relatedTarget as Node | null;
     if (rel !== null && document.documentElement.contains(rel)) return;
     if (!dragActive && shouldUseAccountProfileRowDropCue(e.dataTransfer)) {

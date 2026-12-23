@@ -339,7 +339,7 @@
    */
   function onLeafPointerEnter(ev: PointerEvent): void {
     const li = ev.currentTarget as HTMLElement;
-    const hit = document.elementFromPoint(ev.clientX, ev.clientY);
+    const hit = document.elementFromPoint?.(ev.clientX, ev.clientY);
     if (!hit || !li.contains(hit)) {
       ctxMenuLog("leaf enter ignored (top hit not inside this row)", {
         hitNode: hit instanceof Node ? hit.nodeName : hit,
@@ -373,7 +373,8 @@
       k === "ArrowUp" ||
       k === "Home" ||
       k === "End" ||
-      k === "Escape"
+      k === "Escape" ||
+      k === "Tab"
     ) {
       return;
     }
@@ -422,6 +423,7 @@
     <input
       type="search"
       class="ctx-menu__search"
+      tabindex="-1"
       aria-label={hasSearchMarker ? items[0]?.label || $t("Context_Search") : $t("Context_Search")}
       placeholder={hasSearchMarker ? items[0]?.label || $t("Context_Search") : $t("Context_Search")}
       bind:value={searchQuery}
@@ -512,7 +514,7 @@
         class:ctx-menu__btn--disabled={item.disabled}
         disabled={item.disabled}
         aria-disabled={item.disabled ? "true" : undefined}
-        tabindex={item.disabled ? -1 : undefined}
+        tabindex="-1"
         on:click={() => run(item)}>{item.label}</button>
       {#if item.progress}
         <ContextMenuProgress progress={item.progress} />
@@ -534,6 +536,7 @@
         <button
           type="button"
           class="paginationButton paginationButton--prev"
+          tabindex="-1"
           aria-label={$t("Aria_PreviousPage")}
           on:pointerdown={stop}
           on:click={() => changePage(-1)}
@@ -571,6 +574,7 @@
         <button
           type="button"
           class="paginationButton paginationButton--next"
+          tabindex="-1"
           aria-label={$t("Aria_NextPage")}
           on:pointerdown={stop}
           on:click={() => changePage(1)}

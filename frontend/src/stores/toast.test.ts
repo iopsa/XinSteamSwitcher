@@ -8,6 +8,7 @@ import {
   MAX_PENDING_TOASTS,
   MAX_VISIBLE_TOASTS,
   pushToast,
+  setToastsHeldForLock,
   toastStore,
 } from "./toast";
 
@@ -23,6 +24,7 @@ describe("toast stack limit", () => {
   });
 
   afterEach(() => {
+    setToastsHeldForLock(false);
     vi.useRealTimers();
   });
 
@@ -132,5 +134,21 @@ describe("toast stack limit", () => {
     expect(get(toastStore)[0]?.count).toBe(1);
     dismissToastById(id);
     expect(get(toastStore)).toHaveLength(0);
+  });
+  it("holds toasts under the app lock and replays them after unlock", () => {
+    pushToast({ type: "info", message: "before-lock", duration: 1000 });
+    expect(visibleMessages()).toEqual(["before-lock"]);
+    setToastsHeldForLock(true);
+    // Hidden under the lock, not expired unseen.
+    expect(visibleMessages()).toEqual([]);
+    pushToast({ type: "error", message: "during-lock", duration: 1000 });
+    vi.advanceTimersByTime(60_000);
+    expect(visibleMessages()).toEqual([]);
+    setToastsHeldForLock(false);
+    expect(visibleMessages()).toEqual(["before-lock", "during-lock"]);
+    vi.advanceTimersByTime(999);
+    expect(visibleMessages()).toEqual(["before-lock", "during-lock"]);
+    vi.advanceTimersByTime(1);
+    expect(visibleMessages()).toEqual([]);
   });
 });

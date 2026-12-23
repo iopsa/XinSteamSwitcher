@@ -49,6 +49,33 @@ let pending: ToastItem[] = []
  */
 let heldForStartup = false
 
+/**
+ * App-lock hold: a toast pushed (or already showing) while the lock screen
+ * is up would burn its timer unseen underneath it, and showing it over the
+ * lock would leak account names to whoever is looking at the locked app.
+ * While held, visible toasts are re-queued with their timers cleared and
+ * new pushes queue; unlocking promotes them with their full duration.
+ */
+let heldForLock = false
+
+function toastsHeld(): boolean {
+  return heldForStartup || heldForLock
+}
+
+export function setToastsHeldForLock(held: boolean): void {
+  if (heldForLock === held) return
+  heldForLock = held
+  if (held) {
+    for (const t of visible) clearTimer(t.id)
+    pending = [...visible, ...pending]
+    visible = []
+    publish()
+    return
+  }
+  promotePending()
+  publish()
+}
+
 export function holdToastsUntilReady(): void {
   heldForStartup = true
 }
@@ -118,6 +145,7 @@ function clearTimer(id: string): void {
 
 /** Fills free visible slots from the queue, starting each promoted toast's timer. */
 function promotePending(): void {
+  if (toastsHeld()) return
   while (visible.length < MAX_VISIBLE_TOASTS && pending.length > 0) {
     const next = pending[0]
     pending = pending.slice(1)
@@ -201,7 +229,7 @@ export function pushToast(input: ToastInput): string {
     count: 1,
     durationMs,
   }
-  if (!heldForStartup && visible.length < MAX_VISIBLE_TOASTS) {
+  if (!toastsHeld() && visible.length < MAX_VISIBLE_TOASTS) {
     visible = [...visible, item]
     scheduleRemoval(item.id, durationMs)
     publish()

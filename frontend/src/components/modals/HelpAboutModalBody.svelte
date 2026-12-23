@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { t } from "../../stores/i18n";
   import * as PlatformService from "../../../bindings/XinSteamSwitcher/internal/platform/platformservice.js";
 
   // Swap this single asset path when the final XSS logo is chosen.
@@ -22,12 +23,15 @@
 </script>
 
 <div class="about-info">
-  <img class="about-info__logo" src={APP_LOGO_SRC} draggable="false" alt="{APP_NAME} logo" />
+  <!-- Decorative: the name right below it is the accessible label. -->
+  <img class="about-info__logo" src={APP_LOGO_SRC} draggable="false" alt="" aria-hidden="true" />
   <h2 class="about-info__name">{APP_NAME}</h2>
-  <p class="about-info__version">App Version {currentVersion ? `v${currentVersion}` : "unknown"}</p>
-  <p class="about-info__attribution">
-    XinSteamSwitcher — licensed under the MIT License.
+  <p class="about-info__version" aria-live="polite">
+    {$t("About_AppVersion", {
+      version: currentVersion ? `v${currentVersion}` : $t("About_VersionUnknown"),
+    })}
   </p>
+  <p class="about-info__attribution">{$t("About_License")}</p>
 </div>
 
 <style lang="scss">

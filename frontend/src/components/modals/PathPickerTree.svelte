@@ -151,7 +151,11 @@
   function scrollRowIntoView(row: HTMLElement, container: HTMLElement): void {
     const delta = scrollDeltaIntoView(row.getBoundingClientRect(), container.getBoundingClientRect());
     if (delta === 0) return;
-    container.scrollBy({ top: delta, behavior: "smooth"});
+    if (typeof container.scrollBy === "function") {
+      container.scrollBy({ top: delta, behavior: "smooth" });
+    } else {
+      container.scrollTop += delta;
+    }
   }
 
   function syncActiveTreeitem(preferredKey = ""): void {

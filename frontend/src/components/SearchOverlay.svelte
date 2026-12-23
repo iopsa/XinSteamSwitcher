@@ -239,7 +239,7 @@
   $: if (open && activeDescendantId) {
     void tick().then(() => {
       const activeOption = document.getElementById(activeDescendantId);
-      activeOption?.scrollIntoView({ block: "nearest" });
+      activeOption?.scrollIntoView?.({ block: "nearest" });
     });
   }
 
@@ -265,6 +265,9 @@
     if (result.type === "close") {
       dispatch("close");
       e.preventDefault();
+      // Claimed: the same Escape must not also clear the selection (or
+      // navigate) on the page behind the overlay.
+      e.stopPropagation();
       return;
     }
     if (result.type === "move") {
@@ -282,6 +285,7 @@
         pickRow(row);
       }
       e.preventDefault();
+      e.stopPropagation();
     }
   }
 

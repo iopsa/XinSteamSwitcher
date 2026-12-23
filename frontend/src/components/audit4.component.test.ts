@@ -6,7 +6,7 @@
  * replaying on remount, a confirm with no Cancel) all lived in the wiring
  * between components, stores and events, where pure-function tests passed.
  */
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
 import { get } from "svelte/store";
 import SearchOverlay from "./SearchOverlay.svelte";
@@ -15,6 +15,7 @@ import SteamGuardRestoreModalBody from "./modals/SteamGuardRestoreModalBody.svel
 import ReorderPointerGrid from "./ReorderPointerGrid.svelte";
 import DragHarness from "./__test__/DragHarness.svelte";
 import { initI18n } from "../stores/i18n";
+import { securityStatus, securityStatusLoaded } from "../stores/security";
 import {
   activeModal,
   cancelActiveModal,
@@ -90,6 +91,13 @@ beforeAll(async () => {
     })) as never;
   }
   await initI18n();
+});
+
+beforeEach(() => {
+  // Post-boot state: status loaded, app unlocked (audit 6 gate otherwise
+  // suppresses the modal under test).
+  securityStatusLoaded.set(true);
+  securityStatus.update((s) => ({ ...s, appLocked: false }) as never);
 });
 
 afterEach(async () => {

@@ -1,20 +1,32 @@
 <script lang="ts">
   import { t } from "../stores/i18n";
   import { DUR, fadeMotion, scaleFade } from "../lib/animation";
-  import { securityProgressActive, securityProgressMessage } from "../stores/security";
+  import {
+    securityGateClosed,
+    securityProgressActive,
+    securityProgressMessage,
+  } from "../stores/security";
+  import { modalFocus } from "../lib/modalFocus";
+
+  const titleId = "security-progress-title";
 </script>
 
 {#if $securityProgressActive}
   <div class="security-progress-overlay" transition:fadeMotion={{ duration: DUR.fast }}>
     <div
       class="security-progress-panel"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      aria-busy="true"
+      use:modalFocus={{ enabled: !$securityGateClosed }}
       in:scaleFade={{ start: 0.94, duration: DUR.normal, delay: 40 }}
       out:scaleFade={{ start: 0.97, duration: DUR.fast }}
     >
       <div class="security-progress-spinner" aria-hidden="true"></div>
       <div>
-        <h2>{$t("Security_Progress_Title")}</h2>
-        <p>{$securityProgressMessage ? $t($securityProgressMessage) : $t("Security_Progress_Working")}</p>
+        <h2 id={titleId}>{$t("Security_Progress_Title")}</h2>
+        <p role="status" aria-live="polite">{$securityProgressMessage ? $t($securityProgressMessage) : $t("Security_Progress_Working")}</p>
       </div>
     </div>
   </div>
@@ -24,7 +36,9 @@
   .security-progress-overlay {
     position: fixed;
     inset: 0;
-    z-index: 10000;
+    /* Above modal/search/context/toast, below the app lock (2000000):
+       a security operation in flight owns the keyboard until it ends. */
+    z-index: 1500000;
     display: grid;
     place-items: center;
     background: rgba(0, 0, 0, 0.62);

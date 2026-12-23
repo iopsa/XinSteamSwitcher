@@ -170,6 +170,8 @@ function owningHasSubmenuLi(el: HTMLElement): HTMLElement | null {
 }
 
 export type KeyboardNavDeps = {
+  /** Tab dismisses the menu (focus returns to the opener, then Tab moves on). */
+  closeMenu?: () => void;
   /** Expand submenu path for row index at current depth — caller maps index from `li`. */
   expandSubmenuForLi: (liHasSubmenu: HTMLElement) => void;
   /** Collapse the submenu owned by this row, if the caller tracks open submenu state. */
@@ -341,6 +343,15 @@ export function handleContextMenuQuickFilter(ev: KeyboardEvent, menuRoot: HTMLEl
 export function handleContextMenuKeydown(ev: KeyboardEvent, menuRoot: HTMLElement, deps: KeyboardNavDeps): boolean {
   const menu = menuRoot.closest(".ctx-menu-root") ?? menuRoot;
   if (!(menu instanceof HTMLElement) || !menu.classList.contains("ctx-menu-root")) return false;
+
+  if (ev.key === "Tab") {
+    // Menu pattern: Tab (or Shift+Tab) dismisses instead of walking focus
+    // through every item and out into the page behind the still-open menu.
+    ev.preventDefault();
+    ev.stopPropagation();
+    deps.closeMenu?.();
+    return true;
+  }
 
   const active = document.activeElement as HTMLElement | null;
   if (!active || !menu.contains(active)) {

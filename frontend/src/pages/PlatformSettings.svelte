@@ -53,6 +53,19 @@
 
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let steamSavePending = false;
+  // Reset / exe-path pick / reload replace the settings object wholesale.
+  // A debounced save scheduled before that (or an edit made during it)
+  // must not land afterwards and resurrect the pre-reset settings over
+  // the reset ones the page is showing.
+  let steamSettingsBusy = false;
+  let steamSaveGeneration = 0;
+
+  function invalidateSteamSaves(): void {
+    steamSaveGeneration += 1;
+    clearTimeout(saveTimer);
+    saveTimer = undefined;
+    steamSavePending = false;
+  }
   // Last snapshot the backend accepted, so a failed save can put the toggles
   // back instead of leaving them looking active over unsaved state.
   let lastSavedSteamSettings: string | null = null;
@@ -74,7 +87,7 @@
       : false;
 
   function debouncedSaveSteam(): void {
-    if (!steamSettings) return;
+    if (!steamSettings || steamSettingsBusy) return;
     steamSavePending = true;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
@@ -85,14 +98,19 @@
   async function flushSteamSave(): Promise<void> {
     clearTimeout(saveTimer);
     saveTimer = undefined;
-    if (!steamSettings || !steamSavePending) return;
+    if (!steamSettings || !steamSavePending || steamSettingsBusy) return;
     steamSavePending = false;
+    const generation = steamSaveGeneration;
     const attempted = JSON.stringify(steamSettings);
     try {
       await steamSwitchCoordinator.saveSettings(steamSettings);
+      // A reset/reload superseded this save while it was in flight; its
+      // completion must not mark the old snapshot as the saved state.
+      if (generation !== steamSaveGeneration) return;
       lastSavedSteamSettings = attempted;
       requestPlatformAccountsRefresh(name);
     } catch (e) {
+      if (generation !== steamSaveGeneration) return;
       pushToast({
         type: "error",
         title: "",
@@ -124,6 +142,7 @@
   }
 
   function onSteamSaveImmediate(): void {
+    if (steamSettingsBusy) return;
     bumpSteamSettings();
     steamSavePending = true;
     void flushSteamSave();
@@ -220,11 +239,19 @@
         positiveLabel: $t("Modal_Button_Select"),
       });
       if (picked) {
-        await Wails.ConfirmPlatformExePath(name, picked);
-        await refreshInstallFolder();
-        const raw = await GetSteamSettings();
-        steamSettings = Settings.createFrom(sanitizeSettingsPayload(raw) as Partial<Settings>);
-        lastSavedSteamSettings = JSON.stringify(steamSettings);
+        steamSettingsBusy = true;
+        invalidateSteamSaves();
+        try {
+          await Wails.ConfirmPlatformExePath(name, picked);
+          await refreshInstallFolder();
+          const raw = await GetSteamSettings();
+          steamSettings = Settings.createFrom(sanitizeSettingsPayload(raw) as Partial<Settings>);
+          if (steamSettings.LaunchArguments === undefined) steamSettings.LaunchArguments = "";
+          lastSavedSteamSettings = JSON.stringify(steamSettings);
+        } finally {
+          steamSettingsBusy = false;
+          invalidateSteamSaves();
+        }
         pushToast({
           type: "success",
           title: "",
@@ -260,12 +287,22 @@
     });
     if (!ok) return;
 
-    await runWithToast(async () => {
-      await Wails.ResetPlatformSettings(name);
-      await refreshInstallFolder();
-      await loadSteamSettings();
-      await refreshDesktopShortcutState();
-    }, $t("Toast_SteamSettingsReset"));
+    // Cancel any debounced save first, then let the coordinator order the
+    // reset after an in-flight save: either one landing after the reset
+    // would resurrect the settings the user just reset.
+    steamSettingsBusy = true;
+    invalidateSteamSaves();
+    try {
+      await runWithToast(async () => {
+        await steamSwitchCoordinator.resetSettings(name);
+        await refreshInstallFolder();
+        await loadSteamSettings();
+        await refreshDesktopShortcutState();
+      }, $t("Toast_SteamSettingsReset"));
+    } finally {
+      steamSettingsBusy = false;
+      invalidateSteamSaves();
+    }
   }
 
   async function onOpenFolder(): Promise<void> {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { activeModal, modalStackStore, dismissModal, cancelActiveModal } from "../stores/modal";
-  import { securityStatus, securityStatusLoaded } from "../stores/security";
+  import { securityGateClosed } from "../stores/security";
   import { withLoadTimeout } from "../lib/loadTimeout";
   import { t } from "../stores/i18n";
   import ModalShell from "./modals/ModalShell.svelte";
@@ -78,7 +78,7 @@
     kind={shown.kind}
     title={modalTitle}
     modalId={shown.id}
-    suppressed={$securityStatusLoaded && $securityStatus.appLocked}
+    suppressed={$securityGateClosed}
     on:cancel={cancelActiveModal}
   >
     {#each shownStack as entry (entry.id)}

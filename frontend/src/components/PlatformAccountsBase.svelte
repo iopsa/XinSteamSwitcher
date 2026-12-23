@@ -41,7 +41,7 @@
   import { tooltip as tooltipAction } from "../lib/actions/tooltip";
   import { resolveGameStatTooltip } from "../lib/accounts/gameStatTooltip";
   import { contextMenu as contextMenuState, type MenuItemDef } from "../stores/contextMenu";
-  import { securityStatus } from "../stores/security";
+  import { securityGateClosed } from "../stores/security";
   import { offlineMode } from "../stores/offlineMode";
   import { avatarSalt, censoredName, censorName, streamerMode } from "../stores/streamerMode";
   import { accountAvatarSrc } from "../lib/accountAvatarSrc";
@@ -66,6 +66,7 @@
     type CommandPaletteCommand,
   } from "../lib/commandPalette";
   import { reorderItemByCommand, type ReorderCommand } from "../lib/reorderList";
+  import { createOrderSaveQueue } from "../lib/accounts/orderSaveQueue";
   import "../styles/gamestats.scss";
   import "../styles/platformAccountsShared.scss";
 
@@ -214,6 +215,9 @@
   let hasGameStatsSupport = false;
 
   $: so = $searchOverlayCtrl;
+  // The image picker is page-scoped and names an account: locking closes
+  // it instead of retaining it (and its focus trap) under the lock screen.
+  $: if ($securityGateClosed && imagePick.open) closeImagePick();
   $: appBarTitle.set(name || "XinSteamSwitcher");
   $: isActionBusy = isActionBusyValue;
 
@@ -382,7 +386,7 @@
       // and App.svelte's global handler ignores any key whose name is longer
       // than one character. So the accounts page is free to mean "fetch it all
       // again" by it, which is what everyone presses F5 expecting.
-      if (get(securityStatus).appLocked) return;
+      if (get(securityGateClosed)) return;
       if (get(activeModal) || get(contextMenuState) || get(searchOverlayCtrl).open) return;
       if (imagePick.open) return;
       e.preventDefault();
@@ -390,7 +394,11 @@
       return;
     }
     if (e.key !== "Escape") return;
-    if (get(activeModal)) return;
+    // One Escape, one owner: a modal, the search overlay, a context menu
+    // or the app lock claims it first. Without this the same keypress
+    // that closed search also cleared the selection behind it.
+    if (get(securityGateClosed)) return;
+    if (get(activeModal) || get(contextMenuState) || get(searchOverlayCtrl).open) return;
     if (imagePick.open) { e.preventDefault(); closeImagePick(); return; }
     clearSelection();
   }
@@ -484,22 +492,9 @@
     }, getAccountActionsCtx());
   }
 
-  // Order saves are serialised: two rapid drags/sorts used to race, and the
-  // slower first save could land after the second and persist the stale
-  // order. The queue also coalesces to the newest order still waiting.
-  let orderSaveQueue: Promise<void> = Promise.resolve();
-  let orderSaveSeq = 0;
-  function queueSaveOrder(ids: string[]): Promise<void> {
-    const seq = ++orderSaveSeq;
-    const run = orderSaveQueue.then(async () => {
-      // A newer order is already queued behind this one; saving this
-      // intermediate state only risks it landing last on a slow backend.
-      if (seq !== orderSaveSeq) return;
-      await adapter.saveOrder(ids);
-    });
-    orderSaveQueue = run.catch(() => {});
-    return run;
-  }
+  // Serialised + coalescing; resolves false for a superseded order so no
+  // caller reports a success that never reached disk. See orderSaveQueue.
+  const queueSaveOrder = createOrderSaveQueue((ids) => adapter.saveOrder(ids));
 
   /** Persists a new order; a failed save rolls the grid back and says so. */
   function persistOrder(ids: string[], previous: string[]): void {
@@ -534,13 +529,17 @@
     touchStatus();
     sortConsumer.cancelPending();
     try {
-      await queueSaveOrder(result.items);
+      const saved = await queueSaveOrder(result.items);
+      // Superseded by a newer order (which reports for itself), or the
+      // grid moved on while saving: a success toast here would name a
+      // position that was never persisted.
+      if (!saved || accountIds !== result.items) return;
       pushToast({
         type: "success",
         message: $t("Toast_MovedItemPosition", {
           item: accountDisplayName(id),
-          position: result.position,
-          total: result.total,
+          position: accountIds.indexOf(id) + 1,
+          total: accountIds.length,
         }),
         duration: 3500,
       });
@@ -825,6 +824,10 @@
       searchHayCache.clear();
       ({ accounts, accountIds, selectedId } = state);
       setAvatarEpoch(state.avatarEpoch);
+      // Keep the remount cache current: it was only written on row patches,
+      // so a deleted/renamed account kept greeting the user from cache on
+      // every return to this page until the reload landed.
+      setPlatformAccountsCache(name, { accounts, accountIds });
       accountsLoading = false;
       sortConsumer.setReady();
       if (listChanged || !nonCriticalWorkStarted) deferNonCriticalAccountWork(accountIds);
@@ -842,6 +845,7 @@
           searchHayCache.clear();
           ({ accounts, accountIds, selectedId } = enrichState);
           setAvatarEpoch(enrichState.avatarEpoch);
+          setPlatformAccountsCache(name, { accounts, accountIds });
           if (enrichChanged || !nonCriticalWorkStarted) deferNonCriticalAccountWork(accountIds);
           await adapter.onAfterLoad?.(accounts, { hadCachedAccounts, enrichChanged });
         } catch {
@@ -1076,6 +1080,9 @@
   });
 
   onDestroy(() => {
+    // The overlay store outlives this page; leaving it open resurrected a
+    // stale search (query, selection) on the next visit.
+    closeSearchOverlay();
     gridResizeObserver?.disconnect();
     gridMutationObserver?.disconnect();
     if (gridScroll.frame !== null) cancelAnimationFrame(gridScroll.frame);

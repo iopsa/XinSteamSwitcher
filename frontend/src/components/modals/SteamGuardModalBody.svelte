@@ -134,6 +134,15 @@
 	let qrLoginPollTimer: ReturnType<typeof setTimeout> | undefined;
 	let qrLoginStartedFor = "";
 	let qrLoginAccount: SteamGuardAccountRef | null = null;
+	/**
+	 * Bumped whenever the QR session is stopped, superseded or the modal is
+	 * destroyed. begin/poll are async: without this, a begin that landed
+	 * after the user left the screen (handle still empty, so stop had
+	 * nothing to cancel) resurrected the session and kept polling - and a
+	 * poll landing after destroy scheduled the next one and could complete
+	 * a login behind a closed modal.
+	 */
+	let qrLoginGeneration = 0;
 	/** The close of the previous code, which the next one has to wait for. */
 	let qrLoginClosing: Promise<void> | null = null;
 	let authPurpose: SteamAuthPurpose = "login_again";
@@ -1992,6 +2001,7 @@
 	 * that will not open a QR session must not put an error over the top of it.
 	 */
 	async function startQRLogin(currentAccount: SteamGuardAccountRef, purpose: SteamAuthPurpose): Promise<void> {
+		const generation = ++qrLoginGeneration;
 		const begin = controller.beginQRLogin;
 		if (!begin || !currentAccount.id) {
 			qrLoginStage = "unavailable";
@@ -2008,16 +2018,51 @@
 			await qrLoginClosing;
 			qrLoginClosing = null;
 		}
+		if (generation !== qrLoginGeneration) return;
 		try {
-			const result = await begin(currentAccount.id, await ensureCapability(currentAccount), purpose);
-			handleQRResult(currentAccount, result);
+			const capability = await ensureCapability(currentAccount);
+			if (generation !== qrLoginGeneration) return;
+			const result = await begin(currentAccount.id, capability, purpose);
+			if (generation !== qrLoginGeneration) {
+				// The screen/modal went away while Steam opened the session:
+				// close the session nobody is looking at instead of polling it.
+				cancelStaleQRLogin(currentAccount, result.handle, capability);
+				return;
+			}
+			handleQRResult(currentAccount, result, generation);
 		} catch (error) {
+			if (generation !== qrLoginGeneration) return;
 			console.warn("Steam Guard: the sign-in QR code could not be opened", error);
 			qrLoginStage = "unavailable";
 		}
 	}
 
-	function handleQRResult(currentAccount: SteamGuardAccountRef, result: SteamCredentialResult): void {
+	function cancelStaleQRLogin(
+		currentAccount: SteamGuardAccountRef,
+		handle: string,
+		knownCapability?: string,
+	): void {
+		const cancel = controller.cancelQRLogin;
+		if (!handle || !cancel) return;
+		// After destroy the content-protection lease is already closed, so
+		// the capability captured when the session was opened is the only
+		// one that can still close it.
+		const capability = knownCapability || capabilityFor(currentAccount);
+		if (!capability) return;
+		void cancel(currentAccount.id, capability, handle).catch((error: unknown) => {
+			console.warn("Steam Guard: the stale sign-in QR code could not be closed", error);
+		});
+	}
+
+	function handleQRResult(
+		currentAccount: SteamGuardAccountRef,
+		result: SteamCredentialResult,
+		generation: number,
+	): void {
+		if (generation !== qrLoginGeneration) {
+			cancelStaleQRLogin(currentAccount, result.handle);
+			return;
+		}
 		qrLoginHandle = result.handle || qrLoginHandle;
 		// Steam replaces the code while it waits, so every poll can bring a new
 		// one. Only overwrite when there is a replacement: a poll that carries no
@@ -2040,23 +2085,28 @@
 		}
 		qrLoginStage = "waiting";
 		const delay = Math.max(750, Math.min(result.pollAfterMillis || 2_000, 10_000));
-		qrLoginPollTimer = setTimeout(() => void pollQRLogin(currentAccount), delay);
+		qrLoginPollTimer = setTimeout(() => void pollQRLogin(currentAccount, generation), delay);
 	}
 
-	async function pollQRLogin(currentAccount: SteamGuardAccountRef): Promise<void> {
+	async function pollQRLogin(
+		currentAccount: SteamGuardAccountRef,
+		generation: number,
+	): Promise<void> {
 		const poll = controller.pollQRLogin;
-		if (!poll || !qrLoginHandle) return;
+		if (!poll || !qrLoginHandle || generation !== qrLoginGeneration) return;
 		const handle = qrLoginHandle;
 		try {
-			const result = await poll(currentAccount.id, await ensureCapability(currentAccount), handle);
+			const capability = await ensureCapability(currentAccount);
+			if (generation !== qrLoginGeneration || qrLoginHandle !== handle) return;
+			const result = await poll(currentAccount.id, capability, handle);
 			// The screen moved on while this was in flight - the password form
 			// finished, or the user left - so this answer is about a session that
 			// no longer matters.
-			if (qrLoginHandle !== handle) return;
-			handleQRResult(currentAccount, result);
+			if (generation !== qrLoginGeneration || qrLoginHandle !== handle) return;
+			handleQRResult(currentAccount, result, generation);
 		} catch (error) {
+			if (generation !== qrLoginGeneration || qrLoginHandle !== handle) return;
 			console.warn("Steam Guard: the sign-in QR code could not be checked", error);
-			if (qrLoginHandle !== handle) return;
 			clearQRLoginTimer();
 			qrLoginStage = "unavailable";
 			qrLoginHandle = "";
@@ -2065,6 +2115,10 @@
 
 	/** Ends the scan session, so a code nobody used does not outlive its screen. */
 	async function stopQRLogin(currentAccount: SteamGuardAccountRef): Promise<void> {
+		// Invalidate any begin/poll still in flight first: if the handle has
+		// not landed yet there is nothing to cancel below, and the stale
+		// completion is what closes the session when it arrives.
+		qrLoginGeneration += 1;
 		clearQRLoginTimer();
 		const handle = qrLoginHandle;
 		qrLoginHandle = "";
@@ -2667,6 +2721,10 @@
   });
 
 	  onDestroy(() => {
+			qrLoginGeneration += 1;
+			clearQRLoginTimer();
+			qrLoginHandle = "";
+			qrLoginImage = "";
 			clearAuthTimer();
 			void cancelCredentialLogin().finally(() => contentProtection.close()).catch((error: unknown) => {
 			console.error("Steam Guard: modal teardown failed", error);
