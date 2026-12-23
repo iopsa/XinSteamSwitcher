@@ -27,8 +27,11 @@ type CS2CooldownPatch struct {
 	// The account's tags after the managed CS2 Cooldown tag was applied or
 	// removed. Sent whole rather than as a delta: the list holds the resolved
 	// list per account, and a cooldown starting or ending is exactly when it goes
-	// stale.
-	Tags []accounttags.AccountTagDTO `json:"tags"`
+	// stale. Absent (nil) means the tag list could not be read and the UI
+	// must keep what it has; an empty list means the account truly has none.
+	// Without omitempty a failed read serialised as null and wiped every
+	// tag off the row.
+	Tags []accounttags.AccountTagDTO `json:"tags,omitempty"`
 }
 
 // EmitCS2CooldownPatch publishes a cooldown change to an open account list.

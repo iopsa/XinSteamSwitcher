@@ -16,6 +16,8 @@ export type TagDefRow = {
   color: string;
   expiresAt?: string;
   specialID?: string;
+  /** App-managed identity from the backend; absent on legacy rows. */
+  managed?: boolean;
 };
 
 export const SPECIAL_TAG_CS2_DROP_CLAIMED_ID = "cs2-drop-claimed";
@@ -76,7 +78,11 @@ const MANAGED_TAG_NAMES: ReadonlySet<string> = new Set([
  * sweep. Removing it would only make it vanish until the next refresh, so it is
  * turned off in Steam settings instead - which clears it from every account.
  */
-export function isManagedTag(tag: Pick<TagDefRow, "name">): boolean {
+export function isManagedTag(tag: Pick<TagDefRow, "name" | "managed">): boolean {
+  // Identity over name: a user tag called "CS2 Cooldown" is the user's,
+  // and the backend now says so. Name matching remains for rows built
+  // before the flag existed.
+  if (typeof tag.managed === "boolean") return tag.managed;
   return MANAGED_TAG_NAMES.has(tag.name.trim());
 }
 

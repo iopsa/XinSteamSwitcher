@@ -652,6 +652,9 @@ func (s *Service) emitCooldownPatch(steamID64 string, result gcpd.Result) {
 	// ending is precisely when the list's copy goes stale.
 	if tags, err := accounttags.BuildAccountTagMap(steam.PlatformKey); err == nil {
 		patch.Tags = tags[steamID64]
+		if patch.Tags == nil {
+			patch.Tags = []accounttags.AccountTagDTO{}
+		}
 	}
 	// No rank fields: the rank is a game stats metric now, refreshed by
 	// GameStatsUpdatedEvent rather than carried here.
