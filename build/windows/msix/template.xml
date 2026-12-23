@@ -10,13 +10,13 @@
     <Installer
         Path="xinsteamswitcher.exe"
         Arguments=""
-        InstallLocation="C:\Program Files\Viko\XinSteamSwitcher">
+        InstallLocation="C:\Program Files\Xinu Co. Ltd\XinSteamSwitcher">
     </Installer>
     <PackageInformation
         PackageName="XinSteamSwitcher"
         PackageDisplayName="XinSteamSwitcher"
-        PublisherName="CN=Viko"
-        PublisherDisplayName="Viko"
+        PublisherName="CN=Xinu Co. Ltd"
+        PublisherDisplayName="Xinu Co. Ltd"
         Version="0.1.2.0"
         PackageDescription="A XinSteamSwitcher application">
         <Capabilities>
@@ -42,7 +42,7 @@
         <Properties>
             <Framework>false</Framework>
             <DisplayName>XinSteamSwitcher</DisplayName>
-            <PublisherDisplayName>Viko</PublisherDisplayName>
+            <PublisherDisplayName>Xinu Co. Ltd</PublisherDisplayName>
             <Description>A XinSteamSwitcher application</Description>
             <Logo>Assets\AppIcon.png</Logo>
         </Properties>

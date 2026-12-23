@@ -29,7 +29,7 @@
 !define APP_NAME "XinSteamSwitcher"
 !define PRODUCT_EXECUTABLE "XinSteamSwitcher.exe"
 !define LNK_NAME "XinSteamSwitcher.lnk"
-!define COMP_NAME "Viko"
+!define COMP_NAME "Xinu Co. Ltd"
 !define COPYRIGHT "Copyright (c) 2026 Viko"
 !define DESCRIPTION "XinSteamSwitcher Installer"
 !define INSTALL_TYPE "SetShellVarContext current"

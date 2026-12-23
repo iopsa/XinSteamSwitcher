@@ -9,13 +9,13 @@
   
   <Identity 
     Name="id.xinu.xinsteamswitcher"
-    Publisher="CN=Viko"
+    Publisher="CN=Xinu Co. Ltd"
     Version="0.1.2.0"
     ProcessorArchitecture="x64" />
   
   <Properties>
     <DisplayName>XinSteamSwitcher</DisplayName>
-    <PublisherDisplayName>Viko</PublisherDisplayName>
+    <PublisherDisplayName>Xinu Co. Ltd</PublisherDisplayName>
     <Description>A XinSteamSwitcher application</Description>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>

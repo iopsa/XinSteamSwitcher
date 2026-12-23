@@ -12,7 +12,7 @@ section: "utils"
 priority: "optional"
 maintainer: ${GIT_COMMITTER_NAME} <${GIT_COMMITTER_EMAIL}>
 description: "Steam account switcher with Steam Guard"
-vendor: "XinSteamSwitcher"
+vendor: "Xinu Co. Ltd"
 homepage: "https://github.com/iopsa/XinSteamSwitcher"
 license: "MIT"
 release: "1"

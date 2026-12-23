@@ -5,7 +5,7 @@ version: '3'
 
 # This information is used to generate the build assets.
 info:
-  companyName: "Viko" # The name of the company
+  companyName: "Xinu Co. Ltd" # The name of the company
   productName: "XinSteamSwitcher" # The name of the application
   productIdentifier: "id.xinu.xinsteamswitcher" # The unique product identifier
   description: "Steam account switcher with Steam Guard authenticator (XinSteamSwitcher / XSS)" # The application description
