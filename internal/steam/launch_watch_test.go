@@ -33,6 +33,7 @@ func TestRelaunchIfSteamVanishes(t *testing.T) {
 		{"exits before the first check", []bool{false, false}, true},
 		{"starts then exits", []bool{true, true, false, false}, true},
 		{"brief gap during its own restart", []bool{true, false, true, true}, false},
+		{"closed manually once established", []bool{true, true, true, true, true, true, true, true, false, false}, false},
 		{"exits after the watch", []bool{true, true, true, true, true, true, true, true, true, true, false, false}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

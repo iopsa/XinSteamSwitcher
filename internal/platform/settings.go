@@ -624,19 +624,25 @@ func atomicWriteBytes(path string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
+// exeDirMu guards the cached exe dir. It replaces a sync.Once that
+// ResetPathSingletonsForTest rewrote unsynchronized, racing background
+// goroutines (the self-shortcut sync) still resolving paths - the DATA
+// RACE go test -race reported in internal/steam.
 var (
-	exeDirOnce sync.Once
-	exeDirVal  string
-	exeDirErr  error
+	exeDirMu       sync.Mutex
+	exeDirVal      string
+	exeDirErr      error
+	exeDirResolved bool
 )
 
 // ResetPathSingletonsForTest resets all cached path singletons for the given exe dir.
 // Call once per test, before any flow operations. Do not use t.Parallel().
 func ResetPathSingletonsForTest(exeDir string) {
+	exeDirMu.Lock()
 	exeDirVal = exeDir
 	exeDirErr = nil
-	exeDirOnce = sync.Once{}
-	exeDirOnce.Do(func() {})
+	exeDirResolved = true
+	exeDirMu.Unlock()
 	settingsCache.mu.Lock()
 	settingsCache.exeDir = ""
 	settingsCache.path = ""
@@ -647,13 +653,16 @@ func ResetPathSingletonsForTest(exeDir string) {
 
 // ResolveExeDir returns the directory containing the running executable.
 func ResolveExeDir() (string, error) {
-	exeDirOnce.Do(func() {
+	exeDirMu.Lock()
+	defer exeDirMu.Unlock()
+	if !exeDirResolved {
+		exeDirResolved = true
 		exe, err := os.Executable()
 		if err != nil {
 			exeDirErr = err
-			return
+		} else {
+			exeDirVal = filepath.Dir(exe)
 		}
-		exeDirVal = filepath.Dir(exe)
-	})
+	}
 	return exeDirVal, exeDirErr
 }

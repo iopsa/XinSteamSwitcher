@@ -22,6 +22,7 @@ import (
 	"XinSteamSwitcher/internal/profileimage"
 	"XinSteamSwitcher/internal/security"
 	"XinSteamSwitcher/internal/steam/accountstore"
+	"XinSteamSwitcher/internal/tray"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"golang.org/x/sync/semaphore"
@@ -392,12 +393,18 @@ func (s *SteamService) SaveSteamAccountOrder(ids []string) error {
 }
 
 func (s *SteamService) GetSteamSettings() (Settings, error) {
+	if err := security.RequireUnlocked(); err != nil {
+		return Settings{}, err
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return LoadSettings()
 }
 
 func (s *SteamService) SaveSteamSettings(st Settings) error {
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// Merge onto the current file under the settings lock instead of writing
@@ -1046,6 +1053,14 @@ func (s *SteamService) ForgetSteamAccount(steamID64 string) error {
 	if err := removeFromOrder(steamID64); err != nil {
 		steamLog().Warn("could not prune the forgotten account from the saved order",
 			slog.String("steamId", tailSteamID(steamID64)), slog.Any("err", err))
+	}
+	// The tray MRU too: a forgotten account left there kept offering a
+	// switch that recreated its loginusers row.
+	if err := tray.RemoveUser(PlatformKey, "+s:"+steamID64); err != nil {
+		steamLog().Warn("could not remove the forgotten account from the tray list",
+			slog.String("steamId", tailSteamID(steamID64)), slog.Any("err", err))
+	} else {
+		tray.RefreshMenuIfSet()
 	}
 	_ = profileimage.DeleteCached(PlatformKey, steamID64)
 	_ = profileimage.DeleteCached(PlatformKey, steamStaticAvatarID(steamID64))

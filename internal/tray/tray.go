@@ -16,6 +16,7 @@ import (
 	"XinSteamSwitcher/internal/platform"
 	"XinSteamSwitcher/internal/profileimage"
 	"XinSteamSwitcher/internal/security"
+	"XinSteamSwitcher/internal/swapgate"
 	"XinSteamSwitcher/internal/winutil"
 
 	"github.com/nfnt/resize"
@@ -140,6 +141,9 @@ func (m *Manager) requestQuit() {
 	m.SetQuitting(true)
 	inFlight := m.swapping
 	m.swapMu.Unlock()
+	// Not just a tray swap: a GUI or forwarded-CLI swap, or a LaunchPlatform
+	// launch, is the same close/write/relaunch the quit must not cut across.
+	inFlight = swapgate.BeginQuit() || inFlight
 	if !inFlight {
 		if m.app != nil {
 			m.app.Quit()
@@ -148,6 +152,7 @@ func (m *Manager) requestQuit() {
 	}
 	go func() {
 		m.swapWG.Wait()
+		swapgate.Wait()
 		if m.app != nil {
 			application.InvokeAsync(m.app.Quit)
 		}
@@ -167,18 +172,27 @@ func (m *Manager) RegisterCloseHook(win *application.WebviewWindow, released fun
 		if m.IsQuitting() || (released != nil && released()) {
 			return
 		}
+		closeForGood := func() {
+			if m.closeWithoutTray() {
+				// A swap or launch is in flight and closing the last window
+				// would end the process under it. Hold the window (hidden)
+				// until the quit closeWithoutTray queued can run.
+				ev.Cancel()
+				win.Hide()
+			}
+		}
 		exeDir, err := platform.ResolveExeDir()
 		if err != nil {
-			m.closeWithoutTray()
+			closeForGood()
 			return
 		}
 		s, err := platform.LoadAppSettings(exeDir)
 		if err != nil {
-			m.closeWithoutTray()
+			closeForGood()
 			return
 		}
 		if !s.ExitToTray {
-			m.closeWithoutTray()
+			closeForGood()
 			return
 		}
 		ev.Cancel()
@@ -186,28 +200,46 @@ func (m *Manager) RegisterCloseHook(win *application.WebviewWindow, released fun
 	})
 }
 
-func (m *Manager) closeWithoutTray() {
+// closeWithoutTray reports whether the caller must hold the window open:
+// true when a swap or launch is in flight and this close would otherwise
+// end the process under it, so the quit is queued behind the swap instead.
+func (m *Manager) closeWithoutTray() bool {
 	m.swapMu.Lock()
 	m.SetQuitting(true)
 	inFlight := m.swapping
 	m.swapMu.Unlock()
+	inFlight = swapgate.BeginQuit() || inFlight
 	if st := m.takeSystray(); st != nil {
 		st.Destroy()
 	}
 	if m.deps.QuitAfterClose != nil {
 		quit := m.deps.QuitAfterClose
 		if inFlight {
-			// A tray swap is still closing/relaunching Steam; the
-			// quit waits for it rather than killing it halfway.
+			// A swap is still closing/relaunching Steam; the quit waits
+			// for it rather than killing it halfway. The window may close:
+			// QuitAfterClose exists where that does not end the app.
 			go func() {
 				m.swapWG.Wait()
+				swapgate.Wait()
 				application.InvokeAsync(quit)
 			}()
-			return
+			return false
 		}
 		// Async, so the close this hook is part of finishes first.
 		application.InvokeAsync(quit)
+		return false
 	}
+	if inFlight && m.app != nil {
+		// Closing the last window ends the app by itself here, so queue the
+		// quit behind the swap and ask the hook to hold the window.
+		go func() {
+			m.swapWG.Wait()
+			swapgate.Wait()
+			application.InvokeAsync(m.app.Quit)
+		}()
+		return true
+	}
+	return false
 }
 
 // MaybeHideMainWindow hides the main window when MinimizeOnSwitch is enabled in app settings.

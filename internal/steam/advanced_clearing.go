@@ -99,6 +99,9 @@ func (s *SteamService) RunAdvancedClearingAction(action string) (AdvancedClearRe
 		return AdvancedClearResult{}, err
 	}
 	root = advancedClearingRoot(strings.TrimSpace(root))
+	if action != acCloseSteam && strings.HasPrefix(action, "reg_") && steamIsRunning() {
+		return AdvancedClearResult{}, fmt.Errorf("close Steam before clearing its registry values")
+	}
 	if action != acCloseSteam && !strings.HasPrefix(action, "reg_") {
 		if root == "" {
 			return AdvancedClearResult{}, fmt.Errorf("steam install folder not found")

@@ -197,6 +197,9 @@ func summariseFactors(slots []vault.SlotInfo) VaultFactorStatus {
 // must show it and confirm the user saved it; it cannot be retrieved later.
 // Any existing backup key is replaced, so a key the user has lost stops working.
 func (s *Service) CreateVaultBackupKey(password string) (string, error) {
+	if err := requireAppUnlocked(); err != nil {
+		return "", err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, err := s.unlockedVaultLocked(password)
@@ -265,6 +268,9 @@ func (s *Service) SecurityKeyAvailable() (SecurityKeySupport, error) {
 // secret it derives cannot be extracted or copied, so without another way in
 // that would make the vault permanently unreadable.
 func (s *Service) EnrollVaultSecurityKey(password, name, keyPassword string) error {
+	if err := requireAppUnlocked(); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, err := s.unlockedVaultLocked(password)
@@ -433,6 +439,9 @@ func (s *Service) evaluateSecurityKeyLocked(v *vault.Vault) (string, []byte, err
 // Returns an empty string when the dialog is cancelled, so a cancel is not an
 // error the caller has to special-case.
 func (s *Service) PickVaultKeyfile() (string, error) {
+	if err := requireAppUnlocked(); err != nil {
+		return "", err
+	}
 	app := application.Get()
 	if app == nil {
 		return "", ErrFactorCancelled
@@ -478,6 +487,9 @@ func (s *Service) PickVaultKeyfile() (string, error) {
 // rather than the webview offering a download, because the navigation guard
 // blocks the anchor a browser-style download needs.
 func (s *Service) SaveVaultBackupKey(code string) (string, error) {
+	if err := requireAppUnlocked(); err != nil {
+		return "", err
+	}
 	// Parsed, not just non-empty: this refuses to write a file that would not
 	// open the vault, which is worse than writing nothing.
 	raw, err := vault.ParseRecoveryCode(code)
@@ -555,6 +567,9 @@ func backupKeySlotIDs(slots []vault.SlotInfo) []string {
 // A backup key must already exist. Losing the only keyfile would otherwise make
 // the vault unreadable with no way back.
 func (s *Service) EnrollVaultKeyfile(password, keyfilePassword string) (string, error) {
+	if err := requireAppUnlocked(); err != nil {
+		return "", err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, err := s.unlockedVaultLocked(password)
@@ -629,6 +644,9 @@ func (s *Service) EnrollVaultKeyfile(password, keyfilePassword string) (string, 
 // folded the password into a keyfile slot and left no standalone one - and
 // without this there would be no way to add one short of rebuilding the vault.
 func (s *Service) EnrollVaultPassword(password, newPassword string) error {
+	if err := requireAppUnlocked(); err != nil {
+		return err
+	}
 	if err := passwordpolicy.ValidateNew(newPassword); err != nil {
 		return err
 	}
@@ -672,6 +690,9 @@ func pairsPasswordWithSecurityKey(slots []vault.SlotInfo) bool {
 // enrolled - are decided here rather than only in the settings screen, because
 // the outcome of getting them wrong is a vault nobody can read.
 func (s *Service) RemoveVaultFactor(password, slotID string) error {
+	if err := requireAppUnlocked(); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, err := s.unlockedVaultLocked(password)
@@ -898,6 +919,9 @@ func joinSecurityKeyFailure(unlockErr, keyErr error, creds vault.Credentials) er
 // the vault's security changes; it is how two security keys stop being two rows
 // reading "Security key".
 func (s *Service) RenameVaultFactor(password, factorID, name string) error {
+	if err := requireAppUnlocked(); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, err := s.unlockedVaultLocked(password)
@@ -931,6 +955,9 @@ func excludeSlot(slots []vault.SlotInfo, id string) []vault.SlotInfo {
 // proves nothing and the credentials are checked directly instead - an answer
 // that is never checked is worse than not asking.
 func (s *Service) UnlockVaultForManagement(password, keyfilePath, backupKey string) error {
+	if err := requireAppUnlocked(); err != nil {
+		return err
+	}
 	creds, err := buildVaultCredentials(password, keyfilePath, backupKey)
 	if err != nil {
 		return err

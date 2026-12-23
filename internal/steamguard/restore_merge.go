@@ -79,6 +79,9 @@ func (s *Service) PlanRestoreMerge(source, password, backupPassword, backupAppPa
 // and the backup are the same vault at two points in time, so the factors
 // enrolled in one almost always open the other.
 func (s *Service) PlanRestoreMergeWithFactors(source, password, backupPassword, backupAppPassword, keyfilePath, backupKey string) (RestoreMergePlan, error) {
+	if err := requireAppUnlocked(); err != nil {
+		return RestoreMergePlan{}, err
+	}
 	s.restoreMergeMu.Lock()
 	defer s.restoreMergeMu.Unlock()
 	live, backup, err := mergeCredentials(password, backupPassword, keyfilePath, backupKey)
@@ -254,6 +257,9 @@ func (s *Service) CommitRestoreMerge(password, backupPassword, backupAppPassword
 // CommitRestoreMergeWithFactors commits a merge where either vault needs more
 // than a password.
 func (s *Service) CommitRestoreMergeWithFactors(password, backupPassword, backupAppPassword, currentAppPassword, keyfilePath, backupKey string, steamIDs []string) (RestoreMergeResult, error) {
+	if err := requireAppUnlocked(); err != nil {
+		return RestoreMergeResult{}, err
+	}
 	s.restoreMergeMu.Lock()
 	defer s.restoreMergeMu.Unlock()
 	live, backup, err := mergeCredentials(password, backupPassword, keyfilePath, backupKey)

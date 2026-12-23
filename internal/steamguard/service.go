@@ -263,7 +263,11 @@ type Service struct {
 	// A decision gets its own cancel slot too: the list poll landing
 	// mid-Decide (or mid-batch, or on a QR-login confirmation) cancelled
 	// the submission, and Steam may or may not have acted on it.
-	confirmationDecisionCancel    context.CancelFunc
+	confirmationDecisionCancel context.CancelFunc
+	// confirmationDecisionMu serializes Decide/DecideBatch submissions: a
+	// second decision waits for the first instead of cancelling it, since a
+	// cancelled submission may or may not have been acted on by Steam.
+	confirmationDecisionMu        sync.Mutex
 	confirmationDecisionOperation uint64
 	// How many detail or item fetches are downloading icons right now. A refresh
 	// cannot know what they will produce, so it does not prune while any run.
@@ -529,6 +533,13 @@ func emitMainWindowEvent(name string, data any) error {
 	return nil
 }
 
+// requireAppUnlocked is the app-lock gate every sensitive Steam Guard binding
+// runs first. The vault password alone must not open Guard while the app is
+// locked: with outer encryption off the vault opens on its own password, so
+// without this the app lock was decoration for anyone who could call a
+// binding. Status reads the lock screen needs stay ungated.
+func requireAppUnlocked() error { return security.RequireUnlocked() }
+
 // RequestSensitiveView enables content protection and delivers an account-bound
 // capability directly to the main window. The singleton service call itself
 // returns no bearer credential.
@@ -545,6 +556,9 @@ func (s *Service) RequestSensitiveView(accountID, requestID string) error {
 // vouched for - so that an add-account attempt cannot borrow the numeric gate
 // above, nor an arbitrary string the numeric gate.
 func (s *Service) issueSensitiveView(accountID, requestID string) error {
+	if err := requireAppUnlocked(); err != nil {
+		return err
+	}
 	accountID = strings.TrimSpace(accountID)
 	requestID = strings.TrimSpace(requestID)
 	if accountID == "" || len(requestID) < 16 || len(requestID) > 128 {
@@ -760,6 +774,9 @@ func verifiedBackupFolderExists(path string) bool {
 }
 
 func (s *Service) SetFeatureEnabled(enabled bool) error {
+	if err := requireAppUnlocked(); err != nil {
+		return err
+	}
 	// Locked around the read-modify-write only. revokeLeases takes s.mu itself,
 	// and every other writer of this file holds it - without that a toggle
 	// landing mid password-change put back the verified-backup stamp the change
@@ -784,6 +801,9 @@ func (s *Service) SetFeatureEnabled(enabled bool) error {
 }
 
 func (s *Service) SetRememberPasswordForSession(enabled bool) error {
+	if err := requireAppUnlocked(); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	settings, err := LoadSettings()
@@ -806,6 +826,9 @@ func (s *Service) SetRememberPasswordForSession(enabled bool) error {
 }
 
 func (s *Service) Initialize(password, appPassword string) (string, error) {
+	if err := requireAppUnlocked(); err != nil {
+		return "", err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if strings.TrimSpace(password) == "" {
@@ -1204,6 +1227,9 @@ func (s *Service) ChangePassword(currentPassword, newPassword, appPassword strin
 // key is derived from every factor it lists, so rebuilding the password part
 // still needs the keyfile that sits beside it.
 func (s *Service) ChangePasswordWithFactors(currentPassword, newPassword, appPassword, keyfilePath, backupKey string) error {
+	if err := requireAppUnlocked(); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if strings.TrimSpace(newPassword) == "" {
@@ -1289,6 +1315,9 @@ func clearVerifiedBackupStamp() error {
 func (s *Service) LockNow() error { return s.revokeLeases() }
 
 func (s *Service) OpenFolder() error {
+	if err := requireAppUnlocked(); err != nil {
+		return err
+	}
 	root, err := VaultFolderPath()
 	if err != nil {
 		return err
@@ -1297,6 +1326,9 @@ func (s *Service) OpenFolder() error {
 }
 
 func (s *Service) PickMaFiles() ([]string, error) {
+	if err := requireAppUnlocked(); err != nil {
+		return nil, err
+	}
 	app := application.Get()
 	if app == nil {
 		return nil, errors.New("application not initialised")
@@ -1543,6 +1575,9 @@ func (s *Service) ImportMaFiles(paths []string, password, legacyPassword string,
 }
 
 func (s *Service) importFiles(paths []string, password, legacyPassword string, rememberForSession, allowLegacy bool) ([]ImportResult, error) {
+	if err := requireAppUnlocked(); err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	enabled, err := s.featureEnabledLocked()
@@ -1909,6 +1944,9 @@ func (s *Service) withOneOperationCredentialsLocked(v *vault.Vault, creds vault.
 }
 
 func (s *Service) authorizeModalLocked(v *vault.Vault, accountID, token string) error {
+	if err := requireAppUnlocked(); err != nil {
+		return err
+	}
 	accountID = strings.TrimSpace(accountID)
 	if s.capabilities == nil || accountID == "" || token == "" {
 		return capability.ErrInvalidCapability

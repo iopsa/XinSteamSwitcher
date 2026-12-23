@@ -33,6 +33,9 @@ type RestoreSourceInfo struct {
 // reads: a folder the user picked is theirs, and must not be modified by being
 // looked at.
 func (s *Service) InspectRestoreBackup(source string) (RestoreSourceInfo, error) {
+	if err := requireAppUnlocked(); err != nil {
+		return RestoreSourceInfo{}, err
+	}
 	canonicalSource, err := canonicalRestoreSource(source)
 	if err != nil {
 		return RestoreSourceInfo{}, err
@@ -64,6 +67,9 @@ func (s *Service) RestoreVerifiedBackup(source, steamGuardPassword, backupAppPas
 // a password. The factors are the ones enrolled in the backup, which are also
 // the ones the restored vault ends up with.
 func (s *Service) RestoreVerifiedBackupWithFactors(source, steamGuardPassword, backupAppPassword, currentAppPassword, keyfilePath, backupKey string) (string, error) {
+	if err := requireAppUnlocked(); err != nil {
+		return "", err
+	}
 	if strings.TrimSpace(source) == "" {
 		return "", ErrInvalidBackupDestination
 	}

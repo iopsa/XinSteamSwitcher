@@ -127,6 +127,9 @@ func resolveSteamExecutable() (string, bool) { return steam.ResolveSteamExePath(
 
 // PickQRScreenshot opens a native single-file picker. Image bytes remain in Go.
 func (s *Service) PickQRScreenshot() (string, error) {
+	if err := requireAppUnlocked(); err != nil {
+		return "", err
+	}
 	app := application.Get()
 	if app == nil {
 		return "", errors.New("application not initialised")

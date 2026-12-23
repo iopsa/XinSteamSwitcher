@@ -12,6 +12,7 @@ import (
 
 	"XinSteamSwitcher/internal/fsutil"
 	"XinSteamSwitcher/internal/platform"
+	"XinSteamSwitcher/internal/security"
 	"XinSteamSwitcher/internal/steam/shortcutsvdf"
 	"XinSteamSwitcher/internal/winutil"
 )
@@ -99,11 +100,19 @@ func (s *SteamService) GetSteamShortcutState() (SteamShortcutState, error) {
 // changes, so a write underneath a running client survives. The entry will not
 // appear until Steam restarts, which is what SteamRunning in the result is for.
 func (s *SteamService) SetAddToSteam(enabled bool) (SteamShortcutApplyResult, error) {
+	if err := security.RequireUnlocked(); err != nil {
+		return SteamShortcutApplyResult{}, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Held across apply + preference save: a background pass landing between
+	// them read the old preference and re-applied the old direction over
+	// this toggle, leaving the entries opposite the saved setting.
+	selfShortcutMu.Lock()
+	defer selfShortcutMu.Unlock()
 
 	result := SteamShortcutApplyResult{Enabled: enabled, SteamRunning: steamIsRunning()}
-	users, flatpak, applyErr := applySelfShortcut(enabled, nil)
+	users, flatpak, applyErr := applySelfShortcutLocked(enabled, nil)
 	result.Users = users
 	result.FlatpakSteam = flatpak
 
@@ -129,6 +138,18 @@ func (s *SteamService) SetAddToSteam(enabled bool) (SteamShortcutApplyResult, er
 // selfShortcutSyncing keeps the account list, which is reloaded on every window
 // focus, from stacking up passes.
 var selfShortcutSyncing atomic.Bool
+
+// selfShortcutMu serializes the toggle against the background pass, which
+// otherwise raced it on the same shortcuts.vdf files and the synced memo.
+// selfShortcutWG makes the background pass joinable, so it cannot outlive
+// its caller into state the next caller has already replaced.
+var (
+	selfShortcutMu sync.Mutex
+	selfShortcutWG sync.WaitGroup
+)
+
+// WaitSelfShortcutSync blocks until any background shortcut pass finishes.
+func WaitSelfShortcutSync() { selfShortcutWG.Wait() }
 
 // selfShortcutSynced remembers which shortcut files this process has already
 // brought in line with the preference, so a repeat pass costs one directory
@@ -158,8 +179,15 @@ func SyncSelfShortcutsInBackground() {
 	if !selfShortcutSyncing.CompareAndSwap(false, true) {
 		return
 	}
+	selfShortcutWG.Add(1)
 	go func() {
+		defer selfShortcutWG.Done()
 		defer selfShortcutSyncing.Store(false)
+		// The preference is read under the same lock the toggle saves it
+		// under, so this pass can never apply a direction the toggle has
+		// already replaced.
+		selfShortcutMu.Lock()
+		defer selfShortcutMu.Unlock()
 		exeDir, err := platform.ResolveExeDir()
 		if err != nil {
 			return
@@ -169,7 +197,7 @@ func SyncSelfShortcutsInBackground() {
 		if err != nil || !app.AddToSteamManaged {
 			return
 		}
-		if _, _, err := applySelfShortcut(app.AddToSteam, skipAlreadySynced); err != nil {
+		if _, _, err := applySelfShortcutLocked(app.AddToSteam, skipAlreadySynced); err != nil {
 			steamLog().Warn("steam shortcut sync", slog.Any("err", err))
 		}
 	}()
@@ -200,6 +228,13 @@ func forgetSyncedSelfShortcuts() {
 //
 // skip, when set, drops a user's file before it is opened.
 func applySelfShortcut(enabled bool, skip func(path string) bool) (users int, flatpak bool, err error) {
+	selfShortcutMu.Lock()
+	defer selfShortcutMu.Unlock()
+	return applySelfShortcutLocked(enabled, skip)
+}
+
+// applySelfShortcutLocked is applySelfShortcut with selfShortcutMu held.
+func applySelfShortcutLocked(enabled bool, skip func(path string) bool) (users int, flatpak bool, err error) {
 	var failures []error
 	if skip == nil {
 		forgetSyncedSelfShortcuts()

@@ -185,9 +185,12 @@ func RequireUnlocked() error {
 	return defaultManager.requireUnlocked()
 }
 
+// AppLocked fails closed: a security file that cannot be read or parsed is
+// treated as locked, never as unlocked. The old fail-open form let a corrupt
+// file quietly drop the app lock for every caller that only checks the bool.
 func AppLocked() bool {
 	locked, _, err := defaultManager.lockState()
-	return err == nil && locked
+	return err != nil || locked
 }
 
 func SavedAccountDataEncrypted() bool {

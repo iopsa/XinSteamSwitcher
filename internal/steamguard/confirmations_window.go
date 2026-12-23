@@ -153,6 +153,9 @@ func (s *Service) OpenConfirmations(accountID, modalToken string) error {
 // RequestConfirmationsCapability sends a bearer grant only to the protected
 // confirmations window after it has mounted its listener.
 func (s *Service) RequestConfirmationsCapability(requestID string) error {
+	if err := requireAppUnlocked(); err != nil {
+		return err
+	}
 	requestID = strings.TrimSpace(requestID)
 	if len(requestID) < 16 || len(requestID) > 128 {
 		return capability.ErrInvalidCapability

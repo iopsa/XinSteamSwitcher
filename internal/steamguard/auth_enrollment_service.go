@@ -523,6 +523,12 @@ func (s *Service) pollLogin(authorize steamFlowAuthorizer, key, handle string, v
 				ReplaceLoginOnly:  isLoginOnlyRecord(v, accountID),
 			})
 			if err != nil {
+				if errors.Is(err, enrollmentflow.ErrPendingStashed) {
+					// The secret is in the emergency stash; mark the
+					// account pending so the UI offers Resume, which
+					// recovers it on the next unlock.
+					s.upsertRegistry(accountID, registry.StatePending)
+				}
 				authflowLogger().Warn("Steam Guard enrollment could not be started", "steamId64", accountID, "error", err)
 				if errors.Is(err, enrollmentflow.ErrAlreadyEnrolled) {
 					enrollmentRefusal = enrollmentflow.ErrAlreadyEnrolled

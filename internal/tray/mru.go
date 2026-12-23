@@ -344,3 +344,31 @@ func AddUser(platformKey, arg, name string, maxAccounts int) error {
 	trayUsers[platformKey] = list
 	return saveUsersUnlocked(trayUsers)
 }
+
+// RemoveUser drops one account from the tray list, e.g. when it is forgotten:
+// leaving it behind kept offering a switch to an account the switcher no
+// longer knows, and clicking it recreated a loginusers row for it.
+func RemoveUser(platformKey, arg string) error {
+	if !strings.EqualFold(strings.TrimSpace(platformKey), "Steam") {
+		return fmt.Errorf("unsupported platform %q: only Steam is supported", platformKey)
+	}
+	arg = strings.TrimSpace(arg)
+	trayUsersMu.Lock()
+	defer trayUsersMu.Unlock()
+	trayUsers, err := loadUsersUnlocked()
+	if err != nil {
+		return err
+	}
+	list := trayUsers["Steam"]
+	kept := make([]TrayUser, 0, len(list))
+	for _, u := range list {
+		if strings.TrimSpace(u.Arg) != arg {
+			kept = append(kept, u)
+		}
+	}
+	if len(kept) == len(list) {
+		return nil
+	}
+	trayUsers["Steam"] = kept
+	return saveUsersUnlocked(trayUsers)
+}

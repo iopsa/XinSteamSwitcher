@@ -2,6 +2,8 @@ package tray
 
 import (
 	"testing"
+
+	"XinSteamSwitcher/internal/swapgate"
 	"time"
 )
 
@@ -9,6 +11,8 @@ import (
 // through closing/relaunching Steam, and no new swap starts once a quit
 // is pending.
 func TestQuitWaitsForTraySwap(t *testing.T) {
+	swapgate.ResetForTest()
+	t.Cleanup(swapgate.ResetForTest)
 	m := &Manager{}
 	if !m.beginSwap() {
 		t.Fatal("first swap refused")

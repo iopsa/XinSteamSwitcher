@@ -255,6 +255,11 @@ func (p *PlatformService) RestoreLatestPlatformBackup(platformKey string) (Backu
 	if _, _, err := writeSafetyBackupArchive(safetyArchive, mappings); err != nil {
 		return BackupResult{}, fmt.Errorf("safety backup before restore failed, nothing was overwritten: %w", err)
 	}
+	// Prune on every exit from here, not just success: repeated failed
+	// restores each left a full safety snapshot behind, growing without
+	// bound. Retention keeps the newest few including this one, so the
+	// rollback below still has its archive.
+	defer pruneSafetyBackups(backupDir, safeBackupPlatformName(platformKey), safetyBackupRetention)
 	if err := requireSteamStoppedForRestore(d); err != nil {
 		return BackupResult{}, err
 	}
@@ -267,11 +272,6 @@ func (p *PlatformService) RestoreLatestPlatformBackup(platformKey string) (Backu
 		}
 		return BackupResult{}, fmt.Errorf("restore failed and was rolled back from %s: %w", safetyArchive, err)
 	}
-
-	// Safety archives are full config/userdata snapshots; keeping every
-	// one forever grows without bound and multiplies copies of sensitive
-	// files. Keep the newest few, including the one just written.
-	pruneSafetyBackups(backupDir, safeBackupPlatformName(platformKey), safetyBackupRetention)
 
 	return BackupResult{
 		ArchivePath:      archive,
