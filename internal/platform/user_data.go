@@ -271,7 +271,7 @@ func resolveUserDataDirMode(exeDir string, s AppSettings, allowMigrate bool) (st
 	// A move that has copied but not yet cleaned up: the old folder is
 	// still populated and would win auto-detection, splitting data
 	// between the two. The pending marker names the committed folder.
-	if pending, found := loadUserDataMovePending(exeDir); found &&
+	if pending, found := loadUserDataMovePending(exeDir); found && pending.Committed &&
 		!strings.EqualFold(pending.From, pending.To) && dirHasEntries(pending.To) {
 		return filepath.Clean(pending.To), nil
 	}
@@ -382,23 +382,21 @@ func InitDataPaths(exeDir string) error {
 		return err
 	}
 	settingsExisted := settingsPath != ""
-	statsChanged, err := applyStatsInstallerPreference(&s, settingsExisted)
-	if err != nil {
-		return err
-	}
-	offlineChanged, err := applyOfflineInstallerPreference(&s, settingsExisted)
-	if err != nil {
-		return err
-	}
+	// Installer markers are a one-shot seed: a marker or save failure
+	// here must never lock startup (audit5 Medium). Markers are only
+	// cleared once the seeded settings actually persisted.
+	statsChanged, _ := applyStatsInstallerPreference(&s, settingsExisted)
+	offlineChanged, _ := applyOfflineInstallerPreference(&s, settingsExisted)
 	if statsChanged || offlineChanged {
 		if err := saveSettingsAtomic(exeDir, s); err != nil {
-			return err
-		}
-		if statsChanged {
-			clearStatsInstallerPreference()
-		}
-		if offlineChanged {
-			clearOfflineInstallerPreference()
+			log.Printf("installer preference seed could not be saved, continuing: %v", err)
+		} else {
+			if statsChanged {
+				clearStatsInstallerPreference()
+			}
+			if offlineChanged {
+				clearOfflineInstallerPreference()
+			}
 		}
 	}
 	dir, err := ResolveUserDataDir(exeDir, s)

@@ -3,6 +3,7 @@ package platform
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -49,7 +50,12 @@ func migrateLegacyWindowSettings(exeDir string) (AppSettings, string, bool, erro
 		if err != nil {
 			return AppSettings{}, "", false, err
 		}
-		if err := atomicWriteBytes(path, encoded, 0o644); err != nil {
+		if _, statErr := os.Stat(path); statErr == nil {
+			// A settings file already sits at the canonical location;
+			// legacy seeding must never overwrite it.
+			continue
+		}
+		if err := atomicWriteBytes(path, encoded, 0o600); err != nil {
 			return AppSettings{}, "", false, err
 		}
 		return settings, path, true, nil
@@ -69,25 +75,15 @@ func applyStatsInstallerPreference(settings *AppSettings, settingsExisted bool) 
 	if settingsExisted {
 		// Current installers write no stats markers; any present are
 		// stale leftovers. Report changed so they are cleared.
-		yes, err := installerMarkerPresent("SendAnonymousStats.yes")
-		if err != nil {
-			return false, err
-		}
-		no, err := installerMarkerPresent("SendAnonymousStats.no")
-		if err != nil {
-			return false, err
-		}
+		yes, _ := installerMarkerPresent("SendAnonymousStats.yes")
+		no, _ := installerMarkerPresent("SendAnonymousStats.no")
 		return yes || no, nil
 	}
-	if no, err := installerMarkerPresent("SendAnonymousStats.no"); err != nil {
-		return false, err
-	} else if no {
+	if no, _ := installerMarkerPresent("SendAnonymousStats.no"); no {
 		settings.StatsEnabled = false
 		return true, nil
 	}
-	if yes, err := installerMarkerPresent("SendAnonymousStats.yes"); err != nil {
-		return false, err
-	} else if yes {
+	if yes, _ := installerMarkerPresent("SendAnonymousStats.yes"); yes {
 		settings.StatsEnabled = true
 		return true, nil
 	}
@@ -148,12 +144,25 @@ func clearInstallerMarkers(names ...string) {
 // applyOfflineInstallerPreference consumes the installer's OfflineMode
 // markers. The installer checkbox used to write them where nothing read
 // them, so the choice silently did nothing.
+//
+// A marker must never lock startup or force offline mode forever
+// (audit5 Medium): read errors are logged and ignored, an empty-token
+// legacy marker is recorded with a sentinel so an undeletable copy
+// applies exactly once, and a token that is not the installer's
+// timestamp shape is ignored rather than honoured.
 func applyOfflineInstallerPreference(settings *AppSettings, settingsExisted bool) (bool, error) {
 	if token, yes, err := installerMarkerContent("OfflineMode.yes"); err != nil {
-		return false, err
+		log.Printf("installer offline marker unreadable, ignoring it: %v", err)
 	} else if yes {
 		token = strings.TrimSpace(token)
-		if token != "" && token == settings.InstallerOfflineMarker {
+		if token == "" {
+			token = "legacy-empty"
+		}
+		if !validInstallerMarkerToken(token) {
+			log.Printf("installer offline marker has an invalid token, ignoring it")
+			return true, nil // report changed so the marker is cleared
+		}
+		if token == settings.InstallerOfflineMarker {
 			// Already applied for this user; the marker may be
 			// undeletable in ProgramData, and re-applying would undo
 			// the user turning offline mode off in the app.
@@ -165,7 +174,7 @@ func applyOfflineInstallerPreference(settings *AppSettings, settingsExisted bool
 		return true, nil
 	}
 	if no, err := installerMarkerPresent("OfflineMode.no"); err != nil {
-		return false, err
+		log.Printf("installer offline marker unreadable, ignoring it: %v", err)
 	} else if no {
 		if settingsExisted {
 			// Unchecked-on-upgrade (or a stale marker): keep the user's
@@ -176,6 +185,24 @@ func applyOfflineInstallerPreference(settings *AppSettings, settingsExisted bool
 		return true, nil
 	}
 	return false, nil
+}
+
+// validInstallerMarkerToken accepts the installer's timestamp token
+// (YYYYMMDDHHMMSS, optionally with a suffix) and the empty-marker
+// sentinel. Anything else was not written by the installer.
+func validInstallerMarkerToken(token string) bool {
+	if token == "legacy-empty" {
+		return true
+	}
+	if len(token) < 14 || len(token) > 32 {
+		return false
+	}
+	for _, r := range token[:14] {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func clearOfflineInstallerPreference() {

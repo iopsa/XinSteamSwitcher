@@ -38,9 +38,11 @@ Licensed under the **MIT License**. See [LICENSE](LICENSE).
 
 Download from the Releases page of this repository:
 
-- **Installer:** `XinSteamSwitcher Installer.exe` — run it and the app
-  launches when done.
+- **Installer:** `XinSteamSwitcher Installer-x64.exe` (most PCs) or
+  `XinSteamSwitcher Installer-arm64.exe` (Windows on ARM) — run it and
+  the app launches when done.
 - **Portable:** `XinSteamSwitcher.exe` — no install needed, just run it.
+  Pick the build matching your PC (x64 or ARM64).
   For portable user data, create an empty `XinSteamSwitcher` folder next
   to the exe *before first run*. If `%AppData%\XinSteamSwitcher` already
   holds data, an empty folder next to the exe is ignored (so it cannot
@@ -49,7 +51,7 @@ Download from the Releases page of this repository:
 
 Requirements and notes:
 
-- Windows x64 with the **WebView2 Evergreen Runtime** (already present on
+- Windows x64 or ARM64 with the **WebView2 Evergreen Runtime** (already present on
   most Windows 10/11 installs; the installer can fetch it if missing).
 - Builds are currently **unsigned**, so Windows SmartScreen may warn on
   first run. Verify your download against `SHA256SUMS.txt` in the release

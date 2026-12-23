@@ -1,6 +1,8 @@
 package platform
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,9 +33,30 @@ type UserDataMoveProgressPayload struct {
 	Total int    `json:"total"`
 }
 
+// userDataMoveManifestEntry records one file the initial copy carried
+// across, with the source hash/size/mtime at copy time. Finalize uses
+// it to tell "never copied" from "copied, then deliberately deleted in
+// the new folder": the latter must not be resurrected from the old
+// folder (audit5 High8). A source file whose hash changed after the
+// copy is new data and still comes across.
+type userDataMoveManifestEntry struct {
+	Rel         string `json:"rel"`
+	Size        int64  `json:"size"`
+	SHA256      string `json:"sha256"`
+	ModUnixNano int64  `json:"modUnixNano,omitempty"`
+}
+
 type userDataMovePending struct {
 	From string `json:"from"`
 	To   string `json:"to"`
+	// Version 2 markers carry Committed/Manifest. A version-0 marker
+	// (written by older builds after the copy) is committed by
+	// definition and has no manifest: finalize keeps the old
+	// copy-missing behaviour for it rather than risk losing files.
+	Version   int                         `json:"version,omitempty"`
+	Committed bool                        `json:"committed,omitempty"`
+	Complete  bool                        `json:"complete,omitempty"`
+	Manifest  []userDataMoveManifestEntry `json:"manifest,omitempty"`
 }
 
 // Top-level user data folders skipped while WebView is running (recreated at the new location).
@@ -134,12 +157,54 @@ func validateUserDataMove(current, dest, exeDir string) error {
 					onlyCaches = false
 				}
 			}
-			if !onlyCaches {
+			if !onlyCaches && !destIsPartialMoveCopy(current, dest, exeDir) {
 				return errors.New("destination folder is not empty and is not an existing XinSteamSwitcher data folder")
 			}
 		}
 	}
 	return nil
+}
+
+// destIsPartialMoveCopy reports whether dest holds only the remains of
+// an earlier failed move from current: a pending marker naming this
+// pair, or files whose relative paths all exist in current (plus move
+// backups/caches). Without it a failed move could never be retried to
+// the same destination - the partial copy itself made the destination
+// "not empty and not a data folder" (audit5 Medium). Files the copy
+// would overwrite are still snapshotted by backupOverwrittenDestFiles.
+func destIsPartialMoveCopy(current, dest, exeDir string) bool {
+	if pending, found := loadUserDataMovePending(exeDir); found &&
+		strings.EqualFold(pending.From, current) && strings.EqualFold(pending.To, dest) {
+		return true
+	}
+	partial := false
+	err := filepath.WalkDir(dest, func(path string, de os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(dest, path)
+		if err != nil || rel == "." {
+			return err
+		}
+		if isUnderSkippedUserData(path, dest) {
+			if de.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if de.Type()&os.ModeSymlink != 0 {
+			return errors.New("symlink in destination")
+		}
+		if de.IsDir() {
+			return nil
+		}
+		if _, err := os.Stat(filepath.Join(current, rel)); err != nil {
+			return errors.New("unrelated file in destination")
+		}
+		partial = true
+		return nil
+	})
+	return err == nil && partial
 }
 
 // looksLikeUserDataDir is the last gate before RemoveAll on the old folder:
@@ -211,6 +276,17 @@ func FinalizeUserDataMove(exeDir, from, to string) {
 		return
 	}
 	destIsCustom := !settingsfile.IsDefaultUserDataDir(to, exeDir)
+	manifest := map[string]userDataMoveManifestEntry{}
+	if pending, found := loadUserDataMovePending(exeDir); found &&
+		strings.EqualFold(pending.From, from) && strings.EqualFold(pending.To, to) {
+		for _, entry := range pending.Manifest {
+			manifest[strings.ToLower(entry.Rel)] = entry
+		}
+	}
+	recorded := make([]userDataMoveManifestEntry, 0, len(manifest))
+	for _, entry := range manifest {
+		recorded = append(recorded, entry)
+	}
 	// Missing-files-only merge, never an overwrite: the initial copy
 	// already carried everything across atomically before the restart,
 	// so a file that exists at the destination is either that copy or
@@ -219,11 +295,29 @@ func FinalizeUserDataMove(exeDir, from, to string) {
 	// over that newer data and then delete the old folder, silently
 	// rolling the user back. Files only the old folder has (written
 	// after the initial copy) still come across.
-	if err := copyUserDataTreeMode(from, to, destIsCustom, false, nil); err != nil {
+	if err := copyUserDataTreeOpts(from, to, userDataCopyOptions{
+		skipSettingsFile: destIsCustom,
+		overwrite:        false,
+		finalize:         true,
+		manifest:         manifest,
+		record: func(entry userDataMoveManifestEntry) {
+			recorded = append(recorded, entry)
+		},
+	}); err != nil {
 		// Keep the old folder (and the pending marker) when the merge did
 		// not complete: deleting it here would destroy the only copy of
 		// whatever failed to copy. The next launch retries.
 		log.Printf("userdata move finalize copy: %v (old folder kept)", err)
+		return
+	}
+	// The old folder is deleted only after a complete manifest is
+	// persisted: if this write fails, both folders and the pending
+	// marker stay, and the next launch retries finalize instead of
+	// deleting the only copy of whatever the merge missed.
+	if err := writeUserDataMovePendingFull(exeDir, userDataMovePending{
+		From: from, To: to, Version: 2, Committed: true, Complete: true, Manifest: recorded,
+	}); err != nil {
+		log.Printf("userdata move finalize: could not persist complete manifest, old folder kept: %v", err)
 		return
 	}
 	// The move is committed: a stored absolute path naming a default
@@ -265,7 +359,9 @@ func resolveUserDataMoveCleanup(exeDir, cliFrom, cliTo string) (from, to string,
 		return from, to, true
 	}
 	pending, found := loadUserDataMovePending(exeDir)
-	if !found {
+	if !found || !pending.Committed {
+		// An uncommitted marker is a failed initial copy kept for
+		// retry to the same destination, not a move to finalize.
 		return "", "", false
 	}
 	return pending.From, pending.To, true
@@ -284,13 +380,22 @@ func userDataMovePendingPath() (string, error) {
 }
 
 func writeUserDataMovePending(exeDir, from, to string) error {
+	return writeUserDataMovePendingFull(exeDir, userDataMovePending{
+		From: from, To: to, Version: 2, Committed: true,
+	})
+}
+
+func writeUserDataMovePendingFull(exeDir string, pending userDataMovePending) error {
 	var validFrom, validTo bool
-	from, validFrom = validAbsDataPath(from)
-	to, validTo = validAbsDataPath(to)
+	pending.From, validFrom = validAbsDataPath(pending.From)
+	pending.To, validTo = validAbsDataPath(pending.To)
 	if !validFrom || !validTo {
 		return errors.New("userdata move pending paths must be absolute")
 	}
-	payload, err := json.Marshal(userDataMovePending{From: from, To: to})
+	if pending.Version == 0 {
+		pending.Version = 2
+	}
+	payload, err := json.Marshal(pending)
 	if err != nil {
 		return err
 	}
@@ -359,6 +464,9 @@ func loadUserDataMovePending(exeDir string) (userDataMovePending, bool) {
 		return userDataMovePending{}, false
 	}
 	p.From, p.To = from, to
+	if p.Version == 0 {
+		p.Committed = true
+	}
 	return p, true
 }
 
@@ -457,10 +565,39 @@ func moveUserDataToResolved(dest string) error {
 		return err
 	}
 	destIsCustom := !settingsfile.IsDefaultUserDataDir(dest, exeDir)
+	// Resume manifest from an earlier failed attempt to this same
+	// destination: files it already carried across (and that are
+	// unchanged) are not copied again.
+	resume := map[string]userDataMoveManifestEntry{}
+	if pending, found := loadUserDataMovePending(exeDir); found && !pending.Committed &&
+		strings.EqualFold(pending.From, current) && strings.EqualFold(pending.To, dest) {
+		for _, entry := range pending.Manifest {
+			resume[strings.ToLower(entry.Rel)] = entry
+		}
+	}
+	var recorded []userDataMoveManifestEntry
 	emitUserDataMoveProgress("copying", 0, total)
-	if err := copyUserDataTree(current, dest, destIsCustom, func(done int) {
-		emitUserDataMoveProgress("copying", done, total)
+	if err := copyUserDataTreeOpts(current, dest, userDataCopyOptions{
+		skipSettingsFile: destIsCustom,
+		overwrite:        true,
+		manifest:         resume,
+		resume:           len(resume) > 0,
+		onProgress: func(done int) {
+			emitUserDataMoveProgress("copying", done, total)
+		},
+		record: func(entry userDataMoveManifestEntry) {
+			recorded = append(recorded, entry)
+		},
 	}); err != nil {
+		// Keep an uncommitted manifest so retrying to the same
+		// destination resumes instead of being rejected for the
+		// partial copy it left behind. Resolution/finalize ignore
+		// uncommitted markers, so the app keeps using the old folder.
+		if wErr := writeUserDataMovePendingFull(exeDir, userDataMovePending{
+			From: current, To: dest, Version: 2, Committed: false, Manifest: recorded,
+		}); wErr != nil {
+			log.Printf("userdata move: could not record partial-copy manifest: %v", wErr)
+		}
 		return err
 	}
 	var previousPath string
@@ -471,7 +608,9 @@ func moveUserDataToResolved(dest string) error {
 	// app keeps running against the old folder with settings still naming
 	// it, instead of split-brain (settings naming the new folder while
 	// this process keeps writing to the old one).
-	if err := writeUserDataMovePending(exeDir, current, dest); err != nil {
+	if err := writeUserDataMovePendingFull(exeDir, userDataMovePending{
+		From: current, To: dest, Version: 2, Committed: true, Manifest: recorded,
+	}); err != nil {
 		return err
 	}
 	// Portable is stored as "no path" so the folder can travel with the
@@ -561,6 +700,25 @@ func copyUserDataTree(src, dst string, skipSettingsFile bool, onProgress userDat
 // destination files are left untouched (finalize merge, see
 // FinalizeUserDataMove).
 func copyUserDataTreeMode(src, dst string, skipSettingsFile, overwrite bool, onProgress userDataCopyProgressFn) error {
+	return copyUserDataTreeOpts(src, dst, userDataCopyOptions{
+		skipSettingsFile: skipSettingsFile, overwrite: overwrite, onProgress: onProgress,
+	})
+}
+
+type userDataCopyOptions struct {
+	skipSettingsFile bool
+	overwrite        bool
+	onProgress       userDataCopyProgressFn
+	// manifest holds entries from the initial copy (finalize) or a
+	// failed attempt (resume). record, when set, is called for every
+	// file this pass carries across or confirms already carried.
+	manifest map[string]userDataMoveManifestEntry
+	record   func(userDataMoveManifestEntry)
+	finalize bool
+	resume   bool
+}
+
+func copyUserDataTreeOpts(src, dst string, opts userDataCopyOptions) error {
 	done := 0
 	return filepath.WalkDir(src, func(path string, de os.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -579,7 +737,11 @@ func copyUserDataTreeMode(src, dst string, skipSettingsFile, overwrite bool, onP
 		if rel == "." {
 			return nil
 		}
-		if skipSettingsFile && strings.EqualFold(filepath.Base(rel), settingsfile.FileName) {
+		// Only the top-level settings file is skipped for a custom
+		// destination (it lives in the bootstrap folder there); a
+		// nested file that happens to share the name is user data and
+		// must move with everything else (audit5 Low).
+		if opts.skipSettingsFile && strings.EqualFold(rel, settingsfile.FileName) {
 			return nil
 		}
 		if isUnderSkippedUserData(path, src) {
@@ -607,27 +769,86 @@ func copyUserDataTreeMode(src, dst string, skipSettingsFile, overwrite bool, onP
 			// junction, the only pointer to its target).
 			return fmt.Errorf("user data contains a symlink that cannot be moved automatically: %s (remove it or move the data manually)", path)
 		}
-		if !overwrite {
+		relKey := strings.ToLower(filepath.ToSlash(rel))
+		if !opts.overwrite {
 			if _, err := os.Lstat(target); err == nil {
 				done++
-				if onProgress != nil {
-					onProgress(done)
+				if opts.onProgress != nil {
+					opts.onProgress(done)
 				}
 				return nil
+			}
+			// Finalize, destination missing: if the manifest proves
+			// this exact source content was already copied across,
+			// its absence is a deliberate deletion in the new folder
+			// - do not resurrect it. Changed source content is new
+			// data written after the copy and still comes across.
+			if opts.finalize {
+				if entry, ok := opts.manifest[relKey]; ok {
+					size, hash, herr := hashUserDataFile(path)
+					if herr == nil && size == entry.Size && hash == entry.SHA256 {
+						done++
+						if opts.onProgress != nil {
+							opts.onProgress(done)
+						}
+						return nil
+					}
+				}
+			}
+		}
+		if opts.resume {
+			if entry, ok := opts.manifest[relKey]; ok {
+				if st, err := os.Stat(target); err == nil && st.Size() == entry.Size {
+					if size, hash, herr := hashUserDataFile(path); herr == nil &&
+						size == entry.Size && hash == entry.SHA256 {
+						if opts.record != nil {
+							opts.record(entry)
+						}
+						done++
+						if opts.onProgress != nil {
+							opts.onProgress(done)
+						}
+						return nil
+					}
+				}
 			}
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 			return err
 		}
-		if err := copyUserDataFile(path, target); err != nil {
+		size, hash, err := copyUserDataFileHashed(path, target)
+		if err != nil {
 			return fmt.Errorf("copy %s: %w (move aborted, old folder kept)", path, err)
 		}
+		if opts.record != nil {
+			entry := userDataMoveManifestEntry{
+				Rel: filepath.ToSlash(rel), Size: size, SHA256: hash,
+			}
+			if info, ierr := de.Info(); ierr == nil {
+				entry.ModUnixNano = info.ModTime().UnixNano()
+			}
+			opts.record(entry)
+		}
 		done++
-		if onProgress != nil {
-			onProgress(done)
+		if opts.onProgress != nil {
+			opts.onProgress(done)
 		}
 		return nil
 	})
+}
+
+func hashUserDataFile(path string) (int64, string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return 0, "", err
+	}
+	return n, hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func isUnderSkippedUserData(path, src string) bool {
@@ -684,6 +905,13 @@ func backupOverwrittenDestFiles(src, dest string) (string, error) {
 			return nil
 		}
 		if st, err := os.Stat(filepath.Join(src, rel)); err == nil && !st.IsDir() {
+			// Identical to the source (a resumed partial copy): nothing
+			// is about to be lost, so no snapshot is needed.
+			if _, srcHash, herr := hashUserDataFile(filepath.Join(src, rel)); herr == nil {
+				if _, dstHash, derr := hashUserDataFile(path); derr == nil && srcHash == dstHash {
+					return nil
+				}
+			}
 			rels = append(rels, rel)
 		}
 		return nil
@@ -714,14 +942,21 @@ func backupOverwrittenDestFiles(src, dest string) (string, error) {
 }
 
 func copyUserDataFile(src, dst string) error {
+	_, _, err := copyUserDataFileHashed(src, dst)
+	return err
+}
+
+// copyUserDataFileHashed copies and returns the size/SHA-256 of the
+// bytes copied, for the move manifest.
+func copyUserDataFileHashed(src, dst string) (int64, string, error) {
 	in, err := os.Open(src)
 	if err != nil {
-		return err
+		return 0, "", err
 	}
 	defer in.Close()
 	tmp, err := os.CreateTemp(filepath.Dir(dst), "udcopy-")
 	if err != nil {
-		return err
+		return 0, "", err
 	}
 	tmpPath := tmp.Name()
 	cleanup := func() {
@@ -734,21 +969,23 @@ func copyUserDataFile(src, dst string) error {
 	if err := hardenPrivatePath(tmpPath); err != nil {
 		log.Printf("userdata copy: could not restrict permissions on %q: %v", tmpPath, err)
 	}
-	if _, err := io.Copy(tmp, in); err != nil {
+	h := sha256.New()
+	size, err := io.Copy(io.MultiWriter(tmp, h), in)
+	if err != nil {
 		cleanup()
-		return err
+		return 0, "", err
 	}
 	if err := tmp.Sync(); err != nil {
 		cleanup()
-		return err
+		return 0, "", err
 	}
 	if err := tmp.Close(); err != nil {
 		os.Remove(tmpPath)
-		return err
+		return 0, "", err
 	}
 	if err := os.Rename(tmpPath, dst); err != nil {
 		cleanup()
-		return err
+		return 0, "", err
 	}
-	return nil
+	return size, hex.EncodeToString(h.Sum(nil)), nil
 }

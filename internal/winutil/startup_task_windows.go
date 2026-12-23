@@ -3,6 +3,7 @@
 package winutil
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/xml"
 	"errors"
@@ -14,46 +15,9 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 	"unicode/utf16"
 )
-
-// startupTaskFolder is the Task Scheduler folder holding this app's logon tasks.
-const startupTaskFolder = `\XinSteamSwitcher`
-
-// legacyStartupTaskFolder is the pre-rename Task Scheduler folder. Its task
-// is deleted whenever the new one is synced so sign-in never launches both.
-const legacyStartupTaskFolder = `\TcNo Account Switcher`
-
-// A Run entry always starts unelevated, so "start with Windows" combined with
-// "always run as admin" only works as a scheduled task with a highest-available
-// run level. Tasks are machine-wide while the preference is per-user, so the
-// name carries the account it starts for.
-func startupTrayTaskName(account string) string {
-	account = sanitizeTaskNameComponent(account)
-	if account == "" {
-		return startupTaskFolder + `\Start Tray`
-	}
-	return startupTaskFolder + `\Start Tray - ` + account
-}
-
-// sanitizeTaskNameComponent strips the characters Task Scheduler rejects in a
-// task name; backslashes matter most, as they would split the name into folders.
-func sanitizeTaskNameComponent(s string) string {
-	s = strings.TrimSpace(s)
-	var b strings.Builder
-	for _, r := range s {
-		switch r {
-		case '\\', '/', ':', '*', '?', '"', '<', '>', '|':
-			b.WriteByte('_')
-		default:
-			if r < 0x20 {
-				continue
-			}
-			b.WriteRune(r)
-		}
-	}
-	return strings.TrimSpace(b.String())
-}
 
 func currentUserForTask() (name, sid string, err error) {
 	u, err := user.Current()
@@ -63,23 +27,43 @@ func currentUserForTask() (name, sid string, err error) {
 	return u.Username, u.Uid, nil
 }
 
-// SetStartupTrayTask registers or removes the logon task that starts the tray
-// elevated. Both creating and deleting a HighestAvailable task require the
-// current process to be elevated.
-func SetStartupTrayTask(exePath string, enabled bool) error {
+// legacyStartupTaskFolder is the pre-rename Task Scheduler folder. Its task
+// is deleted whenever the new one is synced so sign-in never launches both.
+const legacyStartupTaskFolder = `\TcNo Account Switcher`
+
+// SetStartupTrayTask registers or removes the logon task that starts
+// the tray elevated. Both creating and deleting a HighestAvailable
+// task require the current process to be elevated. With force=false (the
+// every-launch sync) a task already pointing at another existing copy
+// is left alone: syncing this copy must not steal autostart from the
+// copy the user actually registered. An explicit settings toggle
+// passes force=true.
+func SetStartupTrayTask(exePath string, enabled, force bool) error {
 	name, sid, err := currentUserForTask()
 	if err != nil {
 		return err
 	}
-	taskName := startupTrayTaskName(name)
-	legacyName := legacyStartupTaskFolder + strings.TrimPrefix(taskName, startupTaskFolder)
-	// Legacy task: delete only when it still points at a legacy/renamed
-	// exe, not when another program reused the folder/name.
-	if cmd, ok := registeredStartupTrayTaskCommand(legacyName); !ok ||
-		commandOwnedByExeNames(cmd, "TcNo-Acc-Switcher.exe", "XinSteamSwitcher.exe") {
-		if err := deleteStartupTask(legacyName); err != nil {
+	taskName := startupTrayTaskName(sid)
+	// Pre-audit5 tasks were named by username; clean those up too when
+	// they point at our exe names.
+	usernameTaskName := startupTaskFolder + `\Start Tray - ` + sanitizeTaskNameComponent(name)
+	if usernameTaskName != taskName {
+		if cmd, ok := registeredStartupTrayTaskCommand(usernameTaskName); ok &&
+			commandOwnedByExeNames(cmd, "TcNo-Acc-Switcher.exe", "XinSteamSwitcher.exe") {
+			_ = deleteStartupTask(usernameTaskName)
+		}
+	}
+	// Legacy tasks (pre-rename folder, username- or SID-named): delete
+	// only when they still point at a legacy/renamed exe, not when
+	// another program reused the folder/name.
+	for _, legacyName := range []string{
+		legacyStartupTaskFolder + strings.TrimPrefix(taskName, startupTaskFolder),
+		legacyStartupTaskFolder + `\Start Tray - ` + sanitizeTaskNameComponent(name),
+	} {
+		if cmd, ok := registeredStartupTrayTaskCommand(legacyName); !ok ||
+			commandOwnedByExeNames(cmd, "TcNo-Acc-Switcher.exe", "XinSteamSwitcher.exe") {
 			// Unelevated runs cannot delete it; the next elevated start retries.
-			_ = err
+			_ = deleteStartupTask(legacyName)
 		}
 	}
 
@@ -101,8 +85,14 @@ func SetStartupTrayTask(exePath string, enabled bool) error {
 
 	// The preference is reconciled on every launch, so skip the (elevation-
 	// requiring) write when the registered task already points at this build.
-	if cur, ok := registeredStartupTrayTaskCommand(taskName); ok && strings.EqualFold(cur, exePath) {
-		return nil
+	if cur, ok := registeredStartupTrayTaskCommand(taskName); ok {
+		if strings.EqualFold(cur, exePath) {
+			return nil
+		}
+		if !force && !commandOwnedByExe(cur, exePath) {
+			// Another existing copy owns this account's task.
+			return nil
+		}
 	}
 
 	xmlPath, err := writeStartupTrayTaskXML(exePath, sid)
@@ -249,7 +239,10 @@ func (e *schtasksError) Error() string {
 func (e *schtasksError) Unwrap() error { return e.err }
 
 func runSchtasks(args ...string) (string, error) {
-	cmd := exec.Command("schtasks.exe", args...)
+	// A hung schtasks must not hang startup/settings forever.
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "schtasks.exe", args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	out, err := cmd.CombinedOutput()
 	text := strings.TrimSpace(decodeSchtasksOutput(out))

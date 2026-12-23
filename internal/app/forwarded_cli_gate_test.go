@@ -89,7 +89,8 @@ func TestForwardedCLIGateSubmitDuringDrainStaysFIFO(t *testing.T) {
 }
 
 func TestForwardedCLIGateConcurrentSubmitAndReady(t *testing.T) {
-	const count = 64
+	// Bounded queue (audit5 High5): at most maxForwardedQueue pending.
+	const count = maxForwardedQueue
 	var gotMu sync.Mutex
 	got := make(map[string]int, count)
 	gate := newForwardedCLIGate(func(argv []string) {

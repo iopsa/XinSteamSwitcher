@@ -54,7 +54,14 @@ VIAddVersionKey "FileVersion"  "${VERSION}"
 ;--------------------------------
 ;Version specific variables
 
-!define INSTALLER_NAME "XinSteamSwitcher Installer.exe"
+; Architecture is part of the asset name: amd64 and arm64 installers
+; used to ship under the identical name, so downloads/releases could
+; not tell them apart (audit5 Low). The build task passes
+; -DINSTALLER_ARCH=x64|arm64.
+!ifndef INSTALLER_ARCH
+  !define INSTALLER_ARCH "x64"
+!endif
+!define INSTALLER_NAME "XinSteamSwitcher Installer-${INSTALLER_ARCH}.exe"
 !define INSTALL_DIR "$PROGRAMFILES64\XinSteamSwitcher"
 
 ;--------------------------------
@@ -197,6 +204,16 @@ Function un.CheckAppNotRunning
 FunctionEnd
 
 Function .onInit
+  ; 64-bit registry view everywhere (audit5 Medium): without it this
+  ; 32-bit NSIS stub wrote HKLM entries under WOW6432Node while the
+  ; 64-bit app and uninstaller read the native view.
+  SetRegView 64
+  ; InstallDirRegKey was read before .onInit under the default view;
+  ; re-read it from the 64-bit view so upgrades find the real folder.
+  ReadRegStr $0 HKLM "${UNINST_PATH}" "InstallLocation"
+  ${If} $0 != ""
+    StrCpy $INSTDIR $0
+  ${EndIf}
   Call CheckAppNotRunning
   ; Architecture/OS gate from wails_tools.nsh: it accepts exactly the
   ; architectures a binary was packaged for (AMD64 and/or ARM64). The
@@ -372,6 +389,7 @@ FunctionEnd
 ; never installed.
 Section "Main files" InstSec
   SectionIn RO
+  SetRegView 64
   SetShellVarContext all
 
   SetOutPath "$INSTDIR"
@@ -407,7 +425,17 @@ Section "Main files" InstSec
   ;--- Application binary (the exe the build task just produced) ---
   DetailPrint "Installing application files..."
   SetDetailsPrint listonly
+  ClearErrors
   !insertmacro wails.files
+  ; Never report success on a broken install (audit5 Medium): a failed
+  ; extraction (locked/full/read-only target) used to fall through to
+  ; registry entries and shortcuts pointing at a missing exe.
+  IfErrors install_failed
+  IfFileExists "$INSTDIR\${PRODUCT_EXECUTABLE}" install_files_ok
+  install_failed:
+    MessageBox MB_OK|MB_ICONSTOP "XinSteamSwitcher could not be installed: the application files could not be written to $INSTDIR. Close the app, check the folder is writable, and run the installer again."
+    Abort
+  install_files_ok:
 
   ; App Paths: the default value is the full exe path (that is what
   ; ShellExecute/Win+R resolve), Path is its folder. This used to store
@@ -416,7 +444,12 @@ Section "Main files" InstSec
   WriteRegStr HKLM "${REG_APP_PATH}" "Path" "$INSTDIR"
 
   ;Create uninstaller
+  ClearErrors
   WriteUninstaller "$INSTDIR\${UNINSTALL_EXE}"
+  IfErrors install_failed
+  IfFileExists "$INSTDIR\${UNINSTALL_EXE}" uninstaller_ok
+  Goto install_failed
+  uninstaller_ok:
   WriteRegStr HKLM "${UNINST_PATH}" "DisplayName" "XinSteamSwitcher"
   WriteRegStr HKLM "${UNINST_PATH}" "DisplayVersion" "${DISPLAY_VERSION}"
   WriteRegStr HKLM "${UNINST_PATH}" "UninstallString" '"$INSTDIR\${UNINSTALL_EXE}"'
@@ -456,22 +489,34 @@ Section "Main files" InstSec
   ; enabled it in the app.
   ${If} $CheckOfflineModeState <> 0
     ${GetTime} "" "L" $0 $1 $2 $3 $4 $5 $6
+    ClearErrors
     FileOpen $7 "$AppData\${SM_Folder}\OfflineMode.yes" w
+    IfErrors offline_marker_failed
     FileWrite $7 "$2$1$0$4$5$6"
     FileClose $7
+    Goto offline_marker_done
+    offline_marker_failed:
+      DetailPrint "Warning: the Offline Mode preference could not be saved; enable it in Settings after launch."
+    offline_marker_done:
   ${EndIf}
 SectionEnd
 
 Section "Start Menu shortcuts" Shortcuts_StartMenu
+  SetRegView 64
   SetShellVarContext all
   CreateDirectory "$SMPROGRAMS\${SM_Folder}"
   CreateShortcut "$SMPROGRAMS\${SM_Folder}\${LNK_NAME}" "$INSTDIR\${PRODUCT_EXECUTABLE}"
   CreateShortcut "$SMPROGRAMS\${SM_Folder}\${UNINSTALL_LNK_NAME}" "$INSTDIR\${UNINSTALL_EXE}"
+  IfFileExists "$SMPROGRAMS\${SM_Folder}\${LNK_NAME}" +2
+    DetailPrint "Warning: the Start Menu shortcut could not be created."
 SectionEnd
 
 Section "Desktop shortcut" Shortcuts_Desktop
+  SetRegView 64
   SetShellVarContext all
   CreateShortCut "$DESKTOP\${LNK_NAME}" "$INSTDIR\${PRODUCT_EXECUTABLE}"
+  IfFileExists "$DESKTOP\${LNK_NAME}" +2
+    DetailPrint "Warning: the Desktop shortcut could not be created."
 SectionEnd
 
 ;--------------------------------
@@ -513,10 +558,12 @@ SectionEnd
 !macroend
 
 Function un.onInit
+  SetRegView 64
   Call un.CheckAppNotRunning
 FunctionEnd
 
 Section "Uninstall"
+  SetRegView 64
   SetShellVarContext all
 
   ; Remove only files this installer/app is known to have placed here.
@@ -568,7 +615,16 @@ Section "Uninstall"
   ; The app's own home desktop shortcut lives in the per-user Desktop.
   ; Delete it only when it targets this install (checked via
   ; WScript.Shell, NSIS cannot read .lnk targets natively).
-  ExecWait `powershell.exe -NoProfile -NonInteractive -Command "$$sh=New-Object -ComObject WScript.Shell; foreach ($$lnk in @('$DESKTOP\${LNK_NAME}','$DESKTOP\TcNo Account Switcher.lnk')) { if (Test-Path $$lnk) { $$t=$$sh.CreateShortcut($$lnk).TargetPath; if ($$t -eq '$INSTDIR\${PRODUCT_EXECUTABLE}' -or $$t -eq '$INSTDIR\TcNo-Acc-Switcher.exe') { Remove-Item $$lnk -Force } } }"`
+  ; Paths travel via the environment, never interpolated into the
+  ; PowerShell command: an apostrophe in $INSTDIR/$DESKTOP (e.g.
+  ; C:\Users\O'Brien) broke the single-quoted strings and could
+  ; inject into the command (audit5 Low).
+  System::Call 'Kernel32::SetEnvironmentVariable(t "XSS_UNINSTALL_DESKTOP", t "$DESKTOP")'
+  System::Call 'Kernel32::SetEnvironmentVariable(t "XSS_UNINSTALL_INSTDIR", t "$INSTDIR")'
+  ExecWait `powershell.exe -NoProfile -NonInteractive -Command "try { $$sh=New-Object -ComObject WScript.Shell; foreach ($$lnk in @((Join-Path $$env:XSS_UNINSTALL_DESKTOP '${LNK_NAME}'),(Join-Path $$env:XSS_UNINSTALL_DESKTOP 'TcNo Account Switcher.lnk'))) { if (Test-Path -LiteralPath $$lnk) { $$t=$$sh.CreateShortcut($$lnk).TargetPath; if ($$t -eq (Join-Path $$env:XSS_UNINSTALL_INSTDIR '${PRODUCT_EXECUTABLE}') -or $$t -eq (Join-Path $$env:XSS_UNINSTALL_INSTDIR 'TcNo-Acc-Switcher.exe')) { Remove-Item -LiteralPath $$lnk -Force } } } } catch { exit 1 }"` $0
+  ${If} $0 != 0
+    DetailPrint "Warning: the per-user Desktop shortcut could not be checked for removal."
+  ${EndIf}
   SetShellVarContext all
 
   ; Elevated-start scheduled tasks (per-account names under our
@@ -576,8 +632,11 @@ Section "Uninstall"
   ; The folders are shared by every copy and every account on the
   ; machine; unregistering everything in them took out other copies'
   ; (and other users') autostart with this uninstall.
-  ExecWait `powershell.exe -NoProfile -NonInteractive -Command "Get-ScheduledTask -TaskPath '\XinSteamSwitcher\' -ErrorAction SilentlyContinue | Where-Object { ($$_.Actions | ForEach-Object { $$_.Execute }) -contains '$INSTDIR\${PRODUCT_EXECUTABLE}' } | Unregister-ScheduledTask -Confirm:$$false"`
-  ExecWait `powershell.exe -NoProfile -NonInteractive -Command "Get-ScheduledTask -TaskPath '\TcNo Account Switcher\' -ErrorAction SilentlyContinue | Where-Object { (($$_.Actions | ForEach-Object { $$_.Execute }) -contains '$INSTDIR\TcNo-Acc-Switcher.exe') -or (($$_.Actions | ForEach-Object { $$_.Execute }) -contains '$INSTDIR\${PRODUCT_EXECUTABLE}') } | Unregister-ScheduledTask -Confirm:$$false"`
+  ExecWait `powershell.exe -NoProfile -NonInteractive -Command "try { Get-ScheduledTask -TaskPath '\XinSteamSwitcher\' -ErrorAction SilentlyContinue | Where-Object { ($$_.Actions | ForEach-Object { $$_.Execute }) -contains (Join-Path $$env:XSS_UNINSTALL_INSTDIR '${PRODUCT_EXECUTABLE}') } | Unregister-ScheduledTask -Confirm:$$false } catch { exit 1 }"` $0
+  ${If} $0 != 0
+    DetailPrint "Warning: the elevated-start scheduled task could not be checked for removal."
+  ${EndIf}
+  ExecWait `powershell.exe -NoProfile -NonInteractive -Command "try { Get-ScheduledTask -TaskPath '\TcNo Account Switcher\' -ErrorAction SilentlyContinue | Where-Object { (($$_.Actions | ForEach-Object { $$_.Execute }) -contains (Join-Path $$env:XSS_UNINSTALL_INSTDIR 'TcNo-Acc-Switcher.exe')) -or (($$_.Actions | ForEach-Object { $$_.Execute }) -contains (Join-Path $$env:XSS_UNINSTALL_INSTDIR '${PRODUCT_EXECUTABLE}')) } | Unregister-ScheduledTask -Confirm:$$false } catch { exit 1 }"` $0
 
   ;Remove start shortcuts
   Delete "$SMPROGRAMS\${SM_Folder}\${LNK_NAME}"
@@ -585,7 +644,11 @@ Section "Uninstall"
   RMDir "$SMPROGRAMS\${SM_Folder}"
   ;Remove desktop shortcut (all-users Desktop; only when it targets
   ;this install, same check as the per-user one above)
-  ExecWait `powershell.exe -NoProfile -NonInteractive -Command "$$sh=New-Object -ComObject WScript.Shell; $$lnk='$DESKTOP\${LNK_NAME}'; if (Test-Path $$lnk) { if ($$sh.CreateShortcut($$lnk).TargetPath -eq '$INSTDIR\${PRODUCT_EXECUTABLE}') { Remove-Item $$lnk -Force } }"`
+  System::Call 'Kernel32::SetEnvironmentVariable(t "XSS_UNINSTALL_DESKTOP", t "$DESKTOP")'
+  ExecWait `powershell.exe -NoProfile -NonInteractive -Command "try { $$sh=New-Object -ComObject WScript.Shell; $$lnk=Join-Path $$env:XSS_UNINSTALL_DESKTOP '${LNK_NAME}'; if (Test-Path -LiteralPath $$lnk) { if ($$sh.CreateShortcut($$lnk).TargetPath -eq (Join-Path $$env:XSS_UNINSTALL_INSTDIR '${PRODUCT_EXECUTABLE}')) { Remove-Item -LiteralPath $$lnk -Force } } } catch { exit 1 }"` $0
+  ${If} $0 != 0
+    DetailPrint "Warning: the Desktop shortcut could not be checked for removal."
+  ${EndIf}
   ;Remove uninstaller entry
   ReadRegStr $0 HKLM "${REG_APP_PATH}" ""
   ${If} $0 == "$INSTDIR\${PRODUCT_EXECUTABLE}"

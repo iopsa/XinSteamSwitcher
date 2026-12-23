@@ -52,7 +52,7 @@ func ForwardArgs(argv []string) error {
 // StartGUIServer listens for forwarded argv until the returned stop is
 // called. It listens on the legacy pipe too; failing to claim that one (a
 // pre-rename GUI still running) is logged, not fatal.
-func StartGUIServer(handler func(argv []string)) (func(), error) {
+func StartGUIServer(handler func(argv []string) bool) (func(), error) {
 	// Owner + SYSTEM only: with the default descriptor any local user
 	// could connect and feed the GUI arbitrary argv (account switches
 	// included). A second launch by the same user, elevated or not,
@@ -60,8 +60,15 @@ func StartGUIServer(handler func(argv []string)) (func(), error) {
 	if _, err := loadOrCreateSecret(); err != nil {
 		return nil, fmt.Errorf("ipc secret: %w", err)
 	}
+	// Grant the user SID explicitly, not OW (owner): an elevated GUI's
+	// pipe is owned by Administrators, and an unelevated second launch
+	// by the same user is not the owner and could not forward at all.
+	descriptor := "D:P(A;;GA;;;OW)(A;;GA;;;SY)"
+	if u, err := user.Current(); err == nil && u.Uid != "" {
+		descriptor = "D:P(A;;GA;;;SY)(A;;GA;;;" + u.Uid + ")"
+	}
 	cfg := &winio.PipeConfig{
-		SecurityDescriptor: "D:P(A;;GA;;;OW)(A;;GA;;;SY)",
+		SecurityDescriptor: descriptor,
 		InputBufferSize:    maxMessageBytes,
 		OutputBufferSize:   maxMessageBytes,
 	}
@@ -85,22 +92,7 @@ func StartGUIServer(handler func(argv []string)) (func(), error) {
 	for _, listener := range listeners {
 		go func(l net.Listener) {
 			defer crashlog.Capture()
-			for {
-				c, err := l.Accept()
-				if err != nil {
-					if isClosedPipeErr(err) {
-						return
-					}
-					select {
-					case <-stopCh:
-						return
-					default:
-					}
-					log.Printf("ipc accept: %v", err)
-					continue
-				}
-				go handleConn(c, handler)
-			}
+			serveListener(l, handler, stopCh, isClosedPipeErr)
 		}(listener)
 	}
 	stop := func() {
@@ -115,19 +107,6 @@ func StartGUIServer(handler func(argv []string)) (func(), error) {
 		}
 	}
 	return stop, nil
-}
-
-func handleConn(conn net.Conn, handler func(argv []string)) {
-	defer crashlog.Capture()
-	defer conn.Close()
-	argv, err := readEnvelope(conn)
-	if err != nil {
-		log.Printf("ipc read: %v", err)
-		return
-	}
-	if handler != nil {
-		handler(argv)
-	}
 }
 
 func isClosedPipeErr(err error) bool {

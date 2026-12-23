@@ -92,13 +92,14 @@ func TestHandshakeRoundTripAndSecretPerms(t *testing.T) {
 	}
 	client, server := net.Pipe()
 	done := make(chan error, 1)
-	go func() {
-		argv, err := readEnvelope(server)
-		if err == nil && (len(argv) != 1 || argv[0] != "-tray") {
-			err = errBadArgv(argv)
+	go handleConn(server, func(argv []string) bool {
+		if len(argv) != 1 || argv[0] != "-tray" {
+			done <- errBadArgv(argv)
+			return false
 		}
-		done <- err
-	}()
+		done <- nil
+		return true
+	}, newRateLimiter())
 	if err := writeEnvelope(client, []string{"-tray"}); err != nil {
 		t.Fatal(err)
 	}
