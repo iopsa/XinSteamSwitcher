@@ -17,9 +17,15 @@ import (
 	"XinSteamSwitcher/internal/winutil"
 )
 
+// steamKillNames are the client processes a switch closes, gracefully
+// first and by force if they linger. The Steam Client Service is
+// deliberately not one of them: stopping it needs administrator rights,
+// it does not own loginusers.vdf, and leaving it running is how Steam's
+// own account switching works. Listing it made every unelevated switch
+// fail with "stop service Steam Client Service: Access is denied" after
+// Steam had already begun shutting down.
 var steamKillNames = []string{
 	"steam.exe",
-	"SERVICE:Steam Client Service",
 	"steamwebhelper.exe",
 	"GameOverlayUI.exe",
 }
@@ -142,6 +148,14 @@ func SwapToAccount(steamID64 string, personaState int, extraLaunchArgs []string)
 		return fmt.Errorf("close Steam before switching: %w", closeErr)
 	}
 	attempt.Note(map[string]any{"steam_process_observed_after_close": steamIsRunning()})
+	if steamIsRunning() {
+		// KillByName already confirms every target image exited; this is
+		// the last guard before loginusers.vdf changes hands, in case
+		// Steam relaunched itself during the close. Writing under a
+		// live Steam would be undone on its exit.
+		platform.EmitActionBarStatusI18nPlatform("Status_ClosingPlatformFailed", "Steam")
+		return fmt.Errorf("close Steam before switching: steam.exe is still running")
+	}
 
 	attempt.Next("update_login")
 	platform.EmitActionBarStatusI18n("Status_ActionBar_UpdatingSteamLogin")

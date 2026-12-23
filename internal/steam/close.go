@@ -6,9 +6,10 @@ import (
 	"XinSteamSwitcher/internal/winutil"
 )
 
-// CloseSteam ends Steam the way switching accounts does, which means the client
-// service and the helper processes as well: leaving those behind is what makes
-// a half-closed Steam reappear with the previous account.
+// CloseSteam ends Steam the way switching accounts does: the client and
+// its helper processes, gracefully first and by force if they linger. The
+// Steam Client Service is left running - stopping it needs administrator
+// rights and is not required to close or switch the client.
 func (s *SteamService) CloseSteam() error {
 	if err := s.gateThenLock(); err != nil {
 		return err

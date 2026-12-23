@@ -49,13 +49,11 @@ func CanKillProcesses(names []string, method ClosingMethod) (blocker string, ok 
 			if m == ClosingTaskKill {
 				continue
 			}
-			// Steam Client Service: stopping via SCM often isn't required to switch Steam accounts;
-			// legacy C# skipped admin for this when using TaskKill semantics. Do not force elevation
-			// for the proactive check or swap preflight (KillByName still tries SCM then falls back).
-			svcTail := strings.TrimSpace(raw[len(servicePrefix):])
-			if strings.EqualFold(svcTail, "Steam Client Service") {
-				continue
-			}
+			// Stopping a service through the SCM needs elevation. Say so
+			// here, before anything is closed, instead of letting the
+			// kill fail with Access Denied halfway through a switch.
+			// (Steam switching lists no service target at all: the Steam
+			// Client Service is left running on purpose.)
 			return raw, false
 		}
 		base := filepath.Base(raw)

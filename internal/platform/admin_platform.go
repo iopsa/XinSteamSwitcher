@@ -8,10 +8,10 @@ import (
 	"XinSteamSwitcher/internal/winutil"
 )
 
-// Must match steam.steamKillNames.
+// Must match steam.steamKillNames. No Steam Client Service entry:
+// switching accounts must not require administrator rights to stop it.
 var steamKillNamesForAdmin = []string{
 	"steam.exe",
-	"SERVICE:Steam Client Service",
 	"steamwebhelper.exe",
 	"GameOverlayUI.exe",
 }
