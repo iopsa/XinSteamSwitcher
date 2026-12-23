@@ -105,12 +105,6 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .serverpicker-refresh.is-busy svg {
-    animation: none;
-  }
-}
-
 .serverpicker-table {
   display: flex;
   flex: 1 1 auto;
@@ -309,12 +303,6 @@
   border-top-color: transparent;
   animation: serverpicker-spin 0.7s linear infinite;
   vertical-align: -2px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .serverpicker-spinner {
-    animation-duration: 2.4s;
-  }
 }
 
 .serverpicker-empty {

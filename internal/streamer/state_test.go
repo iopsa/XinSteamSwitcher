@@ -107,9 +107,9 @@ func TestVirtualAdaptersAreNotSaltMaterial(t *testing.T) {
 		{"Ethernet", "d8:5e:d3:11:22:33", false},
 		{"Wi-Fi", "9c:b6:d0:aa:bb:cc", false},
 		{"VMware Network Adapter VMnet1", "00:50:56:c0:00:01", true},
-		{"Ethernet", "08:00:27:1a:2b:3c", true},   // VirtualBox OUI on an innocent name
+		{"Ethernet", "08:00:27:1a:2b:3c", true}, // VirtualBox OUI on an innocent name
 		{"vEthernet (Default Switch)", "00:15:5d:01:02:03", true},
-		{"Wi-Fi", "9e:b6:d0:aa:bb:cc", true},      // randomised: locally administered
+		{"Wi-Fi", "9e:b6:d0:aa:bb:cc", true}, // randomised: locally administered
 		{"Local Area Connection", "02:11:22:33:44:55", true},
 	}
 	for _, tc := range cases {

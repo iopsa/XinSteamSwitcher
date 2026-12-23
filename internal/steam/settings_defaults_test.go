@@ -73,9 +73,9 @@ func TestLoadSettingsHonoursExplicitFalseAndZero(t *testing.T) {
 		t.Fatal(err)
 	}
 	chosen := map[string]any{
-		"AutoStart":            false,
-		"Steam_ShowVAC":        false,
-		"TrayAccNumber":        0,
+		"AutoStart":     false,
+		"Steam_ShowVAC": false,
+		"TrayAccNumber": 0,
 	}
 	blob, err := json.Marshal(chosen)
 	if err != nil {

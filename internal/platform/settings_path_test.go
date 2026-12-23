@@ -50,7 +50,6 @@ func TestSaveSettings_customUserDataUsesExeRoot(t *testing.T) {
 	custom := filepath.Join(dir, "custom", UserDataDirName)
 	s := AppSettings{
 		Version:          1,
-		Language:         "en-US",
 		UserDataPath:     custom,
 		PlatformExePaths: map[string]string{},
 	}

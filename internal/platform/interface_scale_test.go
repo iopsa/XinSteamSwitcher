@@ -35,14 +35,14 @@ func TestInterfaceScaleSettingsCompatibility(t *testing.T) {
 
 func TestInterfaceScalePersistsBeforeApplying(t *testing.T) {
 	dir := testExeDirWithPortable(t)
-	if err := SaveAppSettings(dir, AppSettings{Language: "de-DE"}); err != nil {
+	if err := SaveAppSettings(dir, AppSettings{Version: 1}); err != nil {
 		t.Fatal(err)
 	}
 	calls := 0
 	SetInterfaceScaleHandler(func(scale float64) {
 		calls++
 		loaded, err := LoadAppSettings(dir)
-		if err != nil || loaded.InterfaceScale != scale || loaded.Language != "de-DE" {
+		if err != nil || loaded.InterfaceScale != scale {
 			t.Fatalf("scale applied before saving, or settings changed: %v %v", loaded, err)
 		}
 	})

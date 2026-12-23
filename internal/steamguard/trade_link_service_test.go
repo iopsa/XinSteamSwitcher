@@ -34,7 +34,6 @@ func (f *fakeTradeLinkClient) FetchCS2StorePage(context.Context, confirmationapi
 	panic("a trade link read must not fetch the store page")
 }
 
-
 func (f *fakeTradeLinkClient) List(context.Context, confirmationapi.Credentials) ([]confirmationapi.Confirmation, error) {
 	panic("a trade link read must not list confirmations")
 }

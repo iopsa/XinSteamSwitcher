@@ -15,7 +15,6 @@ var defaultOnFields = []struct {
 	set  func(*AppSettings, bool)
 }{
 	{"statsEnabled", func(s AppSettings) bool { return s.StatsEnabled }, func(s *AppSettings, v bool) { s.StatsEnabled = v }},
-	{"animationsEnabled", func(s AppSettings) bool { return s.AnimationsEnabled }, func(s *AppSettings, v bool) { s.AnimationsEnabled = v }},
 	{"controllerSupportEnabled", func(s AppSettings) bool { return s.ControllerSupportEnabled }, func(s *AppSettings, v bool) { s.ControllerSupportEnabled = v }},
 }
 
@@ -59,7 +58,6 @@ func TestSavingStillNormalisesShape(t *testing.T) {
 
 	s := defaultSettings()
 	s.Version = 0
-	s.Language = ""
 	s.AppBgAlignment = "nonsense"
 	if err := SaveAppSettings(dir, s); err != nil {
 		t.Fatal(err)
@@ -70,9 +68,6 @@ func TestSavingStillNormalisesShape(t *testing.T) {
 	}
 	if loaded.Version == 0 {
 		t.Error("Version left at 0")
-	}
-	if loaded.Language != "en-US" {
-		t.Errorf("Language = %q, want en-US", loaded.Language)
 	}
 	if loaded.AppBgAlignment == "nonsense" {
 		t.Error("AppBgAlignment kept a value outside its set")

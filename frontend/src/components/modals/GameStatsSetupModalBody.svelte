@@ -606,11 +606,6 @@
       transform: rotate(360deg);
     }
   }
-  @media (prefers-reduced-motion: reduce) {
-    .gamestats-spinner {
-      animation-duration: 2.4s;
-    }
-  }
   .gamestats-sub {
     margin: 0.5rem 0 0.15rem;
     font-size: 0.8rem;

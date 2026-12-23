@@ -15,12 +15,12 @@ import (
 // Administrator on Windows, and this page has to work before the user elevates.
 // It is what .NET's System.Net.NetworkInformation.Ping uses.
 var (
-	modiphlpapi          = windows.NewLazySystemDLL("iphlpapi.dll")
-	procIcmpCreateFile   = modiphlpapi.NewProc("IcmpCreateFile")
-	procIcmpCloseHandle  = modiphlpapi.NewProc("IcmpCloseHandle")
-	procIcmpSendEcho     = modiphlpapi.NewProc("IcmpSendEcho")
-	echoPayload          = []byte("XinSteamSwitcher server picker")
-	statusSuccess uint32 = 0
+	modiphlpapi                = windows.NewLazySystemDLL("iphlpapi.dll")
+	procIcmpCreateFile         = modiphlpapi.NewProc("IcmpCreateFile")
+	procIcmpCloseHandle        = modiphlpapi.NewProc("IcmpCloseHandle")
+	procIcmpSendEcho           = modiphlpapi.NewProc("IcmpSendEcho")
+	echoPayload                = []byte("XinSteamSwitcher server picker")
+	statusSuccess       uint32 = 0
 )
 
 // ipOptionInformation mirrors IP_OPTION_INFORMATION.

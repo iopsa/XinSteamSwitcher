@@ -42,16 +42,16 @@ var countryByPlace = map[string]country{
 	"poland":      {"pl", "Poland", RegionEurope},
 
 	// North America (Steam names US states, not the country)
-	"georgia":              {"us", "United States", RegionNorthAmerica},
-	"texas":                {"us", "United States", RegionNorthAmerica},
-	"virginia":             {"us", "United States", RegionNorthAmerica},
-	"california":           {"us", "United States", RegionNorthAmerica},
-	"illinois":             {"us", "United States", RegionNorthAmerica},
-	"washington":           {"us", "United States", RegionNorthAmerica},
-	"new york":             {"us", "United States", RegionNorthAmerica},
-	"united states":        {"us", "United States", RegionNorthAmerica},
-	"canada":               {"ca", "Canada", RegionNorthAmerica},
-	"mexico":               {"mx", "Mexico", RegionNorthAmerica},
+	"georgia":       {"us", "United States", RegionNorthAmerica},
+	"texas":         {"us", "United States", RegionNorthAmerica},
+	"virginia":      {"us", "United States", RegionNorthAmerica},
+	"california":    {"us", "United States", RegionNorthAmerica},
+	"illinois":      {"us", "United States", RegionNorthAmerica},
+	"washington":    {"us", "United States", RegionNorthAmerica},
+	"new york":      {"us", "United States", RegionNorthAmerica},
+	"united states": {"us", "United States", RegionNorthAmerica},
+	"canada":        {"ca", "Canada", RegionNorthAmerica},
+	"mexico":        {"mx", "Mexico", RegionNorthAmerica},
 
 	// South America
 	"argentina": {"ar", "Argentina", RegionSouthAmerica},

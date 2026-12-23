@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"runtime"
-	"strings"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -322,11 +321,7 @@ func overlayInstructionText() string {
 	if err != nil {
 		return i18n.T("", "en-US", "SteamGuard_QROverlay_Instruction", nil)
 	}
-	language := "en-US"
-	if settings, err := platform.LoadAppSettings(exeDir); err == nil && strings.TrimSpace(settings.Language) != "" {
-		language = settings.Language
-	}
-	return i18n.T(exeDir, language, "SteamGuard_QROverlay_Instruction", nil)
+	return i18n.T(exeDir, "en-US", "SteamGuard_QROverlay_Instruction", nil)
 }
 
 func monitorAtCursor() (Rect, error) {

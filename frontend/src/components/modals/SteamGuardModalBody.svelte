@@ -4159,10 +4159,6 @@
 		to { transform: rotate(360deg); }
 	}
 
-	@media (prefers-reduced-motion: reduce) {
-		.steam-guard__spinner { animation-duration: 2.4s; }
-	}
-
 	.steam-guard__qr-progress {
 		width: 100%;
 		height: 0.2rem;
@@ -4210,14 +4206,6 @@
 
     .steam-guard__actions--split {
       flex-wrap: wrap;
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-		.steam-guard__countdown,
-		.steam-guard__qr-progress::after {
-      transition: none;
-			animation: none;
     }
   }
 

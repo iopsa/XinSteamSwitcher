@@ -9,14 +9,14 @@ import (
 
 // StatsSwitcherRow is one platform block in the stats report (bindings / UI).
 type StatsSwitcherRow struct {
-	Platform            string `json:"platform"`
-	Accounts            int    `json:"accounts"`
-	Switches            int    `json:"switches"`
-	UniqueDays          int    `json:"uniqueDays"`
-	Tags                int    `json:"tags"`
-	TaggedAccounts      int    `json:"taggedAccounts"`
-	FirstActive         string `json:"firstActive"`
-	LastActive          string `json:"lastActive"`
+	Platform       string `json:"platform"`
+	Accounts       int    `json:"accounts"`
+	Switches       int    `json:"switches"`
+	UniqueDays     int    `json:"uniqueDays"`
+	Tags           int    `json:"tags"`
+	TaggedAccounts int    `json:"taggedAccounts"`
+	FirstActive    string `json:"firstActive"`
+	LastActive     string `json:"lastActive"`
 }
 
 // StatsPageRow is one page-visit aggregate in the stats report.
@@ -53,14 +53,14 @@ func assembleStatsReport(data stats.ReportData) StatsReport {
 	sw := make([]StatsSwitcherRow, 0, len(data.Switchers))
 	for _, r := range data.Switchers {
 		sw = append(sw, StatsSwitcherRow{
-			Platform:            r.Platform,
-			Accounts:            r.Accounts,
-			Switches:            r.Switches,
-			UniqueDays:          r.UniqueDays,
-			Tags:                r.Tags,
-			TaggedAccounts:      r.TaggedAccounts,
-			FirstActive:         formatStatsDateTime(r.FirstActive),
-			LastActive:          formatStatsDateTime(r.LastActive),
+			Platform:       r.Platform,
+			Accounts:       r.Accounts,
+			Switches:       r.Switches,
+			UniqueDays:     r.UniqueDays,
+			Tags:           r.Tags,
+			TaggedAccounts: r.TaggedAccounts,
+			FirstActive:    formatStatsDateTime(r.FirstActive),
+			LastActive:     formatStatsDateTime(r.LastActive),
 		})
 	}
 	pg := make([]StatsPageRow, 0, len(data.Pages))

@@ -1,8 +1,6 @@
 import { fade, fly, scale } from "svelte/transition";
 import { cubicOut } from "svelte/easing";
 import type { TransitionConfig } from "svelte/transition";
-import { get } from "svelte/store";
-import { animationsEnabled } from "../stores/animationSettings";
 
 export const DUR = {
   /** Feedback that must not read as a delay — scrims, hover-scale swaps. */
@@ -16,23 +14,8 @@ export const EASE = {
   default: cubicOut,
 } as const;
 
-/**
- * Matched once: the list stays live, so a change to the OS setting is picked up
- * without a reload. Undefined where matchMedia is not implemented (tests).
- */
-const reducedMotionQuery =
-  typeof window !== "undefined" && typeof window.matchMedia === "function"
-    ? window.matchMedia("(prefers-reduced-motion: reduce)")
-    : null;
-
-/**
- * The OS preference counts as well as the app setting. Neutralising the CSS is
- * not enough on its own - Svelte holds a leaving element for the length of the
- * duration it was handed, so only answering false here removes it immediately.
- */
 export function motionEnabled(): boolean {
-  if (reducedMotionQuery?.matches) return false;
-  return get(animationsEnabled);
+  return true;
 }
 
 function noOpTransition(): TransitionConfig {

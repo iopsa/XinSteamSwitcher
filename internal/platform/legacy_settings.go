@@ -15,7 +15,7 @@ const legacyWindowSettingsFileName = "WindowSettings.json"
 // preferences carry over; its platform lists named platforms this build no
 // longer supports, and settings normalization forces Steam-only anyway.
 type legacyWindowSettings struct {
-	CollectStats        *bool `json:"CollectStats"`
+	CollectStats *bool `json:"CollectStats"`
 }
 
 func migrateLegacyWindowSettings(exeDir string) (AppSettings, string, bool, error) {

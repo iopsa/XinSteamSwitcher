@@ -24,13 +24,13 @@ type PageStat struct {
 }
 
 type SwitcherStat struct {
-	Accounts            int       `json:"Accounts"`
-	Switches            int       `json:"Switches"`
-	UniqueDays          int       `json:"UniqueDays"`
-	Tags                int       `json:"Tags"`
-	TaggedAccounts      int       `json:"TaggedAccounts"`
-	FirstActive         time.Time `json:"FirstActive"`
-	LastActive          time.Time `json:"LastActive"`
+	Accounts       int       `json:"Accounts"`
+	Switches       int       `json:"Switches"`
+	UniqueDays     int       `json:"UniqueDays"`
+	Tags           int       `json:"Tags"`
+	TaggedAccounts int       `json:"TaggedAccounts"`
+	FirstActive    time.Time `json:"FirstActive"`
+	LastActive     time.Time `json:"LastActive"`
 }
 
 type AppStats struct {

@@ -12,16 +12,6 @@ import (
 	"XinSteamSwitcher/internal/winutil"
 )
 
-func (p *PlatformService) SetLanguage(code string) error {
-	return p.withSettingsWrite(func(s *AppSettings) error {
-		s.Language = strings.TrimSpace(code)
-		if s.Language == "" {
-			s.Language = "en-US"
-		}
-		return nil
-	})
-}
-
 func (p *PlatformService) SetTheme(themeID string) error {
 	return p.withSettingsWrite(func(s *AppSettings) error {
 		nextTheme := sanitizeThemeID(themeID)
@@ -194,13 +184,6 @@ func (p *PlatformService) SetHideFromScreenshots(enabled bool) error {
 	}
 	screenprivacy.SetEnabled(enabled)
 	return nil
-}
-
-func (p *PlatformService) SetAnimationsEnabled(enabled bool) error {
-	return p.withSettingsWrite(func(s *AppSettings) error {
-		s.AnimationsEnabled = enabled
-		return nil
-	})
 }
 
 func (p *PlatformService) SetDesktopHomeShortcut(create bool) error {

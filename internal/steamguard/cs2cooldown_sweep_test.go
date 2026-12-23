@@ -118,7 +118,6 @@ func (f *fakeCooldownClient) FetchCS2StorePage(context.Context, confirmationapi.
 	panic("sweep must not fetch the store page unless Prime collection is enabled")
 }
 
-
 func (f *fakeCooldownClient) FetchTradeOfferPrivacyPage(context.Context, confirmationapi.Credentials) ([]byte, error) {
 	panic("cooldown sweep must not fetch the trade offer privacy page")
 }

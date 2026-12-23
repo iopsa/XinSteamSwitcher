@@ -8,9 +8,7 @@
   import { initStreamerMode } from "./stores/streamerMode";
   import { initScreenCovered } from "./stores/screenCovered";
   import { DUR, EASE, motionEnabled } from "./lib/animation";
-  import { applyAnimationClass } from "./lib/animationClass";
   import { installInputModalityTracking } from "./lib/inputModality";
-  import { animationsEnabled, loadAnimationsEnabled } from "./stores/animationSettings";
   import TitleBar from './components/TitleBar.svelte'
   import AppModal from './components/AppModal.svelte'
   import Toast from './components/Toast.svelte'
@@ -345,7 +343,6 @@
 
   onMount(() => {
     void loadSecurityStatus();
-    void loadAnimationsEnabled();
     // Resolves after the first paint; the html class it sets is what censors the
     // account lists, so hydrate it before any of them can mount.
     let offStreamerMode: (() => void) | undefined;
@@ -366,11 +363,6 @@
 	    const offSteamGuard = installSteamGuardBridge();
     const offSvgBridge = registerSvgRenderBridge();
     const offInputModality = installInputModalityTracking();
-    let cleanupAnimationsClass = () => {};
-    const offAnimationsClass = animationsEnabled.subscribe((enabled) => {
-      cleanupAnimationsClass();
-      cleanupAnimationsClass = applyAnimationClass(enabled);
-    });
     const controllerInput = createControllerInputController();
     const offControllerSupport = controllerSupportEnabled.subscribe((enabled) => {
       controllerInput.setEnabled(enabled);
@@ -448,15 +440,13 @@
       offStreamerMode?.();
       offSvgBridge?.();
       offInputModality();
-      offAnimationsClass();
-      cleanupAnimationsClass();
       offControllerSupport();
       controllerInput.destroy();
     };
   });
 </script>
 
-<div class="container" class:busyCursor={$platformActionBusy.busy} class:animations-disabled={!$animationsEnabled}>
+<div class="container" class:busyCursor={$platformActionBusy.busy}>
   <FileDropOverlay />
   <UserDataMoveOverlay />
   <ContextMenu />

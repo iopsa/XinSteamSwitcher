@@ -3,7 +3,6 @@ package accountlist
 import (
 	"reflect"
 	"testing"
-
 )
 
 func TestOrderedIDsKeepsSavedOrderAndSortsMissing(t *testing.T) {

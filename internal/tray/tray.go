@@ -292,13 +292,8 @@ func (m *Manager) trayTranslator() func(string, map[string]string) string {
 			return i18n.T("", "en-US", key, vars)
 		}
 	}
-	settings, err := platform.LoadAppSettings(exeDir)
-	language := "en-US"
-	if err == nil && strings.TrimSpace(settings.Language) != "" {
-		language = settings.Language
-	}
 	return func(key string, vars map[string]string) string {
-		return i18n.T(exeDir, language, key, vars)
+		return i18n.T(exeDir, "en-US", key, vars)
 	}
 }
 

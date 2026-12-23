@@ -844,12 +844,4 @@
     }
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .steam-guard-settings,
-    .steam-guard-settings * {
-      scroll-behavior: auto;
-      transition-duration: 0.01ms !important;
-      animation-duration: 0.01ms !important;
-    }
-  }
 </style>

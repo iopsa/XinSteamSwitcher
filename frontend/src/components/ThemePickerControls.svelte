@@ -24,7 +24,6 @@
   const themes = listThemes();
   const showWindowsAccent = supportsWindowsThemeAccent();
 
-  let themeOpen = false;
   let accentOpen = false;
   let customAccentInput: HTMLInputElement | null = null;
 
@@ -50,7 +49,6 @@
     } catch (e) {
       showSaveError(e);
     } finally {
-      themeOpen = false;
       accentOpen = false;
     }
   }
@@ -109,51 +107,20 @@
 <div class="theme-control-group">
   <div class="rowDropdown">
     <span>{$t("Settings_CurrentStyle")}</span>
-    <div
-      class="dropdown"
-      class:show={themeOpen}
-      use:dropdownDismiss={themeOpen}
-      on:dismiss={() => (themeOpen = false)}
+    <button
+      type="button"
+      class="theme-slider"
+      class:is-light={$currentThemeId === "Light"}
+      role="switch"
+      aria-checked={$currentThemeId === "Light"}
+      aria-label={$t("Settings_CurrentStyle")}
+      title={currentThemeLabel}
+      on:click={() => void pickTheme($currentThemeId === "Light" ? "Dark" : "Light")}
     >
-      <button
-        type="button"
-        class="dropdown-toggle"
-        on:click={() => {
-          themeOpen = !themeOpen;
-          if (themeOpen) {
-            accentOpen = false;
-          }
-        }}
-      >
-        {currentThemeLabel}
-        <span class="caret" aria-hidden="true"></span>
-      </button>
-      {#if themeOpen}
-        <ul
-          class="custom-dropdown-menu dropdown-menu"
-          use:viewportDropdown
-          in:scaleFade={{ start: 0.96, duration: DUR.instant }}
-          out:scaleFade={{ start: 0.98, duration: DUR.instant }}
-        >
-          {#each themes as theme}
-            <li role="none">
-              <button
-                type="button"
-                class="dropdown-item theme-dropdown-item"
-                class:active={theme.id === $currentThemeId}
-                on:click={() => void pickTheme(theme.id)}
-              >
-                <span
-                  class="theme-accent-chip"
-                  style={`--accent-chip-color: ${theme.defaultAccentColor}`}
-                ></span>
-                <span>{theme.label}</span>
-              </button>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-    </div>
+      <svg class="theme-slider-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10Zm0-15 1 3h-2l1-3Zm0 20-1-3h2l-1 3ZM2 12l3-1v2l-3-1Zm20 0-3 1v-2l3 1ZM4.9 4.9l2.8 1.4-1.4 1.4L4.9 4.9Zm14.2 14.2-2.8-1.4 1.4-1.4 1.4 2.8ZM19.1 4.9l-1.4 2.8-1.4-1.4 2.8-1.4ZM4.9 19.1l1.4-2.8 1.4 1.4-2.8 1.4Z"/></svg>
+      <span class="theme-slider-knob" aria-hidden="true"></span>
+      <svg class="theme-slider-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.4 14.2A8.5 8.5 0 0 1 9.8 3.6a.6.6 0 0 0-.8-.8 10 10 0 1 0 12.2 12.2.6.6 0 0 0-.8-.8Z"/></svg>
+    </button>
   </div>
 
   {#if currentTheme && currentAccent}
@@ -168,12 +135,7 @@
         <button
           type="button"
           class="dropdown-toggle accent-toggle"
-          on:click={() => {
-            accentOpen = !accentOpen;
-            if (accentOpen) {
-              themeOpen = false;
-            }
-          }}
+          on:click={() => (accentOpen = !accentOpen)}
         >
           <span class="theme-accent-chip" style={`--accent-chip-color: ${currentAccent.color}`}></span>
           <span class="accent-toggle-label">
@@ -267,3 +229,39 @@
 
   <slot name="after-controls"></slot>
 </div>
+
+<style lang="scss">
+  .theme-slider {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 76px;
+    height: 38px;
+    padding: 0 9px;
+    border-radius: 999px;
+    border: 1px solid var(--border, rgba(128, 128, 128, 0.4));
+    background: var(--surface, rgba(128, 128, 128, 0.15));
+    cursor: pointer;
+  }
+  .theme-slider-icon {
+    width: 18px;
+    height: 18px;
+    fill: currentColor;
+    opacity: 0.85;
+    z-index: 1;
+  }
+  .theme-slider-knob {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: #fe771e;
+    transition: transform 0.2s ease;
+  }
+  .theme-slider.is-light .theme-slider-knob {
+    transform: translateX(38px);
+  }
+</style>

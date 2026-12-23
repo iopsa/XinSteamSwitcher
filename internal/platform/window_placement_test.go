@@ -28,7 +28,7 @@ func TestSaveWindowPlacementRoundTrip(t *testing.T) {
 func TestSaveWindowPlacementLeavesOtherSettingsAlone(t *testing.T) {
 	dir := testExeDirWithPortable(t)
 	svc := &PlatformService{}
-	if err := SaveAppSettings(dir, AppSettings{Version: 1, Language: "de-DE", ExitToTray: true}); err != nil {
+	if err := SaveAppSettings(dir, AppSettings{Version: 1, ExitToTray: true}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -40,7 +40,7 @@ func TestSaveWindowPlacementLeavesOtherSettingsAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.Language != "de-DE" || !loaded.ExitToTray {
+	if !loaded.ExitToTray {
 		t.Fatalf("unrelated settings changed: %+v", loaded)
 	}
 }

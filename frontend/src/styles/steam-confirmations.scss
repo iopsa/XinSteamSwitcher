@@ -742,11 +742,6 @@ button.confirmations-trade__item {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .confirmations-spinner,
-  .confirmations-refresh[aria-busy="true"] svg { animation: none; }
-}
-
 @media (forced-colors: active) {
   .confirmations-workspace,
   .confirmations-status,

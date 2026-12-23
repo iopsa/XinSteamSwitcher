@@ -15,8 +15,6 @@ const settingsFileName = settingsfile.FileName
 type AppSettings struct {
 	Version int `json:"version"`
 
-	Language string `json:"language"`
-
 	Theme string `json:"theme,omitempty"`
 
 	// Zero selects automatic handheld scaling; other values are window zoom factors.
@@ -24,9 +22,6 @@ type AppSettings struct {
 
 	ThemeAccentPreset string `json:"themeAccentPreset,omitempty"`
 	ThemeAccentCustom string `json:"themeAccentCustom,omitempty"`
-
-	// Stored without omitempty so false round-trips: omitted key plus normalize defaults would otherwise force true on load.
-	AnimationsEnabled bool `json:"animationsEnabled"`
 
 	// ControllerSupportEnabled controls app-wide gamepad polling.
 	// Stored without omitempty so false round-trips: omitted key plus normalize defaults would otherwise force true on load.
@@ -156,10 +151,8 @@ type AppBackgroundInfo struct {
 func defaultSettings() AppSettings {
 	return AppSettings{
 		Version:                  1,
-		Language:                 "en-US",
 		PlatformExePaths:         map[string]string{},
 		StatsEnabled:             true,
-		AnimationsEnabled:        true,
 		ControllerSupportEnabled: true,
 		CommandPaletteHotkey:     "Ctrl+K",
 		AppBgAlignment:           defaultBgAlignment,
@@ -168,7 +161,7 @@ func defaultSettings() AppSettings {
 }
 
 // normalizeAppSettingsShape enforces what has to hold of any settings value,
-// whatever produced it: a version and a language, a map rather than nil, values
+// whatever produced it: a version, a map rather than nil, values
 // inside the set their field allows, and the interlocks between related fields.
 // It applies no defaults, so it is safe to run on settings heading out to disk
 // as well as on ones read in.
@@ -178,9 +171,6 @@ func normalizeAppSettingsShape(s *AppSettings) {
 	}
 	if s.Version == 0 {
 		s.Version = 1
-	}
-	if s.Language == "" {
-		s.Language = "en-US"
 	}
 	if !validInterfaceScale(s.InterfaceScale) {
 		s.InterfaceScale = 0
@@ -237,9 +227,6 @@ func normalizeAppSettingsDefaults(s *AppSettings, raw map[string]json.RawMessage
 	}
 	if _, ok := raw["statsEnabled"]; !ok {
 		s.StatsEnabled = true
-	}
-	if _, ok := raw["animationsEnabled"]; !ok {
-		s.AnimationsEnabled = true
 	}
 	// A file from before the flag existed, with the option already on, is a user
 	// who has turned it on - which is what the flag records.

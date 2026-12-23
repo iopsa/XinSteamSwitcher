@@ -2,23 +2,23 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import localeKeys from "virtual:locale-keys";
-import deDE from "../Resources/de-DE.json";
+import enUS from "../Resources/en-US.json";
 import { buildKeyIndex, localeValues } from "../../vite-plugin-locale-values";
 import { zipMessages } from "./localeMessages";
 
 // The plugin has already turned this into a positional array; resolveJsonModule
 // still types it as the source object.
-const deDEValues = deDE as unknown as (string | null)[];
+const enUSValues = enUS as unknown as (string | null)[];
 
 describe("zipMessages", () => {
   it("reconstructs a real locale exactly as authored", () => {
     const source = JSON.parse(
       readFileSync(
-        fileURLToPath(new URL("../Resources/de-DE.json", import.meta.url)),
+        fileURLToPath(new URL("../Resources/en-US.json", import.meta.url)),
         "utf8",
       ),
     );
-    expect(zipMessages(localeKeys, deDEValues)).toEqual(source);
+    expect(zipMessages(localeKeys, enUSValues)).toEqual(source);
   });
 
   it("leaves a hole absent so the en-US merge supplies it", () => {
@@ -35,19 +35,18 @@ describe("zipMessages", () => {
 });
 
 describe("buildKeyIndex", () => {
-  it("indexes a key only a translated locale carries", () => {
+  it("indexes every key of the locale", () => {
     const keys = buildKeyIndex({
-      "en-US": { b: "B" },
-      "de-DE": { a: "A", b: "B" },
+      "en-US": { a: "A", b: "B" },
     });
     expect(keys).toEqual(["a", "b"]);
-    expect(zipMessages(keys, localeValues("de-DE", { a: "A", b: "B" }, keys))
+    expect(zipMessages(keys, localeValues("en-US", { a: "A", b: "B" }, keys))
       .a).toBe("A");
   });
 });
 
 describe("localeValues", () => {
   it("refuses to emit against an index missing one of its keys", () => {
-    expect(() => localeValues("de-DE", { a: "A", z: "Z" }, ["a"])).toThrow(/z/);
+    expect(() => localeValues("en-US", { a: "A", z: "Z" }, ["a"])).toThrow(/z/);
   });
 });

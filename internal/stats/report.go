@@ -8,14 +8,14 @@ import (
 
 // ReportSwitcherEntry is one platform row for the stats UI (excluding aggregate _Total).
 type ReportSwitcherEntry struct {
-	Platform            string
-	Accounts            int
-	Switches            int
-	UniqueDays          int
-	Tags                int
-	TaggedAccounts      int
-	FirstActive         time.Time
-	LastActive          time.Time
+	Platform       string
+	Accounts       int
+	Switches       int
+	UniqueDays     int
+	Tags           int
+	TaggedAccounts int
+	FirstActive    time.Time
+	LastActive     time.Time
 }
 
 // ReportPageEntry is one tracked route for the stats UI (excluding aggregate _Total).
@@ -55,14 +55,14 @@ func GetReportData() (ReportData, error) {
 			continue
 		}
 		sw = append(sw, ReportSwitcherEntry{
-			Platform:            k,
-			Accounts:            v.Accounts,
-			Switches:            v.Switches,
-			UniqueDays:          v.UniqueDays,
-			Tags:                v.Tags,
-			TaggedAccounts:      v.TaggedAccounts,
-			FirstActive:         v.FirstActive,
-			LastActive:          v.LastActive,
+			Platform:       k,
+			Accounts:       v.Accounts,
+			Switches:       v.Switches,
+			UniqueDays:     v.UniqueDays,
+			Tags:           v.Tags,
+			TaggedAccounts: v.TaggedAccounts,
+			FirstActive:    v.FirstActive,
+			LastActive:     v.LastActive,
 		})
 	}
 	sort.Slice(sw, func(i, j int) bool {

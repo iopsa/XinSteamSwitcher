@@ -4,18 +4,6 @@ import (
 	"XinSteamSwitcher/internal/winutil"
 )
 
-func (p *PlatformService) GetLanguage() (string, error) {
-	var lang string
-	err := p.withSettingsRead(func(s *AppSettings) error {
-		lang = s.Language
-		if lang == "" {
-			lang = "en-US"
-		}
-		return nil
-	})
-	return lang, err
-}
-
 func (p *PlatformService) GetTheme() (string, error) {
 	var val string
 	err := p.withSettingsRead(func(s *AppSettings) error {
@@ -154,18 +142,6 @@ func (p *PlatformService) GetHideFromScreenshots() (bool, error) {
 		return nil
 	})
 	return val, err
-}
-
-func (p *PlatformService) GetAnimationsEnabled() (bool, error) {
-	var val bool
-	err := p.withSettingsRead(func(s *AppSettings) error {
-		val = s.AnimationsEnabled
-		return nil
-	})
-	if err != nil {
-		return true, err
-	}
-	return val, nil
 }
 
 func (p *PlatformService) GetDesktopHomeShortcutExists() (bool, error) {

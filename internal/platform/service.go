@@ -21,7 +21,6 @@ type PlatformStartup struct {
 	PlatformsFileMissing  bool                            `json:"platformsFileMissing"`
 	PlatformAccountCounts map[string]int                  `json:"platformAccountCounts"`
 	PlatformTagCounts     map[string]PlatformTagCountInfo `json:"platformTagCounts"`
-	Language              string                          `json:"language"`
 	Theme                 string                          `json:"theme,omitempty"`
 	CliNavigateHint       string                          `json:"cliNavigateHint,omitempty"`
 
@@ -35,7 +34,6 @@ type PlatformStartup struct {
 	StreamerMode             bool   `json:"streamerMode"`
 	AutoStreamerMode         bool   `json:"autoStreamerMode"`
 	HideFromScreenshots      bool   `json:"hideFromScreenshots"`
-	AnimationsEnabled        bool   `json:"animationsEnabled"`
 	ControllerSupportEnabled bool   `json:"controllerSupportEnabled"`
 	StatsEnabled             bool   `json:"statsEnabled"`
 	CommandPaletteHotkey     string `json:"commandPaletteHotkey"`
@@ -114,7 +112,6 @@ func (p *PlatformService) startupSnapshot(withCounts bool) (PlatformStartup, err
 	if err != nil {
 		if os.IsNotExist(err) {
 			return PlatformStartup{
-				Language:                 settings.Language,
 				Theme:                    sanitizeThemeID(settings.Theme),
 				PlatformsFileMissing:     true,
 				PlatformAccountCounts:    map[string]int{},
@@ -130,7 +127,6 @@ func (p *PlatformService) startupSnapshot(withCounts bool) (PlatformStartup, err
 				StreamerMode:             settings.StreamerMode,
 				AutoStreamerMode:         settings.AutoStreamerMode,
 				HideFromScreenshots:      settings.HideFromScreenshots,
-				AnimationsEnabled:        settings.AnimationsEnabled,
 				ControllerSupportEnabled: settings.ControllerSupportEnabled,
 				StatsEnabled:             settings.StatsEnabled,
 				CommandPaletteHotkey:     settings.CommandPaletteHotkey,
@@ -163,7 +159,6 @@ func (p *PlatformService) startupSnapshot(withCounts bool) (PlatformStartup, err
 		PlatformsFileMissing:     false,
 		PlatformAccountCounts:    accountCounts,
 		PlatformTagCounts:        tagCounts,
-		Language:                 settings.Language,
 		Theme:                    sanitizeThemeID(settings.Theme),
 		CliNavigateHint:          nav,
 		OfflineMode:              settings.OfflineMode,
@@ -176,7 +171,6 @@ func (p *PlatformService) startupSnapshot(withCounts bool) (PlatformStartup, err
 		StreamerMode:             settings.StreamerMode,
 		AutoStreamerMode:         settings.AutoStreamerMode,
 		HideFromScreenshots:      settings.HideFromScreenshots,
-		AnimationsEnabled:        settings.AnimationsEnabled,
 		ControllerSupportEnabled: settings.ControllerSupportEnabled,
 		StatsEnabled:             settings.StatsEnabled,
 		CommandPaletteHotkey:     settings.CommandPaletteHotkey,

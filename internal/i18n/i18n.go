@@ -16,22 +16,9 @@ var (
 // T returns a localized string from the existing frontend resource JSON files.
 // It is intentionally small for native Go surfaces such as the tray menu.
 func T(exeDir, language, key string, vars map[string]string) string {
-	language = strings.TrimSpace(language)
-	if language == "" {
-		language = "en-US"
-	}
-	messages := loadMessages(exeDir, language)
-	if language != "en-US" {
-		en := loadMessages(exeDir, "en-US")
-		merged := make(map[string]string, len(en)+len(messages))
-		for k, v := range en {
-			merged[k] = v
-		}
-		for k, v := range messages {
-			merged[k] = v
-		}
-		messages = merged
-	}
+	// English is the only UI language; the parameter is kept for callers.
+	_ = language
+	messages := loadMessages(exeDir, "en-US")
 	template := messages[key]
 	if template == "" {
 		template = key

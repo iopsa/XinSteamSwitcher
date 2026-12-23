@@ -17,7 +17,6 @@
     streamerState,
   } from "../stores/streamerMode";
   import { openConfirm, openPasswordSetupModal, openPrompt } from "../stores/modal";
-  import { animationsEnabled, loadAnimationsEnabled } from "../stores/animationSettings";
   import SettingsGroup from "./settings/SettingsGroup.svelte";
   import SettingsToggle from "./settings/SettingsToggle.svelte";
   import SettingsField from "./settings/SettingsField.svelte";
@@ -286,7 +285,6 @@
     streamerMode.value.set(settings.streamerMode);
     autoStreamerMode.value.set(settings.autoStreamerMode);
     hideFromScreenshots.value.set(settings.hideFromScreenshots);
-    animationsEnabled.set(settings.animationsEnabled);
     controllerSupport.value.set(applyControllerSupportEnabled(settings.controllerSupportEnabled));
     commandPaletteHotkey.set(normalizeCommandPaletteHotkey(settings.commandPaletteHotkey));
     currentVersion = settings.appVersion || "";
@@ -303,7 +301,6 @@
     if ($capabilities.screenCaptureExclusion) {
       void hideFromScreenshots.init();
     }
-    void loadAnimationsEnabled();
     void controllerSupport.init();
     void loadCommandPaletteHotkey();
     void PlatformService.GetAppVersion()
