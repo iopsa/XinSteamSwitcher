@@ -3,6 +3,33 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+  position: relative;
+}
+
+// Footer blur + fade: cards scrolling under the bottom edge blur and
+// dissolve into the background instead of ending on a hard line. The
+// action bar pill lives below this box in the layout, so it stays sharp
+// and untouched. Pointer events pass through, so the last row stays
+// clickable through the fade.
+.steam-acclist::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 150px;
+  pointer-events: none;
+  z-index: 5;
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    color-mix(in srgb, var(--xss-bg) 55%, transparent) 55%,
+    var(--xss-bg) 100%
+  );
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 70%);
+  mask-image: linear-gradient(to bottom, transparent 0%, black 70%);
 }
 
 // A plain stylesheet, not a Svelte <style> block, so `:global(...)` is not a
