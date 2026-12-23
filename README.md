@@ -99,7 +99,7 @@ wails3 task windows:build
 ```
 
 Experimental Linux and macOS builds can use Wails' pure-Go backend
-without Docker, a C compiler, or a macOS SDK:
+without a C compiler or a macOS SDK:
 
 ```sh
 wails3 task linux:build WAILS_PUREGO=1 ARCH=amd64
