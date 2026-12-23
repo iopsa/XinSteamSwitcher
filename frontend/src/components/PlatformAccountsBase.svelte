@@ -13,6 +13,7 @@
   import AccountTagBubbles from "./AccountTagBubbles.svelte";
   import AccountLiveSessionIndicator from "./AccountLiveSessionIndicator.svelte";
   import AccountListSkeleton from "./AccountListSkeleton.svelte";
+  import EmptyAccountsState from "./EmptyAccountsState.svelte";
   import SearchOverlay, { type SearchResultRow } from "./SearchOverlay.svelte";
   import { route, previousPage, appBarTitle } from "../stores/nav";
   import {
@@ -118,7 +119,7 @@
   let accountIds: string[] = [];
   $: accountMap = buildAccountMap(accounts, adapter);
   const searchHayCache: SearchHayCache = new Map();
-  let accountsLoading = false;
+  let accountsLoading = true;
   let loadError = "";
   let selectedId = "";
   let isActionBusyValue = false;
@@ -1025,6 +1026,11 @@
         {/if}
         {#if accountsLoading && displayIds.length === 0 && skeletonCount > 0}
           <AccountListSkeleton count={skeletonCount} />
+        {:else if !accountsLoading && accounts.length === 0 && !loadError}
+          <EmptyAccountsState
+            disabled={isActionBusy}
+            onAdd={() => void handlePlatformActionKind("addNew", getAccountActionsCtx())}
+          />
         {:else}
         <ReorderPointerGrid
           items={displayIds}
