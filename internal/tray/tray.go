@@ -46,12 +46,40 @@ type MainWindow interface {
 
 // Manager owns the Wails system tray and menu rebuilds.
 type Manager struct {
-	app     *application.App
-	win     MainWindow
+	app  *application.App
+	win  MainWindow
+	deps Deps
+
+	// mu guards systray: Start creates it on the main thread while the
+	// unlock hook, settings saves and the close hook reach RefreshMenu and
+	// closeWithoutTray from other goroutines. Only the pointer is guarded;
+	// menu rebuilds themselves are dispatched to the main thread.
+	mu      sync.Mutex
 	systray *application.SystemTray
-	deps    Deps
 
 	quitting atomic.Bool
+}
+
+func (m *Manager) currentSystray() *application.SystemTray {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.systray
+}
+
+func (m *Manager) setSystray(st *application.SystemTray) {
+	m.mu.Lock()
+	m.systray = st
+	m.mu.Unlock()
+}
+
+// takeSystray detaches the systray so a concurrent refresh cannot rebuild a
+// menu on one that is being destroyed.
+func (m *Manager) takeSystray() *application.SystemTray {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st := m.systray
+	m.systray = nil
+	return st
 }
 
 // NewManager constructs a tray manager (does not Run the tray yet).
@@ -103,9 +131,8 @@ func (m *Manager) RegisterCloseHook(win *application.WebviewWindow, released fun
 
 func (m *Manager) closeWithoutTray() {
 	m.SetQuitting(true)
-	if m.systray != nil {
-		m.systray.Destroy()
-		m.systray = nil
+	if st := m.takeSystray(); st != nil {
+		st.Destroy()
 	}
 	if m.deps.QuitAfterClose != nil {
 		// Async, so the close this hook is part of finishes first.
@@ -167,36 +194,41 @@ func (m *Manager) Start(iconPNG []byte) {
 	if m.app == nil {
 		return
 	}
-	m.systray = m.app.SystemTray.New()
+	st := m.app.SystemTray.New()
+	m.setSystray(st)
 	if len(iconPNG) > 0 {
-		m.systray.SetIcon(fitTrayIcon(iconPNG))
+		st.SetIcon(fitTrayIcon(iconPNG))
 	}
-	m.systray.SetLabel("XinSteamSwitcher")
+	st.SetLabel("XinSteamSwitcher")
 	m.rebuildMenuLocked()
 
-	m.systray.OnDoubleClick(func() {
+	st.OnDoubleClick(func() {
 		m.showHome()
 	})
 
 	m.app.OnShutdown(func() {
-		if m.systray != nil {
-			m.systray.Destroy()
+		if st := m.takeSystray(); st != nil {
+			st.Destroy()
 		}
 	})
 
-	m.systray.Run()
+	st.Run()
 }
 
 // RefreshMenu rebuilds the tray menu from disk (call after MRU updates).
 func (m *Manager) RefreshMenu() {
-	if m.systray == nil {
+	if m.currentSystray() == nil {
 		return
 	}
 	application.InvokeSync(m.rebuildMenuLocked)
 }
 
+// rebuildMenuLocked runs on the main thread (Start, or RefreshMenu's
+// InvokeSync). It captures the systray once so a close racing the rebuild
+// cannot swap the pointer under it.
 func (m *Manager) rebuildMenuLocked() {
-	if m.systray == nil {
+	systray := m.currentSystray()
+	if systray == nil {
 		return
 	}
 	menu := application.NewMenu()
@@ -210,7 +242,7 @@ func (m *Manager) rebuildMenuLocked() {
 			m.SetQuitting(true)
 			m.app.Quit()
 		})
-		m.systray.SetMenu(menu)
+		systray.SetMenu(menu)
 		return
 	}
 
@@ -269,7 +301,7 @@ func (m *Manager) rebuildMenuLocked() {
 		m.app.Quit()
 	})
 
-	m.systray.SetMenu(menu)
+	systray.SetMenu(menu)
 }
 
 // trayText keeps native tray menus readable when localization resources are

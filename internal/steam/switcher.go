@@ -83,7 +83,7 @@ func SwapToAccount(steamID64 string, personaState int, extraLaunchArgs []string)
 
 	if tr := strings.TrimSpace(steamID64); tr != "" && len(extraLaunchArgs) == 0 {
 		if users, readErr := ParseLoginUsers(LoginUsersPath(root)); readErr == nil {
-			if a := ActiveSessionSteamID64(users); a != "" && strings.EqualFold(strings.TrimSpace(a), tr) {
+			if shouldSkipMatchingAccount(ActiveSessionSteamID64(users), tr, steamIsRunning()) {
 				result = "skipped_matching_account_markers"
 				return nil
 			}
@@ -121,8 +121,13 @@ func SwapToAccount(steamID64 string, personaState int, extraLaunchArgs []string)
 	}
 	stopSteamLaunchWatch()
 	if closeErr := winutil.KillByNameWithOpts(steamKillNames, winutil.ClosingMethod(st.ClosingMethod), nativeQuitOpts(root)); closeErr != nil {
+		// A Steam that did not close still owns loginusers.vdf and will
+		// rewrite it on exit. Writing under it and launching a second
+		// instance reported success while the old account stayed active.
 		attempt.Warning("close_steam", closeErr)
 		steamLog().Warn("kill steam processes", slog.Any("err", closeErr))
+		platform.EmitActionBarStatusI18nPlatform("Status_ClosingPlatformFailed", "Steam")
+		return fmt.Errorf("close Steam before switching: %w", closeErr)
 	}
 	attempt.Note(map[string]any{"steam_process_observed_after_close": steamIsRunning()})
 
@@ -182,6 +187,17 @@ func SwapToAccount(steamID64 string, personaState int, extraLaunchArgs []string)
 	result = "launch_requested_login_unverified"
 	tray.MaybeHideMainWindow()
 	return nil
+}
+
+// shouldSkipMatchingAccount reports whether a switch to the already-active
+// account is a no-op. It is only one while Steam is running: with Steam
+// closed, clicking the active account is a retry that must launch it, and
+// returning success without launching was a false success.
+func shouldSkipMatchingAccount(activeID64, targetID64 string, steamRunning bool) bool {
+	activeID64 = strings.TrimSpace(activeID64)
+	targetID64 = strings.TrimSpace(targetID64)
+	return steamRunning && activeID64 != "" && targetID64 != "" &&
+		strings.EqualFold(activeID64, targetID64)
 }
 
 func LaunchSteamOnly(extraLaunchArgs []string) error {

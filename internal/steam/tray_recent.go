@@ -52,6 +52,10 @@ func RecordTrayRecentAfterSwap(steamID64 string) {
 }
 
 func SyncTrayKnownAccounts() {
+	// The menu rebuild is unconditional: after an app unlock the tray still
+	// shows the locked menu until something refreshes it, and a settings
+	// read failure must not leave it that way.
+	defer tray.RefreshMenuIfSet()
 	st, err := LoadSettings()
 	if err != nil {
 		return
@@ -60,7 +64,6 @@ func SyncTrayKnownAccounts() {
 	// menu rebuild must not wait for the Steam folder to resolve, a swap, or
 	// a restart.
 	_ = tray.PruneToMax(PlatformKey, st.TrayAccNumber)
-	defer tray.RefreshMenuIfSet()
 	if st.TrayAccNumber <= 0 {
 		return
 	}
