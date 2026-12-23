@@ -187,7 +187,11 @@ func RequireUnlocked() error {
 
 func AppLocked() bool {
 	locked, _, err := defaultManager.lockState()
-	return err == nil && locked
+	// Fail closed: a corrupt/unreadable security file must not read as
+	// "unlocked" to the UI gates that consult this (tray sync, counts,
+	// refresh). No security file at all is not an error and stays
+	// unlocked, as before.
+	return err != nil || locked
 }
 
 func SavedAccountDataEncrypted() bool {

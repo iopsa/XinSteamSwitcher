@@ -73,12 +73,24 @@ func SetStartupTrayTask(exePath string, enabled bool) error {
 	}
 	taskName := startupTrayTaskName(name)
 	legacyName := legacyStartupTaskFolder + strings.TrimPrefix(taskName, startupTaskFolder)
-	if err := deleteStartupTask(legacyName); err != nil {
-		// Unelevated runs cannot delete it; the next elevated start retries.
-		_ = err
+	// Legacy task: delete only when it still points at a legacy/renamed
+	// exe, not when another program reused the folder/name.
+	if cmd, ok := registeredStartupTrayTaskCommand(legacyName); !ok ||
+		commandOwnedByExeNames(cmd, "TcNo-Acc-Switcher.exe", "XinSteamSwitcher.exe") {
+		if err := deleteStartupTask(legacyName); err != nil {
+			// Unelevated runs cannot delete it; the next elevated start retries.
+			_ = err
+		}
 	}
 
 	if !enabled {
+		// The task name is per-account, shared by every copy: turning
+		// autostart off in this copy must not delete the task another
+		// copy registered for itself.
+		if cmd, ok := registeredStartupTrayTaskCommand(taskName); ok &&
+			!commandOwnedByExe(cmd, exePath) {
+			return nil
+		}
 		return deleteStartupTask(taskName)
 	}
 

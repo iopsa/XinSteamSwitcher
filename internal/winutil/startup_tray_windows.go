@@ -31,11 +31,43 @@ func RunAtStartupTrayCommand(exePath string) string {
 	return fmt.Sprintf(`"%s" `+RunCommandTrayArgs, exePath)
 }
 
+// clearRunEntryIfOwned deletes a Run value only when its command is
+// owned per the given check: syncing this copy's autostart-off must not
+// delete the entry another copy registered for itself.
+func clearRunEntryIfOwned(encoded string, owned func(string) bool) error {
+	v, _, err := RegistryRead(encoded)
+	if err != nil {
+		if RegistryDeleteIsNotExist(err) {
+			return nil
+		}
+		return nil // unreadable: leave it rather than guess
+	}
+	cmd, _ := v.(string)
+	if !owned(cmd) {
+		return nil
+	}
+	return RegistryWrite(encoded, "")
+}
+
+// ClearLegacyRunEntries removes pre-rename Run values that still point
+// at a legacy (or renamed) exe. A value some other program claimed is
+// left alone.
+func ClearLegacyRunEntries() {
+	for _, name := range []string{LegacyRunValueNameStartupTray, "co.tcno.acc-switcher"} {
+		_ = clearRunEntryIfOwned(`HKCU\Software\Microsoft\Windows\CurrentVersion\Run:`+name,
+			func(cmd string) bool {
+				return commandOwnedByExeNames(cmd, "TcNo-Acc-Switcher.exe", "XinSteamSwitcher.exe")
+			})
+	}
+}
+
 // SetRunAtStartupTray registers or removes the current-user Run entry for tray startup.
 func SetRunAtStartupTray(exePath string, enabled bool) error {
-	_ = RegistryWrite(legacyRunKeyStartupTray, "")
+	ClearLegacyRunEntries()
 	if !enabled {
-		return RegistryWrite(runKeyStartupTray, "")
+		return clearRunEntryIfOwned(runKeyStartupTray, func(cmd string) bool {
+			return commandOwnedByExe(cmd, exePath)
+		})
 	}
 	cmd := RunAtStartupTrayCommand(exePath)
 	if cmd == "" {

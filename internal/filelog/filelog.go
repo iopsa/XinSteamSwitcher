@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"XinSteamSwitcher/internal/fsutil"
 )
 
 // DefaultMaxBytes caps one log file. One rotated generation is kept, so the
@@ -40,6 +42,9 @@ func Open(dir, name string, maxBytes int64) (*Writer, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("filelog: mkdir %s: %w", dir, err)
 	}
+	// An existing log folder keeps its ACL; 0o700 does nothing on
+	// Windows, where the log would inherit a shared folder's readers.
+	_ = fsutil.HardenPrivatePath(dir)
 	w := &Writer{path: filepath.Join(dir, name), maxBytes: maxBytes}
 	if err := w.open(); err != nil {
 		return nil, err
@@ -51,7 +56,9 @@ func (w *Writer) open() error {
 	f, err := os.OpenFile(w.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err == nil {
 		// Tighten a file created by an older, world-readable build.
+		// Chmod is a no-op for ACLs on Windows; harden the DACL too.
 		_ = f.Chmod(0o600)
+		_ = fsutil.HardenPrivatePath(w.path)
 	}
 	if err != nil {
 		return fmt.Errorf("filelog: open %s: %w", w.path, err)

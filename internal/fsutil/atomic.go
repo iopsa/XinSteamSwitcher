@@ -30,6 +30,11 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	}
 	tmpPath := f.Name()
 	cleanup := func() { _ = os.Remove(tmpPath) }
+	if perm&0o077 == 0 {
+		// Restrict before contents land: the temp file inherits the
+		// folder ACL, which may be shared.
+		_ = HardenPrivatePath(tmpPath)
+	}
 	if _, err := f.Write(data); err != nil {
 		_ = f.Close()
 		cleanup()

@@ -611,15 +611,15 @@ func syncProtocolRegistration() {
 		log.Printf("protocol sync: load settings: %v", err)
 		return
 	}
-	if !s.ProtocolEnabled {
-		if err := winutil.UnregisterProtocol(); err != nil {
-			log.Printf("protocol sync: unregister: %v", err)
-		}
-		return
-	}
 	self, err := os.Executable()
 	if err != nil {
 		log.Printf("protocol sync: executable: %v", err)
+		return
+	}
+	if !s.ProtocolEnabled {
+		if err := winutil.UnregisterProtocol(filepath.Clean(self)); err != nil {
+			log.Printf("protocol sync: unregister: %v", err)
+		}
 		return
 	}
 	if err := winutil.RegisterProtocol(filepath.Clean(self)); err != nil {

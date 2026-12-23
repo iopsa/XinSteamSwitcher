@@ -81,6 +81,13 @@ func (s *SteamService) AdvancedClearingItems() ([]AdvancedClearingItem, error) {
 	return items, nil
 }
 
+// advancedClearingNeedsSteamStopped reports whether an action must not
+// run while Steam is up. Every action except closing Steam itself -
+// registry edits included, since Steam rewrites those values on exit.
+func advancedClearingNeedsSteamStopped(action string) bool {
+	return action != acCloseSteam
+}
+
 // RunAdvancedClearingAction performs one advanced-clearing step and returns log lines.
 func (s *SteamService) RunAdvancedClearingAction(action string) (AdvancedClearResult, error) {
 	// Same lock as swap/forget: clearing login files under a concurrent
@@ -99,20 +106,24 @@ func (s *SteamService) RunAdvancedClearingAction(action string) (AdvancedClearRe
 		return AdvancedClearResult{}, err
 	}
 	root = advancedClearingRoot(strings.TrimSpace(root))
-	if action != acCloseSteam && !strings.HasPrefix(action, "reg_") {
-		if root == "" {
-			return AdvancedClearResult{}, fmt.Errorf("steam install folder not found")
-		}
-		if info, err := os.Stat(root); err != nil || !info.IsDir() {
-			// A dead configured path used to report every folder
-			// "skipped, missing" and overall success.
-			return AdvancedClearResult{}, fmt.Errorf("steam install folder not found: %s", root)
-		}
+	if advancedClearingNeedsSteamStopped(action) {
+		// The Steam-running guard covers the registry actions too:
+		// Steam rewrites AutoLoginUser/RememberPassword and friends on
+		// exit, so clearing them under a running Steam reported success
+		// for work it then undid. Only the install-folder check is
+		// file-action specific; registry edits do not need the folder.
 		if steamIsRunning() {
-			// Steam owns these files while it runs and rewrites several
-			// on exit; deleting under it reported success for work it
-			// then undid. Close Steam is its own action, first.
 			return AdvancedClearResult{}, fmt.Errorf("close Steam before clearing its files")
+		}
+		if !strings.HasPrefix(action, "reg_") {
+			if root == "" {
+				return AdvancedClearResult{}, fmt.Errorf("steam install folder not found")
+			}
+			if info, err := os.Stat(root); err != nil || !info.IsDir() {
+				// A dead configured path used to report every folder
+				// "skipped, missing" and overall success.
+				return AdvancedClearResult{}, fmt.Errorf("steam install folder not found: %s", root)
+			}
 		}
 	}
 	failures := 0

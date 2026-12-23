@@ -79,7 +79,7 @@ func (p *PlatformService) SetProtocolEnabled(enabled bool) error {
 		if on {
 			return winutil.RegisterProtocol(self)
 		}
-		return winutil.UnregisterProtocol()
+		return winutil.UnregisterProtocol(self)
 	}
 	if err := apply(enabled); err != nil {
 		return err

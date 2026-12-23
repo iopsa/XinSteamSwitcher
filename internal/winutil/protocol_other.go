@@ -6,4 +6,4 @@ package winutil
 func RegisterProtocol(exePath string) error { return nil }
 
 // UnregisterProtocol is a no-op outside Windows.
-func UnregisterProtocol() error { return nil }
+func UnregisterProtocol(exePath string) error { return nil }

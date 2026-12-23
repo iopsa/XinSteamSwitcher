@@ -53,6 +53,14 @@ type AppSettings struct {
 	// etc.) when true. It does not stop the Steam client itself.
 	OfflineMode bool `json:"offlineMode,omitempty"`
 
+	// InstallerOfflineMarker records the token of the installer's
+	// OfflineMode marker already applied for this user. The marker lives
+	// in ProgramData (the installer runs elevated, possibly as a
+	// different admin account, so a per-user marker landed in the wrong
+	// profile) and the app may be unable to delete it there; the token
+	// is what stops it re-applying on every launch.
+	InstallerOfflineMarker string `json:"installerOfflineMarker,omitempty"`
+
 	// ExitToTray keeps the app running when the main window is closed; the window is hidden instead.
 	ExitToTray bool `json:"exitToTray,omitempty"`
 
@@ -336,7 +344,9 @@ func loadSettingsFromDiskAt(exeDir string) (AppSettings, string, error) {
 	path, found := settingsfile.Discover(exeDir)
 	if !found {
 		if migrated, migratedPath, ok, err := migrateLegacyWindowSettings(exeDir); err != nil {
-			return AppSettings{}, "", err
+			// A corrupt or unwritable legacy file must not block
+			// startup; it only ever seeded the stats toggle.
+			log.Printf("legacy window settings migration failed, continuing with defaults: %v", err)
 		} else if ok {
 			return migrated, migratedPath, nil
 		}
@@ -347,7 +357,12 @@ func loadSettingsFromDiskAt(exeDir string) (AppSettings, string, error) {
 		if os.IsNotExist(err) {
 			return defaultSettings(), "", nil
 		}
-		return AppSettings{}, "", err
+		// An unreadable settings file (permissions, a folder the user
+		// cannot write) must not stop the app starting: run on defaults
+		// in memory and leave the file alone. Saving later will surface
+		// the real error where the user can act on it.
+		log.Printf("settings file %q could not be read, continuing with defaults: %v", path, err)
+		return defaultSettings(), path, nil
 	}
 	var raw map[string]json.RawMessage
 	var s AppSettings
@@ -359,13 +374,40 @@ func loadSettingsFromDiskAt(exeDir string) (AppSettings, string, error) {
 	}
 	normalizeAppSettingsDefaults(&s, raw)
 
+	if bootstrap, bErr := settingsfile.BootstrapDir(); bErr == nil &&
+		strings.EqualFold(filepath.Dir(path), filepath.Clean(bootstrap)) {
+		// Bootstrap settings are authoritative (see settingsfile.Discover):
+		// never migrate them onto, or replace them with, a stale file in a
+		// default folder just because resolution currently points there.
+		return s, path, nil
+	}
 	savePath, err := resolveSettingsSavePath(exeDir, s)
 	if err != nil {
-		return AppSettings{}, "", err
+		// The canonical location cannot be prepared (unwritable folder):
+		// the settings just parsed are still usable for this run.
+		log.Printf("settings save location unavailable, continuing with loaded settings: %v", err)
+		return s, path, nil
 	}
 	if savePath != path {
+		if _, err := os.Stat(savePath); err == nil {
+			// A settings file already sits at the canonical location.
+			// The discovered file is a stale leftover; copying it over
+			// the canonical one would roll back newer settings (and a
+			// custom user-data path) with no way back. Load the
+			// canonical file instead when it parses.
+			if canonical, cErr := readSettingsFile(savePath); cErr == nil {
+				return canonical, savePath, nil
+			} else {
+				log.Printf("settings at %q unusable (%v); keeping %q for this run", savePath, cErr, path)
+				return s, path, nil
+			}
+		}
 		if err := atomicWriteBytes(savePath, data, 0o600); err != nil {
-			return AppSettings{}, "", err
+			// Migration to the canonical location failed (read-only
+			// exe folder, full disk): keep running on the loaded
+			// settings instead of refusing to start.
+			log.Printf("settings migration %q -> %q failed, continuing: %v", path, savePath, err)
+			return s, path, nil
 		}
 		// A pre-rename settings file is a migration source: keep it. Other
 		// superseded locations keep the old cleanup behaviour.
@@ -375,6 +417,43 @@ func loadSettingsFromDiskAt(exeDir string) (AppSettings, string, error) {
 		path = savePath
 	}
 	return s, path, nil
+}
+
+// readSettingsFile parses one settings file without any migration or
+// recovery side effects.
+func readSettingsFile(path string) (AppSettings, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return AppSettings{}, err
+	}
+	var raw map[string]json.RawMessage
+	var s AppSettings
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return AppSettings{}, err
+	}
+	if err := json.Unmarshal(data, &s); err != nil {
+		return AppSettings{}, err
+	}
+	normalizeAppSettingsDefaults(&s, raw)
+	return s, nil
+}
+
+// loadSettingsReadOnly parses the discovered settings file with no
+// migration, quarantine, or save side effects.
+func loadSettingsReadOnly(exeDir string) (AppSettings, string) {
+	path, found := settingsfile.Discover(exeDir)
+	if !found {
+		return defaultSettings(), ""
+	}
+	s, err := readSettingsFile(path)
+	if err == nil {
+		return s, path
+	}
+	recovered := defaultSettings()
+	if data, rErr := os.ReadFile(path); rErr == nil {
+		recovered.UserDataPath = salvageUserDataPath(data)
+	}
+	return recovered, path
 }
 
 var corruptUserDataPathRe = regexp.MustCompile(`"userDataPath"\s*:\s*("(?:\\.|[^"\\])*")`)
@@ -401,11 +480,17 @@ func salvageUserDataPath(data []byte) string {
 // memory would lose the salvaged path again on the next launch, because
 // the quarantined file is no longer where Discover looks.
 func recoverCorruptSettings(exeDir, path string, data []byte, parseErr error) (AppSettings, string, error) {
-	if _, qErr := QuarantineCorruptSettingsFile(path); qErr != nil {
-		return AppSettings{}, "", fmt.Errorf("settings file %s is corrupt (%v) and could not be moved aside: %w", path, parseErr, qErr)
-	}
 	s := defaultSettings()
 	s.UserDataPath = salvageUserDataPath(data)
+	if _, qErr := QuarantineCorruptSettingsFile(path); qErr != nil {
+		// The corrupt file sits somewhere this process cannot write
+		// (read-only portable folder, another user's AppData). Refusing
+		// to start over it strands the user with no way in; run on the
+		// recovered defaults for this session and leave the file for
+		// manual repair. Nothing is persisted over it.
+		log.Printf("settings file %q is corrupt (%v) and could not be moved aside (%v); continuing with recovered defaults", path, parseErr, qErr)
+		return s, path, nil
+	}
 	savePath, err := resolveSettingsSavePath(exeDir, s)
 	if err != nil {
 		return s, "", nil
@@ -539,6 +624,9 @@ func saveSettingsAtomic(exeDir string, s AppSettings) error {
 }
 
 func saveSettingsAtomicLocked(exeDir string, s AppSettings) error {
+	if dataPathsReadOnly.Load() {
+		return fmt.Errorf("settings are read-only in this process (another instance is running)")
+	}
 	// Shape only: never the defaults pass, which would read every absent JSON key
 	// as a default-on setting and turn back on the ones the user switched off.
 	normalizeAppSettingsShape(&s)
@@ -588,6 +676,11 @@ func atomicWriteBytes(path string, data []byte, perm os.FileMode) error {
 	}
 	tmpPath := f.Name()
 	cleanup := func() { _ = os.Remove(tmpPath) }
+	if perm&0o077 == 0 {
+		// Restrict the temp file before the contents land; it inherits
+		// the folder ACL, which may be shared.
+		_ = hardenPrivatePath(tmpPath)
+	}
 	if _, err := f.Write(data); err != nil {
 		_ = f.Close()
 		cleanup()
@@ -633,6 +726,7 @@ var (
 // ResetPathSingletonsForTest resets all cached path singletons for the given exe dir.
 // Call once per test, before any flow operations. Do not use t.Parallel().
 func ResetPathSingletonsForTest(exeDir string) {
+	dataPathsReadOnly.Store(false)
 	exeDirVal = exeDir
 	exeDirErr = nil
 	exeDirOnce = sync.Once{}

@@ -198,15 +198,11 @@ FunctionEnd
 
 Function .onInit
   Call CheckAppNotRunning
-  ${IfNot} ${AtLeastWin10}
-    MessageBox MB_OK "This product requires Windows 10 or later."
-    Quit
-  ${EndIf}
-
-  ${IfNot} ${IsNativeAMD64}
-    MessageBox MB_OK "This product requires a 64-bit version of Windows."
-    Quit
-  ${EndIf}
+  ; Architecture/OS gate from wails_tools.nsh: it accepts exactly the
+  ; architectures a binary was packaged for (AMD64 and/or ARM64). The
+  ; hand-rolled IsNativeAMD64 check here rejected every ARM64 install,
+  ; including from an ARM64 installer.
+  !insertmacro wails.checkArchitecture
 FunctionEnd
 
 ;--------------------------------
@@ -371,18 +367,9 @@ FunctionEnd
 ;--------------------------------
 ;Installer Sections
 
-Section "Start Menu shortcuts" Shortcuts_StartMenu
-  SetShellVarContext all
-  CreateDirectory "$SMPROGRAMS\${SM_Folder}"
-  CreateShortcut "$SMPROGRAMS\${SM_Folder}\${LNK_NAME}" "$INSTDIR\${PRODUCT_EXECUTABLE}"
-  CreateShortcut "$SMPROGRAMS\${SM_Folder}\${UNINSTALL_LNK_NAME}" "$INSTDIR\${UNINSTALL_EXE}"
-SectionEnd
-
-Section "Desktop shortcut" Shortcuts_Desktop
-  SetShellVarContext all
-  CreateShortCut "$DESKTOP\${LNK_NAME}" "$INSTDIR\${PRODUCT_EXECUTABLE}"
-SectionEnd
-
+; Main files first: the shortcut sections used to run before it, so a
+; WebView2 abort left orphan shortcuts pointing at an exe that was
+; never installed.
 Section "Main files" InstSec
   SectionIn RO
   SetShellVarContext all
@@ -449,29 +436,42 @@ Section "Main files" InstSec
   ; active for users who never enabled it, and turning it off in the app
   ; was undone by every reinstall.
 
-  ; Preference markers are per-user: with SetShellVarContext all,
-  ; $AppData is C:\ProgramData, which the app does not read as user
-  ; data, so the Offline Mode checkbox used to write where nothing
-  ; looked. Write them for the current user; the app consumes and
-  ; removes them on first launch (it also still checks ProgramData for
-  ; markers older installers left there).
-  SetShellVarContext current
+  ; Preference marker goes to ProgramData (SetShellVarContext all is
+  ; still in effect, so $AppData is C:\ProgramData): the installer is
+  ; elevated and may be running as a different admin account than the
+  ; user who will run the app, so a per-user marker landed in the
+  ; admin's profile and the checkbox silently did nothing for the real
+  ; user. The marker carries a timestamp token; the app records the
+  ; token it applied, so a marker it cannot delete from ProgramData
+  ; does not re-apply on every launch.
   CreateDirectory "$AppData\${SM_Folder}"
   ; Legacy anonymous-stats markers from older installers: remove them.
   ; Statistics are local-only and are never sent anywhere.
   Delete "$AppData\${SM_Folder}\SendAnonymousStats.yes"
   Delete "$AppData\${SM_Folder}\SendAnonymousStats.no"
-
   Delete "$AppData\${SM_Folder}\OfflineMode.yes"
   Delete "$AppData\${SM_Folder}\OfflineMode.no"
   ; Only a checked box writes a marker. Writing OfflineMode.no for an
   ; unchecked box reset offline mode on every upgrade for users who had
   ; enabled it in the app.
   ${If} $CheckOfflineModeState <> 0
-    FileOpen $1 "$AppData\${SM_Folder}\OfflineMode.yes" w
-    FileClose $1
+    ${GetTime} "" "L" $0 $1 $2 $3 $4 $5 $6
+    FileOpen $7 "$AppData\${SM_Folder}\OfflineMode.yes" w
+    FileWrite $7 "$2$1$0$4$5$6"
+    FileClose $7
   ${EndIf}
+SectionEnd
+
+Section "Start Menu shortcuts" Shortcuts_StartMenu
   SetShellVarContext all
+  CreateDirectory "$SMPROGRAMS\${SM_Folder}"
+  CreateShortcut "$SMPROGRAMS\${SM_Folder}\${LNK_NAME}" "$INSTDIR\${PRODUCT_EXECUTABLE}"
+  CreateShortcut "$SMPROGRAMS\${SM_Folder}\${UNINSTALL_LNK_NAME}" "$INSTDIR\${UNINSTALL_EXE}"
+SectionEnd
+
+Section "Desktop shortcut" Shortcuts_Desktop
+  SetShellVarContext all
+  CreateShortCut "$DESKTOP\${LNK_NAME}" "$INSTDIR\${PRODUCT_EXECUTABLE}"
 SectionEnd
 
 ;--------------------------------
@@ -489,6 +489,28 @@ SectionEnd
 
 ;--------------------------------
 ;Uninstaller Section
+
+; Delete a Run value only when its command points at this install's exe
+; (quoted or unquoted, -tray or not). Another copy (portable) that
+; registered autostart for itself keeps its entry.
+!macro DeleteRunValueIfOurs ValueName ExeName
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${ValueName}"
+  ${If} $0 == '"$INSTDIR\${ExeName}" -tray'
+  ${OrIf} $0 == '"$INSTDIR\${ExeName}"'
+  ${OrIf} $0 == '$INSTDIR\${ExeName} -tray'
+  ${OrIf} $0 == '$INSTDIR\${ExeName}'
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${ValueName}"
+  ${EndIf}
+!macroend
+
+; Delete a protocol registration only when it points at this install.
+!macro DeleteProtocolIfOurs Root Scheme ExeName
+  ReadRegStr $0 ${Root} "Software\Classes\${Scheme}\shell\open\command" ""
+  ${If} $0 == '"$INSTDIR\${ExeName}" "%1"'
+  ${OrIf} $0 == '$INSTDIR\${ExeName} "%1"'
+    DeleteRegKey ${Root} "Software\Classes\${Scheme}"
+  ${EndIf}
+!macroend
 
 Function un.onInit
   Call un.CheckAppNotRunning
@@ -536,27 +558,34 @@ Section "Uninstall"
   Delete "$AppData\${SM_Folder}\SendAnonymousStats.yes"
   Delete "$AppData\${SM_Folder}\SendAnonymousStats.no"
   ; Autostart entries (Run values, current and legacy names) would
-  ; otherwise keep launching a deleted exe at every sign-in.
-  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "XinSteamSwitcher"
-  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "id.xinu.xinsteamswitcher"
-  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "TcNoAccSwitcher"
-  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "co.tcno.acc-switcher"
+  ; otherwise keep launching a deleted exe at every sign-in - but only
+  ; delete the ones pointing at this install; a portable copy's entry
+  ; is not this uninstaller's to remove.
+  !insertmacro DeleteRunValueIfOurs "XinSteamSwitcher" "${PRODUCT_EXECUTABLE}"
+  !insertmacro DeleteRunValueIfOurs "id.xinu.xinsteamswitcher" "${PRODUCT_EXECUTABLE}"
+  !insertmacro DeleteRunValueIfOurs "TcNoAccSwitcher" "TcNo-Acc-Switcher.exe"
+  !insertmacro DeleteRunValueIfOurs "co.tcno.acc-switcher" "TcNo-Acc-Switcher.exe"
   ; The app's own home desktop shortcut lives in the per-user Desktop.
-  Delete "$DESKTOP\${LNK_NAME}"
-  Delete "$DESKTOP\TcNo Account Switcher.lnk"
+  ; Delete it only when it targets this install (checked via
+  ; WScript.Shell, NSIS cannot read .lnk targets natively).
+  ExecWait `powershell.exe -NoProfile -NonInteractive -Command "$$sh=New-Object -ComObject WScript.Shell; foreach ($$lnk in @('$DESKTOP\${LNK_NAME}','$DESKTOP\TcNo Account Switcher.lnk')) { if (Test-Path $$lnk) { $$t=$$sh.CreateShortcut($$lnk).TargetPath; if ($$t -eq '$INSTDIR\${PRODUCT_EXECUTABLE}' -or $$t -eq '$INSTDIR\TcNo-Acc-Switcher.exe') { Remove-Item $$lnk -Force } } }"`
   SetShellVarContext all
 
-  ; Elevated-start scheduled tasks (per-account names under our folder).
-  ExecWait 'schtasks.exe /Delete /TN "\XinSteamSwitcher\Start Tray" /F'
-  ExecWait `powershell.exe -NoProfile -NonInteractive -Command "Get-ScheduledTask -TaskPath '\XinSteamSwitcher\' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$$false"`
-  ExecWait `powershell.exe -NoProfile -NonInteractive -Command "Get-ScheduledTask -TaskPath '\TcNo Account Switcher\' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$$false"`
+  ; Elevated-start scheduled tasks (per-account names under our
+  ; folder): delete only tasks whose action runs this install's exe.
+  ; The folders are shared by every copy and every account on the
+  ; machine; unregistering everything in them took out other copies'
+  ; (and other users') autostart with this uninstall.
+  ExecWait `powershell.exe -NoProfile -NonInteractive -Command "Get-ScheduledTask -TaskPath '\XinSteamSwitcher\' -ErrorAction SilentlyContinue | Where-Object { ($$_.Actions | ForEach-Object { $$_.Execute }) -contains '$INSTDIR\${PRODUCT_EXECUTABLE}' } | Unregister-ScheduledTask -Confirm:$$false"`
+  ExecWait `powershell.exe -NoProfile -NonInteractive -Command "Get-ScheduledTask -TaskPath '\TcNo Account Switcher\' -ErrorAction SilentlyContinue | Where-Object { (($$_.Actions | ForEach-Object { $$_.Execute }) -contains '$INSTDIR\TcNo-Acc-Switcher.exe') -or (($$_.Actions | ForEach-Object { $$_.Execute }) -contains '$INSTDIR\${PRODUCT_EXECUTABLE}') } | Unregister-ScheduledTask -Confirm:$$false"`
 
   ;Remove start shortcuts
   Delete "$SMPROGRAMS\${SM_Folder}\${LNK_NAME}"
   Delete "$SMPROGRAMS\${SM_Folder}\${UNINSTALL_LNK_NAME}"
   RMDir "$SMPROGRAMS\${SM_Folder}"
-  ;Remove desktop shortcuts
-  Delete "$DESKTOP\${LNK_NAME}"
+  ;Remove desktop shortcut (all-users Desktop; only when it targets
+  ;this install, same check as the per-user one above)
+  ExecWait `powershell.exe -NoProfile -NonInteractive -Command "$$sh=New-Object -ComObject WScript.Shell; $$lnk='$DESKTOP\${LNK_NAME}'; if (Test-Path $$lnk) { if ($$sh.CreateShortcut($$lnk).TargetPath -eq '$INSTDIR\${PRODUCT_EXECUTABLE}') { Remove-Item $$lnk -Force } }"`
   ;Remove uninstaller entry
   ReadRegStr $0 HKLM "${REG_APP_PATH}" ""
   ${If} $0 == "$INSTDIR\${PRODUCT_EXECUTABLE}"
@@ -574,11 +603,16 @@ Section "Uninstall"
   ${If} $0 == '"$INSTDIR\${PRODUCT_EXECUTABLE}" "%1"'
     DeleteRegKey HKCU "Software\Classes\xss"
   ${EndIf}
-  DeleteRegKey HKCU "Software\Classes\tcno"
-  ; Legacy machine-wide entries from old elevated installs.
+  !insertmacro DeleteProtocolIfOurs HKCU "tcno" "TcNo-Acc-Switcher.exe"
+  ; Legacy machine-wide entries from old elevated installs, under the
+  ; same ownership rule (HKCR has no Software\Classes prefix).
   ReadRegStr $0 HKCR "xss\shell\open\command" ""
   ${If} $0 == '"$INSTDIR\${PRODUCT_EXECUTABLE}" "%1"'
     DeleteRegKey HKCR "xss"
   ${EndIf}
-  DeleteRegKey HKCR "tcno"
+  ReadRegStr $0 HKCR "tcno\shell\open\command" ""
+  ${If} $0 == '"$INSTDIR\TcNo-Acc-Switcher.exe" "%1"'
+  ${OrIf} $0 == '"$INSTDIR\${PRODUCT_EXECUTABLE}" "%1"'
+    DeleteRegKey HKCR "tcno"
+  ${EndIf}
 SectionEnd
