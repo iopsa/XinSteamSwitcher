@@ -49,6 +49,9 @@ type SteamShortcutApplyResult struct {
 
 // GetSteamShortcutState reports whether the switcher is in Steam's shortcut list.
 func (s *SteamService) GetSteamShortcutState() (SteamShortcutState, error) {
+	if err := security.RequireUnlocked(); err != nil {
+		return SteamShortcutState{}, err
+	}
 	state := SteamShortcutState{SteamRunning: steamIsRunning()}
 
 	exeDir, err := platform.ResolveExeDir()
@@ -101,10 +104,9 @@ func (s *SteamService) GetSteamShortcutState() (SteamShortcutState, error) {
 // changes, so a write underneath a running client survives. The entry will not
 // appear until Steam restarts, which is what SteamRunning in the result is for.
 func (s *SteamService) SetAddToSteam(enabled bool) (SteamShortcutApplyResult, error) {
-	if err := security.RequireUnlocked(); err != nil {
+	if err := s.gateThenLock(); err != nil {
 		return SteamShortcutApplyResult{}, err
 	}
-	s.mu.Lock()
 	defer s.mu.Unlock()
 	// Held across apply + preference save: a background pass landing between
 	// them read the old preference and re-applied the old direction over
@@ -167,6 +169,30 @@ func WaitSelfShortcutSync() { selfShortcutWG.Wait() }
 // setting changed underneath the process.
 var selfShortcutSynced sync.Map
 
+// shortcutMemo is one memoised sync: the direction applied and the
+// file fingerprint (existence, size, mtime) as it stood afterwards.
+// Direction alone meant a shortcuts.vdf Steam rewrote underneath the
+// process - entry removed by Steam's own list edit, file deleted and
+// recreated - was skipped for the rest of the process and never
+// reconciled. A changed fingerprint redoes the file; an unchanged
+// one still costs only a stat.
+type shortcutMemo struct {
+	enabled     bool
+	exists      bool
+	size        int64
+	modUnixNano int64
+}
+
+func shortcutMemoFor(path string, enabled bool) shortcutMemo {
+	memo := shortcutMemo{enabled: enabled}
+	if info, err := os.Stat(path); err == nil {
+		memo.exists = true
+		memo.size = info.Size()
+		memo.modUnixNano = info.ModTime().UnixNano()
+	}
+	return memo
+}
+
 // SyncSelfShortcutsInBackground brings every local Steam user's shortcut list in
 // line with the saved preference, off the caller's goroutine.
 //
@@ -211,15 +237,24 @@ func SyncSelfShortcutsInBackground() {
 }
 
 func skipAlreadySynced(path string) bool {
-	_, done := selfShortcutSynced.Load(path)
-	return done
+	done, ok := selfShortcutSynced.Load(path)
+	if !ok {
+		return false
+	}
+	memo, ok := done.(shortcutMemo)
+	return ok && memo == shortcutMemoFor(path, memo.enabled)
 }
 
-// skipSyncedFor skips only files already brought in line in this direction.
+// skipSyncedFor skips only files already brought in line in this
+// direction and untouched since.
 func skipSyncedFor(enabled bool) func(path string) bool {
 	return func(path string) bool {
 		done, ok := selfShortcutSynced.Load(path)
-		return ok && done == enabled
+		if !ok {
+			return false
+		}
+		memo, ok := done.(shortcutMemo)
+		return ok && memo.enabled == enabled && memo == shortcutMemoFor(path, enabled)
 	}
 }
 
@@ -288,7 +323,7 @@ func applySelfShortcutLocked(enabled bool, skip func(path string) bool) (users i
 					continue
 				}
 			}
-			selfShortcutSynced.Store(path, enabled)
+			selfShortcutSynced.Store(path, shortcutMemoFor(path, enabled))
 			users++
 		}
 	}

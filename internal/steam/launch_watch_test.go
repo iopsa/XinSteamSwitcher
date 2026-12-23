@@ -16,7 +16,7 @@ func runLaunchWatch(states []bool, relaunchErr error) (relaunched bool, calls in
 		i++
 		return s
 	}
-	relaunched, err = relaunchIfSteamVanishes(running, func() error {
+	relaunched, err = relaunchIfSteamVanishes(running, func() bool { return true }, func() error {
 		calls++
 		return relaunchErr
 	}, func(time.Duration) {}, 10*time.Second, time.Second)

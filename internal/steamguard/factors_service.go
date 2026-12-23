@@ -77,7 +77,20 @@ type VaultFactorStatus struct {
 }
 
 func (s *Service) ListVaultFactors() (VaultFactorStatus, error) {
-	s.mu.Lock()
+	// Factor metadata - labels, kinds, which combinations open the
+	// vault - is exactly what an attacker at a locked app wants to
+	// plan around, and this was the one factor binding with no gate
+	// at all. App gate only, not vault-unlocked: the backup/restore
+	// prompts read it while the vault is still locked to know which
+	// factors to ask for. Before the mutex so a locked call refuses
+	// instead of queueing behind a long operation, re-checked under
+	// it via lockAfterAppGate.
+	if err := requireAppUnlocked(); err != nil {
+		return VaultFactorStatus{}, err
+	}
+	if err := s.lockAfterAppGate(); err != nil {
+		return VaultFactorStatus{}, err
+	}
 	defer s.mu.Unlock()
 	v, exists, err := s.openVaultLocked()
 	if err != nil {

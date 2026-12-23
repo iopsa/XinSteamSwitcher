@@ -233,9 +233,9 @@ func TestCopyCodeQueuedBehindLockDoesNotWriteClipboard(t *testing.T) {
 func TestConfirmationIconPruneSparesFreshFiles(t *testing.T) {
 	dir := t.TempDir()
 	cache := &confirmationIconCache{dir: dir}
-	fresh := filepath.Join(dir, "fresh.png")
-	stale := filepath.Join(dir, "stale.png")
-	kept := filepath.Join(dir, "kept.png")
+	fresh := filepath.Join(dir, "aaaaaaaaaaaaaaaaaaaaaa.png")
+	stale := filepath.Join(dir, "bbbbbbbbbbbbbbbbbbbbbb.png")
+	kept := filepath.Join(dir, "cccccccccccccccccccccc.png")
 	for _, path := range []string{fresh, stale, kept} {
 		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
@@ -248,7 +248,7 @@ func TestConfirmationIconPruneSparesFreshFiles(t *testing.T) {
 	if err := os.Chtimes(kept, old, old); err != nil {
 		t.Fatal(err)
 	}
-	cache.Prune([]string{"/img/confirmations/kept.png"})
+	cache.Prune([]string{"/img/confirmations/cccccccccccccccccccccc.png"})
 	if _, err := os.Stat(fresh); err != nil {
 		t.Fatalf("fresh icon pruned: %v", err)
 	}

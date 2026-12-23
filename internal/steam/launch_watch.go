@@ -76,7 +76,11 @@ func watchSteamLaunch(exe string, args []string, opts winutil.StartOpts) {
 	go func() {
 		defer crashlog.Capture()
 		started := false
-		relaunched, err := relaunchIfSteamVanishes(steamIsRunning, func() (err error) {
+		relaunched, err := relaunchIfSteamVanishes(steamIsRunning, func() bool {
+			steamLaunchWatches.mu.Lock()
+			defer steamLaunchWatches.mu.Unlock()
+			return steamLaunchWatches.gen == gen
+		}, func() (err error) {
 			// Through the swap gate, taken before the watch lock: a
 			// relaunch is a launch, so it must not land inside a swap,
 			// a Forget, a clearing, or after a quit began. Begin
@@ -102,10 +106,18 @@ func watchSteamLaunch(exe string, args []string, opts winutil.StartOpts) {
 	}()
 }
 
-func relaunchIfSteamVanishes(running func() bool, relaunch func() error, sleep func(time.Duration), watch, poll time.Duration) (bool, error) {
+func relaunchIfSteamVanishes(running func() bool, current func() bool, relaunch func() error, sleep func(time.Duration), watch, poll time.Duration) (bool, error) {
 	gone := 0
 	stable := 0
 	for waited := time.Duration(0); waited < watch; waited += poll {
+		// A superseded or cancelled watch stops polling at once:
+		// it used to keep enumerating processes for the full watch
+		// (and, with Steam up, until the stable count) even though
+		// its relaunch was already refused by the generation check,
+		// stacking a poller per switch/close.
+		if current != nil && !current() {
+			return false, nil
+		}
 		sleep(poll)
 		if running() {
 			gone = 0

@@ -353,20 +353,26 @@ func TestRepeatPassLeavesSyncedUsersUnopened(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(root, "userdata", "111", "config", "shortcuts.vdf")
+	// Unchanged since the sync: skipped without opening.
+	if _, _, err := applySelfShortcut(true, skipAlreadySynced); err != nil {
+		t.Fatalf("a skipped user must not even be parsed: %v", err)
+	}
+	// Changed underneath the process (audit 6): the memo fingerprint
+	// no longer matches, so the file is revisited - and an
+	// unparseable one is reported and left alone, never overwritten.
 	sentinel := []byte("not a shortcut list at all")
 	if err := os.WriteFile(path, sentinel, 0o644); err != nil {
 		t.Fatal(err)
 	}
-
-	if _, _, err := applySelfShortcut(true, skipAlreadySynced); err != nil {
-		t.Fatalf("a skipped user must not even be parsed: %v", err)
+	if _, _, err := applySelfShortcut(true, skipAlreadySynced); err == nil {
+		t.Fatal("a changed file was skipped by the memo")
 	}
 	got, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(got) != string(sentinel) {
-		t.Error("a user already synced was read and rewritten")
+		t.Error("an unparseable changed file was rewritten")
 	}
 }
 

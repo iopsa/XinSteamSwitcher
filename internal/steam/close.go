@@ -2,7 +2,7 @@ package steam
 
 import (
 	"XinSteamSwitcher/internal/platform"
-	"XinSteamSwitcher/internal/security"
+	"XinSteamSwitcher/internal/swapgate"
 	"XinSteamSwitcher/internal/winutil"
 )
 
@@ -10,11 +10,20 @@ import (
 // service and the helper processes as well: leaving those behind is what makes
 // a half-closed Steam reappear with the previous account.
 func (s *SteamService) CloseSteam() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := security.RequireUnlocked(); err != nil {
+	if err := s.gateThenLock(); err != nil {
 		return err
 	}
+	defer s.mu.Unlock()
+	// The swap gate too, like Forget and advanced clearing: a swap
+	// launched from the tray or forwarded CLI holds no s.mu, so this
+	// could kill Steam halfway through its close/write/relaunch -
+	// and a launch landing after the kill undid the close. Begin
+	// waits the swap out instead of racing it.
+	releaseSwap, gateErr := swapgate.Begin()
+	if gateErr != nil {
+		return gateErr
+	}
+	defer releaseSwap()
 	settings, err := LoadSettings()
 	if err != nil {
 		return err
