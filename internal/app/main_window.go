@@ -102,7 +102,9 @@ func (h *mainWindowHost) Releasing(win *application.WebviewWindow) bool {
 // Show brings the main window to the front, rebuilding it first if it was
 // closed in the tray.
 func (h *mainWindowHost) Show() {
-	application.InvokeSync(func() {
+	// Async: tray and forwarded-CLI handlers already run on the main
+	// thread, where InvokeSync deadlocks against its own pump.
+	application.InvokeAsync(func() {
 		win := h.ensure()
 		if h.canShow != nil && !h.canShow() {
 			if h.onShowDeferred != nil {

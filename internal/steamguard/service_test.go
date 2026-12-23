@@ -41,7 +41,7 @@ func TestServiceImportRestartLockAndCode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(root, "SteamGuard"); vaultPath != want {
+	if want := filepath.Join(root, "Authenticators"); vaultPath != want {
 		t.Fatalf("vault path = %q, want %q", vaultPath, want)
 	}
 
@@ -378,7 +378,7 @@ func TestInitializeRequiresAndConfiguresAppPasswordRecovery(t *testing.T) {
 	if _, err := service.Initialize(steamGuardPassword, "wrong app password"); !errors.Is(err, security.ErrInvalidPassword) {
 		t.Fatalf("wrong app password error = %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(root, "SteamGuard")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, "Authenticators")); !os.IsNotExist(err) {
 		t.Fatalf("wrong app password created vault: %v", err)
 	}
 	if _, err := service.Initialize(steamGuardPassword, appPassword); err != nil {
@@ -412,7 +412,7 @@ func TestInitializeRejectsReusedAppPassword(t *testing.T) {
 	if _, err := service.Initialize(password, password); !errors.Is(err, ErrPasswordReuse) {
 		t.Fatalf("reused password error = %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(root, "SteamGuard")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, "Authenticators")); !os.IsNotExist(err) {
 		t.Fatalf("reused password created vault: %v", err)
 	}
 }

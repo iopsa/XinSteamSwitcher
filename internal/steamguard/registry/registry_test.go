@@ -21,7 +21,7 @@ func useTempRoot(t *testing.T) string {
 
 func TestUpsertStatusRemove(t *testing.T) {
 	root := useTempRoot(t)
-	if err := os.MkdirAll(filepath.Join(root, "SteamGuard"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "Authenticators"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	const first = "76561198000000001"
@@ -48,7 +48,7 @@ func TestUpsertStatusRemove(t *testing.T) {
 	if has, pending := Status(first); has || pending {
 		t.Fatalf("removed status = %v, %v", has, pending)
 	}
-	info, err := os.Stat(filepath.Join(root, "SteamGuard", fileName))
+	info, err := os.Stat(filepath.Join(root, "Authenticators", fileName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestUpsertStatusRemove(t *testing.T) {
 
 func TestConcurrentUpsertKeepsEveryEntry(t *testing.T) {
 	root := useTempRoot(t)
-	if err := os.MkdirAll(filepath.Join(root, "SteamGuard"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "Authenticators"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	const count = 16
@@ -89,7 +89,7 @@ func TestConcurrentUpsertKeepsEveryEntry(t *testing.T) {
 
 func TestLoadRejectsUntrustedHint(t *testing.T) {
 	root := useTempRoot(t)
-	dir := filepath.Join(root, "SteamGuard")
+	dir := filepath.Join(root, "Authenticators")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestLoadRejectsUntrustedHint(t *testing.T) {
 
 func TestStatusFailsClosed(t *testing.T) {
 	root := useTempRoot(t)
-	dir := filepath.Join(root, "SteamGuard")
+	dir := filepath.Join(root, "Authenticators")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}

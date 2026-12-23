@@ -579,14 +579,20 @@ func (s *Service) syncPrimeTags(steamID64, state string, collectPrime bool) {
 	if !collectPrime {
 		return
 	}
-	for tag, on := range map[string]bool{
-		accounttags.ManagedTagCS2Prime:    state == PrimeStatePrime,
-		accounttags.ManagedTagCS2NonPrime: state == PrimeStateNonPrime,
-	} {
-		if err := accounttags.SetManagedTag(steam.PlatformKey, steamID64, tag, on, ""); err != nil {
-			cooldownLogger().Warn("Prime tag could not be updated",
-				"steamId64", steamID64, "tag", tag, "error", err)
-		}
+	active := ""
+	switch state {
+	case PrimeStatePrime:
+		active = accounttags.ManagedTagCS2Prime
+	case PrimeStateNonPrime:
+		active = accounttags.ManagedTagCS2NonPrime
+	}
+	if err := accounttags.SetExclusiveManagedTags(
+		steam.PlatformKey, steamID64,
+		[]string{accounttags.ManagedTagCS2Prime, accounttags.ManagedTagCS2NonPrime},
+		active,
+	); err != nil {
+		cooldownLogger().Warn("Prime tag could not be updated",
+			"steamId64", steamID64, "error", err)
 	}
 }
 

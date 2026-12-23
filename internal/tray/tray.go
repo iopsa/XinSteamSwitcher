@@ -58,6 +58,12 @@ type Manager struct {
 	systray *application.SystemTray
 
 	quitting atomic.Bool
+	// destroyed is set before the systray is torn down, so a menu click or
+	// refresh already queued on the main thread cannot touch it afterwards.
+	destroyed atomic.Bool
+	// swapping keeps a second tray click from starting a concurrent swap
+	// while the first is still closing and relaunching Steam.
+	swapping atomic.Bool
 }
 
 func (m *Manager) currentSystray() *application.SystemTray {
@@ -79,6 +85,9 @@ func (m *Manager) takeSystray() *application.SystemTray {
 	defer m.mu.Unlock()
 	st := m.systray
 	m.systray = nil
+	if st != nil {
+		m.destroyed.Store(true)
+	}
 	return st
 }
 
@@ -150,7 +159,7 @@ func MaybeHideMainWindow() {
 	if err != nil || !s.MinimizeOnSwitch {
 		return
 	}
-	application.InvokeSync(func() {
+	application.InvokeAsync(func() {
 		app := application.Get()
 		if app == nil {
 			return
@@ -217,18 +226,22 @@ func (m *Manager) Start(iconPNG []byte) {
 
 // RefreshMenu rebuilds the tray menu from disk (call after MRU updates).
 func (m *Manager) RefreshMenu() {
-	if m.currentSystray() == nil {
+	if m.destroyed.Load() || m.currentSystray() == nil {
 		return
 	}
-	application.InvokeSync(m.rebuildMenuLocked)
+	// Async, never Sync: callers include the tray click handler and a swap
+	// the tray started, both of which may already be on the main thread,
+	// where InvokeSync waits for a pump that is waiting for it.
+	application.InvokeAsync(m.rebuildMenuLocked)
 }
 
 // rebuildMenuLocked runs on the main thread (Start, or RefreshMenu's
-// InvokeSync). It captures the systray once so a close racing the rebuild
-// cannot swap the pointer under it.
+// InvokeAsync). It captures the systray once and re-checks it before
+// SetMenu, so a close racing the rebuild cannot leave it writing to a
+// destroyed tray.
 func (m *Manager) rebuildMenuLocked() {
 	systray := m.currentSystray()
-	if systray == nil {
+	if systray == nil || m.destroyed.Load() {
 		return
 	}
 	menu := application.NewMenu()
@@ -242,7 +255,9 @@ func (m *Manager) rebuildMenuLocked() {
 			m.SetQuitting(true)
 			m.app.Quit()
 		})
-		systray.SetMenu(menu)
+		if m.currentSystray() == systray && !m.destroyed.Load() {
+			systray.SetMenu(menu)
+		}
 		return
 	}
 
@@ -283,14 +298,24 @@ func (m *Manager) rebuildMenuLocked() {
 				item.SetBitmap(b)
 			}
 			item.OnClick(func(_ *application.Context) {
-				if err := m.handleAccountClick(plat, u.Arg); err != nil {
-					slog.Default().Warn("tray switch failed", slog.Any("err", err))
-					platform.NotifyNative("xss-tray-switch-failed", "XinSteamSwitcher", err.Error(), map[string]interface{}{
-						"type":     "tray-switch-failed",
-						"platform": plat,
-					})
+				// The click runs on the main thread and a swap takes seconds
+				// (close Steam, write, relaunch, verify) and itself dispatches
+				// tray/window work back to the main thread. Running it inline
+				// froze the UI and deadlocked on those dispatches.
+				if m.destroyed.Load() || !m.swapping.CompareAndSwap(false, true) {
+					return
 				}
-				m.RefreshMenu()
+				go func() {
+					defer m.swapping.Store(false)
+					if err := m.handleAccountClick(plat, u.Arg); err != nil {
+						slog.Default().Warn("tray switch failed", slog.Any("err", err))
+						platform.NotifyNative("xss-tray-switch-failed", "XinSteamSwitcher", err.Error(), map[string]interface{}{
+							"type":     "tray-switch-failed",
+							"platform": plat,
+						})
+					}
+					m.RefreshMenu()
+				}()
 			})
 		}
 	}
@@ -301,7 +326,9 @@ func (m *Manager) rebuildMenuLocked() {
 		m.app.Quit()
 	})
 
-	systray.SetMenu(menu)
+	if m.currentSystray() == systray && !m.destroyed.Load() {
+		systray.SetMenu(menu)
+	}
 }
 
 // trayText keeps native tray menus readable when localization resources are
@@ -330,6 +357,9 @@ func (m *Manager) trayTranslator() func(string, map[string]string) string {
 }
 
 func (m *Manager) showHome() {
+	if m.destroyed.Load() {
+		return
+	}
 	if m.win != nil {
 		m.win.Show()
 	}
@@ -339,6 +369,9 @@ func (m *Manager) showHome() {
 }
 
 func (m *Manager) handleAccountClick(platformKey, arg string) error {
+	if m.destroyed.Load() {
+		return fmt.Errorf("tray is shut down")
+	}
 	if err := security.RequireUnlocked(); err != nil {
 		return err
 	}

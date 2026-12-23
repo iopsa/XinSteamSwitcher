@@ -1013,8 +1013,16 @@ func (s *SteamService) ForgetSteamAccount(steamID64 string) error {
 	if err != nil {
 		return err
 	}
+	// The root the account list reads from, as a switch uses: removing
+	// the row from a different loginusers.vdf left the account listed.
+	root = accountsRoot(root)
 	if root == "" {
 		return fmt.Errorf("steam install folder not found")
+	}
+	if steamIsRunning() {
+		// A running Steam owns loginusers.vdf and rewrites it on exit,
+		// resurrecting the forgotten row after a reported success.
+		return errors.New("close Steam before forgetting an account")
 	}
 	// Steam Guard first, because its index rebuilds a row of its own: an account
 	// forgotten while a record survives comes back on the next refresh, nameless,

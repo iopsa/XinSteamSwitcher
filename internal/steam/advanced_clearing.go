@@ -83,6 +83,10 @@ func (s *SteamService) AdvancedClearingItems() ([]AdvancedClearingItem, error) {
 
 // RunAdvancedClearingAction performs one advanced-clearing step and returns log lines.
 func (s *SteamService) RunAdvancedClearingAction(action string) (AdvancedClearResult, error) {
+	// Same lock as swap/forget: clearing login files under a concurrent
+	// switch (or vice versa) raced both.
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err := security.RequireUnlocked(); err != nil {
 		return AdvancedClearResult{}, err
 	}
@@ -94,10 +98,24 @@ func (s *SteamService) RunAdvancedClearingAction(action string) (AdvancedClearRe
 	if err != nil {
 		return AdvancedClearResult{}, err
 	}
-	root = strings.TrimSpace(root)
-	if root == "" && action != acCloseSteam && !strings.HasPrefix(action, "reg_") {
-		return AdvancedClearResult{}, fmt.Errorf("steam install folder not found")
+	root = accountsRoot(strings.TrimSpace(root))
+	if action != acCloseSteam && !strings.HasPrefix(action, "reg_") {
+		if root == "" {
+			return AdvancedClearResult{}, fmt.Errorf("steam install folder not found")
+		}
+		if info, err := os.Stat(root); err != nil || !info.IsDir() {
+			// A dead configured path used to report every folder
+			// "skipped, missing" and overall success.
+			return AdvancedClearResult{}, fmt.Errorf("steam install folder not found: %s", root)
+		}
+		if steamIsRunning() {
+			// Steam owns these files while it runs and rewrites several
+			// on exit; deleting under it reported success for work it
+			// then undid. Close Steam is its own action, first.
+			return AdvancedClearResult{}, fmt.Errorf("close Steam before clearing its files")
+		}
 	}
+	failures := 0
 
 	switch action {
 	case acCloseSteam:
@@ -112,56 +130,65 @@ func (s *SteamService) RunAdvancedClearingAction(action string) (AdvancedClearRe
 		stopSteamLaunchWatch()
 		if err := winutil.KillByNameWithOpts(steamKillNames, method, nativeQuitOpts(root)); err != nil {
 			appendLine("Warning: " + err.Error())
+			return AdvancedClearResult{Lines: lines}, fmt.Errorf("close Steam: %w", err)
+		}
+		if steamIsRunning() {
+			return AdvancedClearResult{Lines: lines}, fmt.Errorf("Steam is still running")
 		}
 		appendLine(advancedClearingI18nLine("SteamAdvanced_ClosedSteam"))
 
 	case acClearLogs:
-		clearDirectoryContents(filepath.Join(root, "logs"), appendLine, "logs")
+		failures += clearDirectoryContents(filepath.Join(root, "logs"), appendLine, "logs")
 
 	case acClearDumps:
-		clearDirectoryContents(filepath.Join(root, "dumps"), appendLine, "dumps")
+		failures += clearDirectoryContents(filepath.Join(root, "dumps"), appendLine, "dumps")
 
 	case acClearHTMLCache:
 		p, err := steamLocalHTMLCachePath(root)
 		if err != nil {
 			return AdvancedClearResult{}, err
 		}
-		clearDirectoryContents(p, appendLine, "htmlcache")
+		failures += clearDirectoryContents(p, appendLine, "htmlcache")
 
 	case acClearUILogs:
-		clearTopLevelGlob(root, []string{"*.log", "*.last"}, appendLine, "UI logs (*.log, *.last)")
+		failures += clearTopLevelGlob(root, []string{"*.log", "*.last"}, appendLine, "UI logs (*.log, *.last)")
 
 	case acClearAppCache:
-		clearTopLevelAllFiles(filepath.Join(root, "appcache"), appendLine, "appcache (top-level files only)")
+		failures += clearTopLevelAllFiles(filepath.Join(root, "appcache"), appendLine, "appcache (top-level files only)")
 
 	case acClearHTTPCache:
-		clearAllFilesRecursive(filepath.Join(root, "appcache", "httpcache"), appendLine, "appcache\\httpcache")
+		failures += clearAllFilesRecursive(filepath.Join(root, "appcache", "httpcache"), appendLine, "appcache\\httpcache")
 
 	case acClearDepotCache:
-		clearTopLevelAllFiles(filepath.Join(root, "depotcache"), appendLine, "depotcache")
+		failures += clearTopLevelAllFiles(filepath.Join(root, "depotcache"), appendLine, "depotcache")
 
 	case acDeleteConfigVDF:
-		tryRemoveFile(filepath.Join(root, "config", "config.vdf"), appendLine, "config\\config.vdf")
+		failures += tryRemoveFile(filepath.Join(root, "config", "config.vdf"), appendLine, "config\\config.vdf")
 
 	case acDeleteLoginUsers:
-		tryRemoveFile(filepath.Join(root, "config", "loginusers.vdf"), appendLine, "config\\loginusers.vdf")
+		failures += tryRemoveFile(filepath.Join(root, "config", "loginusers.vdf"), appendLine, "config\\loginusers.vdf")
 
 	case acClearSSFN:
-		clearSSFNFiles(root, appendLine)
+		failures += clearSSFNFiles(root, appendLine)
 
 	case acRegAutoLogin:
-		tryDeleteSteamRegValue("AutoLoginuser", appendLine)
+		failures += tryDeleteSteamRegValue("AutoLoginuser", appendLine)
 	case acRegLastGame:
-		tryDeleteSteamRegValue("LastGameNameUsed", appendLine)
+		failures += tryDeleteSteamRegValue("LastGameNameUsed", appendLine)
 	case acRegPseudoUUID:
-		tryDeleteSteamRegValue("PseudoUUID", appendLine)
+		failures += tryDeleteSteamRegValue("PseudoUUID", appendLine)
 	case acRegRememberPass:
-		tryDeleteSteamRegValue("RememberPassword", appendLine)
+		failures += tryDeleteSteamRegValue("RememberPassword", appendLine)
 
 	default:
 		return AdvancedClearResult{}, fmt.Errorf("unknown advanced clearing action: %q", action)
 	}
 
+	if failures > 0 {
+		// The lines say what failed; the error stops the UI reporting
+		// the action as done.
+		return AdvancedClearResult{Lines: lines}, fmt.Errorf("advanced clearing incomplete: %d item(s) could not be removed", failures)
+	}
 	return AdvancedClearResult{Lines: lines}, nil
 }
 
@@ -196,60 +223,68 @@ func steamLocalHTMLCachePath(root string) (string, error) {
 	return inConfig, nil
 }
 
-func clearDirectoryContents(dir string, appendLine func(string), label string) {
+// The clearing helpers return how many items could not be removed.
+// Zero with a "skipped, missing" line is a genuine nothing-to-do; a
+// failure line with a nil error was a false success.
+
+func clearDirectoryContents(dir string, appendLine func(string), label string) int {
 	st, err := os.Stat(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
 			appendLine(advancedClearingI18nLine("SteamAdvanced_SkippedFolderMissing", "label", label, "path", dir))
-			return
+			return 0
 		}
 		appendLine(advancedClearingI18nLine("SteamAdvanced_ErrorOpening", "label", label, "error", err.Error()))
-		return
+		return 1
 	}
 	if !st.IsDir() {
 		appendLine(advancedClearingI18nLine("SteamAdvanced_SkippedNotDirectory", "label", label))
-		return
+		return 1
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		appendLine(advancedClearingI18nLine("SteamAdvanced_ErrorReading", "label", label, "error", err.Error()))
-		return
+		return 1
 	}
-	var removed int
+	var removed, failures int
 	for _, e := range entries {
 		p := filepath.Join(dir, e.Name())
+		var removeErr error
 		if e.IsDir() {
-			if err := os.RemoveAll(p); err != nil {
-				appendLine(advancedClearingI18nLine("SteamAdvanced_CouldNotRemove", "path", p, "error", err.Error()))
-				continue
-			}
-			removed++
-			continue
+			removeErr = os.RemoveAll(p)
+		} else {
+			removeErr = os.Remove(p)
 		}
-		if err := os.Remove(p); err != nil {
-			appendLine(advancedClearingI18nLine("SteamAdvanced_CouldNotRemove", "path", p, "error", err.Error()))
+		if removeErr != nil {
+			appendLine(advancedClearingI18nLine("SteamAdvanced_CouldNotRemove", "path", p, "error", removeErr.Error()))
+			failures++
 			continue
 		}
 		removed++
 	}
-	if removed == 0 {
+	if removed == 0 && failures == 0 {
 		appendLine(advancedClearingI18nLine("SteamAdvanced_ClearEmpty", "label", label))
-	} else {
+	} else if removed > 0 {
 		appendLine(advancedClearingI18nLine("SteamAdvanced_RemovedFiles", "label", label, "count", fmt.Sprint(removed)))
 	}
+	return failures
 }
 
-func clearTopLevelGlob(root string, patterns []string, appendLine func(string), label string) {
-	var n int
+func clearTopLevelGlob(root string, patterns []string, appendLine func(string), label string) int {
+	var n, failures int
 	for _, pat := range patterns {
 		matches, err := filepath.Glob(filepath.Join(root, pat))
 		if err != nil {
 			appendLine(fmt.Sprintf("Glob error for %s: %v", pat, err))
+			failures++
 			continue
 		}
 		for _, p := range matches {
 			st, err := os.Stat(p)
 			if err != nil {
+				if !os.IsNotExist(err) {
+					failures++
+				}
 				continue
 			}
 			if st.IsDir() {
@@ -257,38 +292,40 @@ func clearTopLevelGlob(root string, patterns []string, appendLine func(string), 
 			}
 			if err := os.Remove(p); err != nil {
 				appendLine(advancedClearingI18nLine("SteamAdvanced_CouldNotRemove", "path", p, "error", err.Error()))
+				failures++
 				continue
 			}
 			n++
 		}
 	}
-	if n == 0 {
+	if n == 0 && failures == 0 {
 		appendLine(advancedClearingI18nLine("SteamAdvanced_NoFiles", "label", label))
-	} else {
+	} else if n > 0 {
 		appendLine(advancedClearingI18nLine("SteamAdvanced_RemovedFiles", "label", label, "count", fmt.Sprint(n)))
 	}
+	return failures
 }
 
-func clearTopLevelAllFiles(dir string, appendLine func(string), label string) {
+func clearTopLevelAllFiles(dir string, appendLine func(string), label string) int {
 	st, err := os.Stat(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
 			appendLine(advancedClearingI18nLine("SteamAdvanced_SkippedFolderMissing", "label", label, "path", dir))
-			return
+			return 0
 		}
 		appendLine(advancedClearingI18nLine("SteamAdvanced_ErrorOpening", "label", label, "error", err.Error()))
-		return
+		return 1
 	}
 	if !st.IsDir() {
 		appendLine(advancedClearingI18nLine("SteamAdvanced_SkippedNotDirectory", "label", label))
-		return
+		return 1
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		appendLine(advancedClearingI18nLine("SteamAdvanced_ErrorReading", "label", label, "error", err.Error()))
-		return
+		return 1
 	}
-	var n int
+	var n, failures int
 	for _, e := range entries {
 		if e.IsDir() {
 			continue
@@ -296,32 +333,34 @@ func clearTopLevelAllFiles(dir string, appendLine func(string), label string) {
 		p := filepath.Join(dir, e.Name())
 		if err := os.Remove(p); err != nil {
 			appendLine(advancedClearingI18nLine("SteamAdvanced_CouldNotRemove", "path", p, "error", err.Error()))
+			failures++
 			continue
 		}
 		n++
 	}
-	if n == 0 {
+	if n == 0 && failures == 0 {
 		appendLine(advancedClearingI18nLine("SteamAdvanced_NoFiles", "label", label))
-	} else {
+	} else if n > 0 {
 		appendLine(advancedClearingI18nLine("SteamAdvanced_RemovedFiles", "label", label, "count", fmt.Sprint(n)))
 	}
+	return failures
 }
 
-func clearAllFilesRecursive(dir string, appendLine func(string), label string) {
+func clearAllFilesRecursive(dir string, appendLine func(string), label string) int {
 	st, err := os.Stat(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
 			appendLine(advancedClearingI18nLine("SteamAdvanced_SkippedFolderMissing", "label", label, "path", dir))
-			return
+			return 0
 		}
 		appendLine(advancedClearingI18nLine("SteamAdvanced_ErrorOpening", "label", label, "error", err.Error()))
-		return
+		return 1
 	}
 	if !st.IsDir() {
 		appendLine(advancedClearingI18nLine("SteamAdvanced_SkippedNotDirectory", "label", label))
-		return
+		return 1
 	}
-	var n int
+	var n, failures int
 	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -331,6 +370,7 @@ func clearAllFilesRecursive(dir string, appendLine func(string), label string) {
 		}
 		if err := os.Remove(path); err != nil {
 			appendLine(advancedClearingI18nLine("SteamAdvanced_CouldNotRemove", "path", path, "error", err.Error()))
+			failures++
 			return nil
 		}
 		n++
@@ -338,67 +378,78 @@ func clearAllFilesRecursive(dir string, appendLine func(string), label string) {
 	})
 	if err != nil {
 		appendLine(fmt.Sprintf("Walk error in %s: %v", label, err))
-		return
+		failures++
 	}
-	if n == 0 {
+	if n == 0 && failures == 0 {
 		appendLine(advancedClearingI18nLine("SteamAdvanced_NoFiles", "label", label))
-	} else {
+	} else if n > 0 {
 		appendLine(advancedClearingI18nLine("SteamAdvanced_RemovedFiles", "label", label, "count", fmt.Sprint(n)))
 	}
+	return failures
 }
 
-func tryRemoveFile(path string, appendLine func(string), label string) {
+func tryRemoveFile(path string, appendLine func(string), label string) int {
 	err := os.Remove(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			appendLine(fmt.Sprintf("%s: file not found (nothing to do).", label))
-			return
+			return 0
 		}
 		appendLine(advancedClearingI18nLine("SteamAdvanced_CouldNotRemove", "path", label, "error", err.Error()))
-		return
+		return 1
 	}
 	appendLine(advancedClearingI18nLine("SteamAdvanced_Removed", "label", label))
+	return 0
 }
 
-func clearSSFNFiles(root string, appendLine func(string)) {
+func clearSSFNFiles(root string, appendLine func(string)) int {
 	matches, err := filepath.Glob(filepath.Join(root, "ssfn*"))
 	if err != nil {
 		appendLine(fmt.Sprintf("Glob ssfn*: %v", err))
-		return
+		return 1
 	}
-	var n int
+	var n, failures int
 	for _, p := range matches {
 		st, err := os.Stat(p)
-		if err != nil || st.IsDir() {
+		if err != nil {
+			if !os.IsNotExist(err) {
+				failures++
+			}
+			continue
+		}
+		if st.IsDir() {
 			continue
 		}
 		if err := os.Remove(p); err != nil {
 			appendLine(advancedClearingI18nLine("SteamAdvanced_CouldNotRemove", "path", p, "error", err.Error()))
+			failures++
 			continue
 		}
 		n++
 	}
-	if n == 0 {
+	if n == 0 && failures == 0 {
 		appendLine(advancedClearingI18nLine("SteamAdvanced_NoSsfnFiles"))
-	} else {
+	} else if n > 0 {
 		appendLine(advancedClearingI18nLine("SteamAdvanced_RemovedFiles", "label", "SSFN files", "count", fmt.Sprint(n)))
 	}
+	return failures
 }
 
-func tryDeleteSteamRegValue(valueName string, appendLine func(string)) {
+func tryDeleteSteamRegValue(valueName string, appendLine func(string)) int {
 	if runtime.GOOS != "windows" {
 		appendLine("Registry actions are only available on Windows.")
-		return
+		return 1
 	}
 	encoded := "HKCU\\Software\\Valve\\Steam:" + valueName
 	err := winutil.RegistryDelete(encoded)
 	if err != nil {
 		if winutil.RegistryDeleteIsNotExist(err) {
 			appendLine(fmt.Sprintf("Registry value %s was not set (nothing to do).", valueName))
-			return
+			return 0
 		}
 		appendLine(fmt.Sprintf("Could not delete registry value %s: %v", valueName, err))
-		return
+		return 1
 	}
 	appendLine(fmt.Sprintf("Deleted registry value: %s", valueName))
+	return 0
 }

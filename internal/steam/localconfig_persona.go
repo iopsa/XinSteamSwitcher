@@ -59,16 +59,86 @@ func setPersonaStateLocalConfig(steamRoot, id64 string, ePersonaState int) error
 		if patchedPersona || repairEscaping {
 			normalizeLocalConfigLeafValues(&kvRoot)
 			out := serializeLocalConfigForDisk(kvRoot)
-			return fsutil.WriteFileAtomic(path, out, 0o644)
+			if err := fsutil.WriteFileAtomic(path, out, 0o644); err != nil {
+				return err
+			}
+		}
+		// Verify rather than assume: a FriendStore blob that would not
+		// parse, or a file with nowhere to put the value, used to return
+		// success with the persona unchanged.
+		if !personaStateApplied(kvRoot, acc, ePersonaState) {
+			return fmt.Errorf("persona state %d was not applied to localconfig.vdf", ePersonaState)
 		}
 		return nil
 	}
 
 	patched := patchPersonaRawString(collapsedText, ePersonaState)
 	if patched != collapsedText {
-		return fsutil.WriteFileAtomic(path, []byte(dedupeSerializedLocalConfigText(patched)), 0o644)
+		if err := fsutil.WriteFileAtomic(path, []byte(dedupeSerializedLocalConfigText(patched)), 0o644); err != nil {
+			return err
+		}
+	}
+	if !personaStateInRawText(patched, ePersonaState) {
+		return fmt.Errorf("persona state %d was not applied to localconfig.vdf", ePersonaState)
 	}
 	return nil
+}
+
+// personaStateApplied reports whether the tree now carries the wanted
+// state for this account, as a leaf or in its FriendStore blob, with no
+// contradicting value for the account.
+func personaStateApplied(kv steamvdf.KeyValue, accountID uint32, state int) bool {
+	applied := false
+	contradicted := false
+	var walk func(*steamvdf.KeyValue)
+	walk = func(node *steamvdf.KeyValue) {
+		for i := range node.Children {
+			ch := &node.Children[i]
+			if ch.Value != "" {
+				if strings.EqualFold(strings.TrimSpace(ch.Key), "ePersonaState") {
+					if strings.TrimSpace(ch.Value) == strconv.Itoa(state) {
+						applied = true
+					} else {
+						contradicted = true
+					}
+				} else if friendStoreLocalPrefsMatch(ch.Key, accountID) {
+					if value, ok := personaInFriendStoreJSON(ch.Value); ok {
+						if value == state {
+							applied = true
+						} else {
+							contradicted = true
+						}
+					}
+				}
+			}
+			if len(ch.Children) > 0 {
+				walk(ch)
+			}
+		}
+	}
+	walk(&kv)
+	return applied && !contradicted
+}
+
+func personaInFriendStoreJSON(val string) (int, bool) {
+	match := reEPSNumberInJSONBlob.FindStringSubmatch(val)
+	if match == nil {
+		return 0, false
+	}
+	value, err := strconv.Atoi(match[2])
+	return value, err == nil
+}
+
+func personaStateInRawText(text string, state int) bool {
+	want := strconv.Itoa(state)
+	for _, match := range reLeafEPersonaState.FindAllStringSubmatch(text, -1) {
+		if match[1] == want {
+			return true
+		}
+		return false
+	}
+	value, ok := personaInFriendStoreJSON(text)
+	return ok && value == state
 }
 
 func collapseRepeatedBackslashes(s string) string {

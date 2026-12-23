@@ -23,7 +23,9 @@ func KeyValueToText(kv steamvdf.KeyValue) []byte {
 func writeKV(b *strings.Builder, kv steamvdf.KeyValue, depth int) {
 	ind := strings.Repeat("\t", depth)
 	if len(kv.Children) == 0 {
-		if kv.Value != "" {
+		// Empty values are written too: dropping them stripped fields
+		// Steam had set to "" on every rewrite.
+		if kv.Key != "" {
 			fmt.Fprintf(b, "%s\"%s\"\t\t\"%s\"\n", ind, escapeVDF(kv.Key), escapeVDF(kv.Value))
 		}
 		return
@@ -39,7 +41,7 @@ func writeKV(b *strings.Builder, kv steamvdf.KeyValue, depth int) {
 // LoginUsersToKeyValue builds the "users" subtree from account rows.
 func LoginUsersToKeyValue(users []LoginUser) steamvdf.KeyValue {
 	var children []steamvdf.KeyValue
-	for _, u := range users {
+	for _, u := range dedupeLoginUsers(users) {
 		if strings.TrimSpace(u.SteamID64) == "" {
 			continue
 		}
@@ -55,6 +57,7 @@ func LoginUsersToKeyValue(users []LoginUser) steamvdf.KeyValue {
 		if strings.TrimSpace(u.SkipOfflineWarn) != "" {
 			uchild = append(uchild, steamvdf.KeyValue{Key: "SkipOfflineModeWarning", Value: u.SkipOfflineWarn})
 		}
+		uchild = append(uchild, u.Extra...)
 		children = append(children, steamvdf.KeyValue{
 			Key:      u.SteamID64,
 			Children: uchild,

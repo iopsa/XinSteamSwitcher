@@ -103,26 +103,34 @@ func primaryKind(factors []string) string {
 
 func summariseFactors(slots []vault.SlotInfo) VaultFactorStatus {
 	status := VaultFactorStatus{Factors: make([]VaultFactor, 0, len(slots))}
-	// Counted first: whether a way in can go depends on what the others are.
+	// Judged on each slot's whole factor set, not its primary kind: a
+	// password+backup-key slot is not a backup key (the code alone opens
+	// nothing), a keyfile+security-key slot is two losable factors, and
+	// a slot needing the paper code is not an everyday way in however it
+	// is named.
 	var withPasswordCount, interactiveCount, losableCount int
 	for _, slot := range slots {
 		if slices.Contains(slot.Factors, vault.FactorPassword) {
 			withPasswordCount++
 		}
-		switch primaryKind(slot.Factors) {
-		case vault.FactorRecoveryCode:
-			status.HasBackupKey = true
-		case vault.FactorKeyfile:
+		if !slices.Contains(slot.Factors, vault.FactorRecoveryCode) {
+			interactiveCount++
+		}
+		if slices.Contains(slot.Factors, vault.FactorKeyfile) {
 			status.KeyfileCount++
-			interactiveCount++
-			losableCount++
-		case vault.FactorSecurityKey:
+		}
+		if slices.Contains(slot.Factors, vault.FactorSecurityKey) {
 			status.SecurityKeyCount++
-			interactiveCount++
+		}
+		if slices.Contains(slot.Factors, vault.FactorKeyfile) ||
+			slices.Contains(slot.Factors, vault.FactorSecurityKey) {
 			losableCount++
-		case vault.FactorPassword:
+		}
+		if len(slot.Factors) == 1 && slot.Factors[0] == vault.FactorRecoveryCode {
+			status.HasBackupKey = true
+		}
+		if len(slot.Factors) == 1 && slot.Factors[0] == vault.FactorPassword {
 			status.PasswordOpens = true
-			interactiveCount++
 		}
 	}
 	status.HasKeyfile = status.KeyfileCount > 0
@@ -130,6 +138,10 @@ func summariseFactors(slots []vault.SlotInfo) VaultFactorStatus {
 	for _, slot := range slots {
 		kind := primaryKind(slot.Factors)
 		usesPassword := slices.Contains(slot.Factors, vault.FactorPassword)
+		interactive := !slices.Contains(slot.Factors, vault.FactorRecoveryCode)
+		losable := slices.Contains(slot.Factors, vault.FactorKeyfile) ||
+			slices.Contains(slot.Factors, vault.FactorSecurityKey)
+		standaloneBackup := len(slot.Factors) == 1 && slot.Factors[0] == vault.FactorRecoveryCode
 		factor := VaultFactor{
 			ID:               slot.ID,
 			Label:            slot.Label,
@@ -138,20 +150,27 @@ func summariseFactors(slots []vault.SlotInfo) VaultFactorStatus {
 			RequiresPassword: kind != vault.FactorPassword && usesPassword,
 			Removable:        true,
 		}
+		interactiveAfter := interactiveCount
+		if interactive {
+			interactiveAfter--
+		}
+		losableAfter := losableCount
+		if losable {
+			losableAfter--
+		}
 		switch {
 		case len(slots) <= 1:
 			factor.Removable, factor.Blocks = false, blockLastWayIn
 		// A backup key is written on paper, not something the user can open the
-		// app with. Leaving it as the only way in strands them until they find it.
-		case kind != vault.FactorRecoveryCode && interactiveCount <= 1:
+		// app with. Leaving only slots that need it strands them until they
+		// find it.
+		case interactiveAfter <= 0:
 			factor.Removable, factor.Blocks = false, blockLastInteractive
 		// The rule that a losable factor needs a backup key does not stop
 		// applying the moment it is enrolled.
-		case kind == vault.FactorRecoveryCode && losableCount > 0:
+		case standaloneBackup && losableAfter > 0:
 			factor.Removable, factor.Blocks = false, blockBackupNeeded
 		}
-		// Not a block: a vault opened only by a security key is a setup someone
-		// may well want, so this flags the row rather than refusing the removal.
 		factor.LastPasswordWayIn = usesPassword && withPasswordCount <= 1
 		status.Factors = append(status.Factors, factor)
 	}
@@ -506,7 +525,10 @@ func backupKeyFileContents(code string) []byte {
 func backupKeySlotIDs(slots []vault.SlotInfo) []string {
 	var ids []string
 	for _, slot := range slots {
-		if len(slot.Factors) == 1 && slot.Factors[0] == vault.FactorRecoveryCode {
+		// Any slot the old code helps open, not just a standalone one:
+		// a password+backup slot left behind still answers to the code
+		// the new one was issued to replace.
+		if slices.Contains(slot.Factors, vault.FactorRecoveryCode) {
 			ids = append(ids, slot.ID)
 		}
 	}

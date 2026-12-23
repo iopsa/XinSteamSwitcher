@@ -1,6 +1,7 @@
 package steam
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -108,8 +109,10 @@ func SwapToAccount(steamID64 string, personaState int, extraLaunchArgs []string)
 	// helper is outside that tree and finishes the job.
 	if shouldHandOffSwitch(gameMode, runningAsSwitchHelper()) {
 		attempt.Next("handoff_helper")
-		err = handOffSwitch(steamID64, pS)
-		result = "handed_off_to_helper"
+		err = handOffSwitch(root, steamID64, pS, extraLaunchArgs)
+		if err == nil {
+			result = "handed_off_to_helper"
+		}
 		return err
 	}
 
@@ -140,9 +143,15 @@ func SwapToAccount(steamID64 string, personaState int, extraLaunchArgs []string)
 	recordSteamSwitchState(attempt, root, steamID64, true)
 
 	attempt.Next("update_preferences")
+	// Preference failures are not warnings to swallow: the switch used to
+	// report success with the persona/chooser unchanged. They are
+	// collected and returned after the launch, so Steam still comes back
+	// up on the new account instead of staying closed over a preference.
+	var preferenceErrs []error
 	if preferenceErr := setShowSteamSwitcher(root, st.ShowSteamSwitcher); preferenceErr != nil {
 		attempt.Warning("account_chooser_setting", preferenceErr)
 		steamLog().Warn("config.vdf AlwaysShowUserChooser", slog.Any("err", preferenceErr))
+		preferenceErrs = append(preferenceErrs, fmt.Errorf("account chooser setting: %w", preferenceErr))
 	}
 	if pS >= 0 && strings.TrimSpace(steamID64) != "" {
 		platform.EmitActionBarStatusI18n("Status_ActionBar_UpdatingSteamPersona")
@@ -150,20 +159,29 @@ func SwapToAccount(steamID64 string, personaState int, extraLaunchArgs []string)
 		if personaErr := setPersonaStateLocalConfig(root, steamID64, pS); personaErr != nil {
 			attempt.Warning("persona_setting", personaErr)
 			steamLog().Warn("localconfig ePersonaState", slog.Any("err", personaErr))
+			preferenceErrs = append(preferenceErrs, fmt.Errorf("persona state: %w", personaErr))
 		}
 	}
 
-	attempt.Next("record_switch")
-	RecordTrayRecentAfterSwap(steamID64)
-	// These existing counters track settings changes, not authenticated logins.
-	if err := stats.IncrementSwitches("Steam"); err != nil {
-		return err
+	// MRU and stats are recorded only once the switch has actually
+	// landed (below): recording them here counted switches whose launch
+	// then failed, and a stats failure aborted before Steam relaunched.
+	recordSwitch := func() {
+		attempt.Next("record_switch")
+		RecordTrayRecentAfterSwap(steamID64)
+		if err := stats.IncrementSwitches("Steam"); err != nil {
+			steamLog().Warn("switch stats", slog.Any("err", err))
+		}
 	}
 
 	if !startsSteamAfterSwap(st.AutoStart, gameMode) {
 		attempt.Note(map[string]any{"launch": "skipped_auto_start_disabled"})
+		recordSwitch()
 		result = "settings_applied_launch_disabled"
 		tray.MaybeHideMainWindow()
+		if len(preferenceErrs) > 0 {
+			return errors.Join(preferenceErrs...)
+		}
 		return nil
 	}
 
@@ -177,15 +195,18 @@ func SwapToAccount(steamID64 string, personaState int, extraLaunchArgs []string)
 		WorkingDir:    root,
 		AsDesktopUser: winutil.IsProcessElevated() && !st.RunAsAdmin,
 	}
-	// Never record raw launch arguments: they can contain passwords or tokens.
 	attempt.Note(map[string]any{"executable": exe, "argument_count": len(args), "as_desktop_user": opts.AsDesktopUser})
-	if err := winutil.Start(exe, args, opts); err != nil {
+	if err := launchSteamVerified(exe, args, opts); err != nil {
 		return err
 	}
 	watchSteamLaunch(exe, args, opts)
+	recordSwitch()
 	attempt.Note(map[string]any{"steam_process_observed_after_launch": steamIsRunning()})
-	result = "launch_requested_login_unverified"
+	result = "launch_verified_login_unverified"
 	tray.MaybeHideMainWindow()
+	if len(preferenceErrs) > 0 {
+		return errors.Join(preferenceErrs...)
+	}
 	return nil
 }
 

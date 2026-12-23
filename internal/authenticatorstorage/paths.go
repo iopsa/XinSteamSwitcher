@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"XinSteamSwitcher/internal/steamguard/securefile"
@@ -100,11 +101,11 @@ func Directory(root, legacy, name string) (string, error) {
 	}
 	// Decided before the started marker lands: the marker is what tells a
 	// resumed copy apart from a merge into a live target folder.
-	keepExisting := mergeMissingOnly(source, target)
+	mode := mergeMode(source, target)
 	if err := writeMarker(filepath.Join(target, started), markerCopying); err != nil {
 		return "", err
 	}
-	manifest, err := copyTree(source, target, keepExisting)
+	manifest, err := copyTree(source, target, mode)
 	if err != nil {
 		return "", err
 	}
@@ -124,28 +125,71 @@ func Directory(root, legacy, name string) (string, error) {
 // prepareMigrationTarget readies target for a copy from the legacy folder,
 // creating it when absent. done reports that an earlier run already finished,
 // in which case the witness is updated to say so.
-// legacyVaultStranded reports a legacy vault (an "active" generation
-// pointer) whose target has no vault of its own.
-func legacyVaultStranded(source, target string) bool {
-	if _, err := os.Stat(filepath.Join(source, "active")); err != nil {
+// usableVaultDir reports whether dir holds a vault whose active
+// generation is actually there. An "active" pointer alone proves
+// nothing: a partial copy or a deleted generation leaves one behind,
+// and treating that as a vault stranded the real one in the legacy
+// folder (or blocked creating a new one) permanently.
+func usableVaultDir(dir string) bool {
+	raw, err := os.ReadFile(filepath.Join(dir, "active"))
+	if err != nil {
 		return false
 	}
-	if _, err := os.Stat(target); err != nil {
+	id := strings.TrimSpace(string(raw))
+	if id == "" || strings.ContainsAny(id, `/\`) {
 		return false
 	}
-	_, err := os.Stat(filepath.Join(target, "active"))
-	return os.IsNotExist(err)
+	for _, candidate := range []string{filepath.Join(dir, "generation-"+id), filepath.Join(dir, id)} {
+		if info, err := os.Stat(filepath.Join(candidate, "header.json")); err == nil && info.Mode().IsRegular() {
+			return true
+		}
+	}
+	return false
 }
 
-// mergeMissingOnly reports whether the copy must keep files the target
-// already has: merging a stranded legacy vault into a target that already
-// holds newer non-vault files must not overwrite them, while resuming an
-// interrupted copy must replace partial files.
-func mergeMissingOnly(source, target string) bool {
+func hasActivePointer(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, "active"))
+	return err == nil
+}
+
+// legacyVaultStranded reports a usable legacy vault whose target has no
+// usable vault of its own - no target at all, a target with only
+// non-vault files, or a target whose generation is missing/damaged.
+func legacyVaultStranded(source, target string) bool {
+	return usableVaultDir(source) && !usableVaultDir(target)
+}
+
+type copyMode int
+
+const (
+	// copyOverwrite replaces partial files: resuming an interrupted copy.
+	copyOverwrite copyMode = iota
+	// copyMergeVault keeps the target's non-vault files and overwrites
+	// its vault artifacts with the stranded legacy vault's.
+	copyMergeVault
+	// copySkipVault copies everything except vault artifacts: the legacy
+	// vault's generation is damaged, so carrying its pointer across
+	// would block creating a fresh vault while recovering nothing. The
+	// legacy folder itself is left untouched for manual recovery.
+	copySkipVault
+)
+
+func mergeMode(source, target string) copyMode {
 	if _, err := os.Stat(filepath.Join(target, started)); err == nil {
-		return false
+		return copyOverwrite
 	}
-	return legacyVaultStranded(source, target)
+	if legacyVaultStranded(source, target) {
+		return copyMergeVault
+	}
+	if hasActivePointer(source) && !usableVaultDir(source) && !usableVaultDir(target) {
+		return copySkipVault
+	}
+	return copyOverwrite
+}
+
+func isVaultArtifact(rel string) bool {
+	return rel == "active" || rel == "transaction.json" ||
+		strings.HasPrefix(rel, "generation-")
 }
 
 func prepareMigrationTarget(source, target, witness string) (done bool, err error) {
@@ -180,7 +224,7 @@ func prepareMigrationTarget(source, target, witness string) (done bool, err erro
 // copyTree copies source into target and returns each copied file's SHA-256 by
 // relative path. Only regular files are allowed, at most 100,000 of them and
 // 8 GiB in total.
-func copyTree(source, target string, keepExisting bool) (map[string][32]byte, error) {
+func copyTree(source, target string, mode copyMode) (map[string][32]byte, error) {
 	manifest := map[string][32]byte{}
 	var total int64
 	err := filepath.WalkDir(source, func(path string, entry fs.DirEntry, walkErr error) error {
@@ -201,6 +245,12 @@ func copyTree(source, target string, keepExisting bool) (map[string][32]byte, er
 		if err := ValidatePath(destination); err != nil {
 			return err
 		}
+		if mode == copySkipVault && isVaultArtifact(rel) {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if entry.IsDir() {
 			if rel == "." {
 				return nil
@@ -218,7 +268,7 @@ func copyTree(source, target string, keepExisting bool) (map[string][32]byte, er
 		if !info.Mode().IsRegular() || len(manifest) >= 100000 || info.Size() < 0 || total+info.Size() > 8<<30 {
 			return errors.New("authenticator migration exceeds supported file types or size")
 		}
-		if keepExisting {
+		if mode == copyMergeVault && !isVaultArtifact(rel) {
 			if _, err := os.Stat(destination); err == nil {
 				return nil
 			}
