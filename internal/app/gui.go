@@ -68,8 +68,10 @@ const (
 	// + the floating action bar, so further accounts scroll inside the
 	// grid. The interface-scale applier multiplies it by the interface zoom
 	// (capped so the scaled window fits the monitor's work area), so the
-	// physical size adapts
-	// to every resolution from 480p to 4K while the layout never changes.
+	// physical size adapts to every resolution from 480p to 4K while the
+	// layout never changes. Automatic zoom presents it compact - 55% of
+	// the former size, floored for readability at 1080p and below (see
+	// desktopAutoZoom); a manual interface scale overrides that.
 	mainWindowWidth  = 955
 	mainWindowHeight = 540
 	// Smallest the fixed size may clamp to on a tiny desktop.

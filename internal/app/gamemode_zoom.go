@@ -472,17 +472,39 @@ func mainWindowZoom(scale float64, gameMode bool, screenWidth, screenHeight int)
 	return desktopAutoZoom(screenWidth, screenHeight)
 }
 
+const (
+	// desktopAutoWindowScale is the compact fixed-window size the user
+	// picked (preview C): 55% of the former automatic size at every
+	// resolution, so 2K presents 709x401 instead of 1289x729 and 4K
+	// 1051x594 instead of 1910x1080. The 955x540 CSS layout, five-column
+	// grid and action-bar pill scale together under the zoom, so their
+	// proportions never change. A manual interface scale still overrides
+	// this outright for anyone who wants the window larger.
+	desktopAutoWindowScale = 0.55
+	// desktopAutoZoomFloor keeps the compact size readable where 55%
+	// would shrink it past use: at 1080p and below the raw factor lands
+	// at 525x297 or smaller (394x223 at 480p), with account names and
+	// the pill under 9px. The floor presents 621x351 there instead,
+	// which still fits an 854x480 work area and a 640x480 one.
+	desktopAutoZoomFloor = 0.65
+)
+
 // desktopAutoZoom adapts the UI to any desktop resolution. The effective
-// (DIP) size already accounts for Windows display scaling, so the zoom only
-// has to bring the presented size back toward 1920x1080: small desktops
-// shrink toward 0.75 so more fits, 2K/4K at 100% grow so the UI is not tiny,
-// and a 4K panel at 150% (2560x1440 DIP) lands near the same physical size
-// as 4K at 100%. Rounded to 0.05 steps to avoid odd fractional zooms.
+// (DIP) size already accounts for Windows display scaling, so the base zoom
+// only has to bring the presented size back toward 1920x1080: small
+// desktops shrink toward 0.75 so more fits, 2K/4K at 100% grow so the UI
+// is not tiny, and a 4K panel at 150% (2560x1440 DIP) lands near the same
+// physical size as 4K at 100%. The base is rounded to 0.05 steps, then the
+// compact-window factor and readability floor above are applied.
 func desktopAutoZoom(screenWidth, screenHeight int) float64 {
 	if screenWidth <= 0 || screenHeight <= 0 {
-		return 1
+		return desktopAutoZoomFloor
 	}
 	zoom := math.Min(float64(screenWidth)/1920, float64(screenHeight)/1080)
 	zoom = math.Max(0.75, math.Min(2, zoom))
-	return math.Round(zoom*20) / 20
+	zoom = math.Round(zoom*20) / 20
+	// Rounded to 4 decimals so 1.35*0.55 presents as exactly 0.7425
+	// (709x401 at 2K) instead of a binary-float tail.
+	zoom = math.Round(zoom*desktopAutoWindowScale*10000) / 10000
+	return math.Max(desktopAutoZoomFloor, zoom)
 }

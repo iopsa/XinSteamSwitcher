@@ -228,7 +228,7 @@ func TestMainWindowZoomManualAndAutomatic(t *testing.T) {
 		height   int
 		want     float64
 	}{
-		{0, false, 1920, 1080, 1}, {0, true, 1280, 800, 1280.0 / gameModeCSSWidth},
+		{0, false, 1920, 1080, desktopAutoZoomFloor}, {0, true, 1280, 800, 1280.0 / gameModeCSSWidth},
 		{0, true, 0, 0, 2}, {0.75, false, 3840, 2160, 0.75}, {1.25, true, 1280, 800, 1.25},
 		{1, false, 854, 480, 1},
 	} {
@@ -301,21 +301,24 @@ func TestDesktopAutoZoomAllResolutions(t *testing.T) {
 		height int
 		want   float64
 	}{
-		{"640x480", 640, 480, 0.75},
-		{"854x480", 854, 480, 0.75},
-		{"1280x720", 1280, 720, 0.75},
-		{"1366x768", 1366, 768, 0.75},
-		{"1600x900", 1600, 900, 0.85},
-		{"1920x1080 100%", 1920, 1080, 1},
-		{"1920x1080 125% (1536x864 DIP)", 1536, 864, 0.8},
-		{"1920x1080 150% (1280x720 DIP)", 1280, 720, 0.75},
-		{"2560x1440 100%", 2560, 1440, 1.35},
-		{"2560x1440 150% (1707x960 DIP)", 1707, 960, 0.9},
-		{"3440x1440 ultrawide", 3440, 1440, 1.35},
-		{"3840x2160 100%", 3840, 2160, 2},
-		{"3840x2160 150% (2560x1440 DIP)", 2560, 1440, 1.35},
-		{"3840x2160 200% (1920x1080 DIP)", 1920, 1080, 1},
-		{"unknown screen", 0, 0, 1},
+		// Compact size C: 55% of the former automatic zoom, floored at
+		// desktopAutoZoomFloor where that would shrink past readability
+		// (1080p and below, and scaled-down 2K/4K DIP sizes).
+		{"640x480", 640, 480, desktopAutoZoomFloor},
+		{"854x480", 854, 480, desktopAutoZoomFloor},
+		{"1280x720", 1280, 720, desktopAutoZoomFloor},
+		{"1366x768", 1366, 768, desktopAutoZoomFloor},
+		{"1600x900", 1600, 900, desktopAutoZoomFloor},
+		{"1920x1080 100%", 1920, 1080, desktopAutoZoomFloor},
+		{"1920x1080 125% (1536x864 DIP)", 1536, 864, desktopAutoZoomFloor},
+		{"1920x1080 150% (1280x720 DIP)", 1280, 720, desktopAutoZoomFloor},
+		{"2560x1440 100%", 2560, 1440, 1.35 * desktopAutoWindowScale},
+		{"2560x1440 150% (1707x960 DIP)", 1707, 960, desktopAutoZoomFloor},
+		{"3440x1440 ultrawide", 3440, 1440, 1.35 * desktopAutoWindowScale},
+		{"3840x2160 100%", 3840, 2160, 2 * desktopAutoWindowScale},
+		{"3840x2160 150% (2560x1440 DIP)", 2560, 1440, 1.35 * desktopAutoWindowScale},
+		{"3840x2160 200% (1920x1080 DIP)", 1920, 1080, desktopAutoZoomFloor},
+		{"unknown screen", 0, 0, desktopAutoZoomFloor},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := desktopAutoZoom(tc.width, tc.height); got != tc.want {
@@ -326,25 +329,33 @@ func TestDesktopAutoZoomAllResolutions(t *testing.T) {
 }
 
 func TestFixedMainWindowSizePerResolution(t *testing.T) {
-	// Zoom is desktopAutoZoom for the screen; work area excludes taskbar.
+	// Automatic zoom for the screen, capped to the work area (which
+	// excludes the taskbar) exactly as planInterfaceScale derives it.
+	// Compact size C: 55% of the former size, floored at 621x351 where
+	// 55% would shrink past readability.
 	for _, tc := range []struct {
 		name       string
-		zoom       float64
+		screenW    int
+		screenH    int
 		workArea   application.Rect
 		wantWidth  int
 		wantHeight int
 	}{
-		{"640x480", 0.75, application.Rect{Width: 640, Height: 440}, 640, 405},
-		{"854x480", 0.75, application.Rect{Width: 854, Height: 440}, 716, 405},
-		{"1280x720", 0.75, application.Rect{Width: 1280, Height: 680}, 716, 405},
-		{"1920x1080", 1, application.Rect{Width: 1920, Height: 1040}, 955, 540},
-		{"2560x1440", 1.35, application.Rect{Width: 2560, Height: 1400}, 1289, 729},
-		{"3840x2160", 2, application.Rect{Width: 3840, Height: 2120}, 1910, 1080},
+		{"640x480", 640, 480, application.Rect{Width: 640, Height: 440}, 621, 351},
+		{"854x480", 854, 480, application.Rect{Width: 854, Height: 440}, 621, 351},
+		{"1280x720", 1280, 720, application.Rect{Width: 1280, Height: 680}, 621, 351},
+		{"1920x1080", 1920, 1080, application.Rect{Width: 1920, Height: 1040}, 621, 351},
+		{"2560x1440", 2560, 1440, application.Rect{Width: 2560, Height: 1400}, 709, 401},
+		{"3840x2160", 3840, 2160, application.Rect{Width: 3840, Height: 2120}, 1051, 594},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			width, height := fixedMainWindowSize(tc.zoom, tc.workArea)
+			zoom := capZoomToWorkArea(desktopAutoZoom(tc.screenW, tc.screenH), tc.workArea)
+			width, height := fixedMainWindowSize(zoom, tc.workArea)
 			if width != tc.wantWidth || height != tc.wantHeight {
 				t.Fatalf("fixed = %dx%d, want %dx%d", width, height, tc.wantWidth, tc.wantHeight)
+			}
+			if width > tc.workArea.Width || height > tc.workArea.Height {
+				t.Fatalf("fixed %dx%d exceeds work area %+v", width, height, tc.workArea)
 			}
 		})
 	}
@@ -516,8 +527,11 @@ func TestMoveToAnotherMonitorSettlesThenApplies(t *testing.T) {
 	win.emit(events.Common.WindowRuntimeReady)
 	(<-dispatched)()
 	bigZoom := win.zoom
-	if bigZoom <= 1 {
-		t.Fatalf("automatic zoom on big screen = %v, want > 1", bigZoom)
+	if want := 1.35 * desktopAutoWindowScale; bigZoom != want {
+		t.Fatalf("automatic zoom on big screen = %v, want %v (compact size C)", bigZoom, want)
+	}
+	if win.bounds.Width != 709 || win.bounds.Height != 401 {
+		t.Fatalf("compact size on 2K = %dx%d, want 709x401", win.bounds.Width, win.bounds.Height)
 	}
 	callsAfterReady := win.setBoundsCalls
 
