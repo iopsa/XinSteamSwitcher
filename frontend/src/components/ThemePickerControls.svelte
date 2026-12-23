@@ -25,6 +25,8 @@
   const showWindowsAccent = supportsWindowsThemeAccent();
 
   let accentOpen = false;
+  let accentToggleEl: HTMLButtonElement | null = null;
+  let accentMenuEl: HTMLUListElement | null = null;
   let customAccentInput: HTMLInputElement | null = null;
   // The slider's requested position while a flip is still persisting: rapid
   // clicks toggle from what the user last asked for, not from the store,
@@ -52,6 +54,49 @@
     });
   }
 
+  function accentMenuItems(): HTMLButtonElement[] {
+    return accentMenuEl
+      ? [...accentMenuEl.querySelectorAll<HTMLButtonElement>(".accent-dropdown-item:not(:disabled)")]
+      : [];
+  }
+
+  async function openAccentMenu(focusItem: boolean): Promise<void> {
+    accentOpen = true;
+    if (!focusItem) return;
+    await tick();
+    const items = accentMenuItems();
+    (items.find((item) => item.classList.contains("active")) ?? items[0])?.focus();
+  }
+
+  function closeAccentMenu(returnFocus: boolean): void {
+    accentOpen = false;
+    if (returnFocus) accentToggleEl?.focus();
+  }
+
+  function onAccentToggleKeydown(e: KeyboardEvent): void {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    void openAccentMenu(true);
+  }
+
+  function onAccentMenuKeydown(e: KeyboardEvent): void {
+    const items = accentMenuItems();
+    if (items.length === 0) return;
+    const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+    let next: number | null = null;
+    if (e.key === "ArrowDown") next = idx < 0 ? 0 : (idx + 1) % items.length;
+    else if (e.key === "ArrowUp") next = idx < 0 ? items.length - 1 : (idx - 1 + items.length) % items.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = items.length - 1;
+    else if (e.key === "Tab") {
+      closeAccentMenu(false);
+      return;
+    }
+    if (next === null) return;
+    e.preventDefault();
+    items[next]?.focus();
+  }
+
   async function pickTheme(id: string): Promise<void> {
     requestedThemeId = id;
     try {
@@ -70,7 +115,7 @@
     } catch (e) {
       showSaveError(e);
     } finally {
-      accentOpen = false;
+      closeAccentMenu(true);
     }
   }
 
@@ -96,7 +141,7 @@
     } catch (e) {
       showSaveError(e);
     } finally {
-      accentOpen = false;
+      closeAccentMenu(true);
     }
   }
 
@@ -147,14 +192,16 @@
         class="dropdown accent-dropdown"
         class:show={accentOpen}
         use:dropdownDismiss={accentOpen}
-        on:dismiss={() => (accentOpen = false)}
+        on:dismiss={() => closeAccentMenu(true)}
       >
         <button
           type="button"
+          bind:this={accentToggleEl}
           class="dropdown-toggle accent-toggle"
           aria-haspopup="menu"
           aria-expanded={accentOpen}
-          on:click={() => (accentOpen = !accentOpen)}
+          on:click={() => (accentOpen ? closeAccentMenu(false) : void openAccentMenu(false))}
+          on:keydown={onAccentToggleKeydown}
         >
           <span class="theme-accent-chip" style={`--accent-chip-color: ${currentAccent.color}`}></span>
           <span class="accent-toggle-label">
@@ -171,7 +218,9 @@
 
         {#if accentOpen}
           <ul
+            bind:this={accentMenuEl}
             role="menu"
+            on:keydown={onAccentMenuKeydown}
             aria-label={$t("Settings_AccentColor")}
             class="custom-dropdown-menu dropdown-menu accent-dropdown-menu"
             use:viewportDropdown
@@ -182,6 +231,7 @@
               <button
                 type="button"
                 class="dropdown-item accent-dropdown-item"
+                role="menuitem"
                 class:active={currentAccent.isCustom}
                 on:click={() => void pickCustomAccent()}
               >
@@ -198,6 +248,7 @@
                 <button
                   type="button"
                   class="dropdown-item accent-dropdown-item"
+                role="menuitem"
                   class:active={$currentThemeAccentKey === WINDOWS_THEME_ACCENT_KEY}
                   on:click={() => void pickWindowsAccent()}
                 >
@@ -215,6 +266,7 @@
                 <button
                   type="button"
                   class="dropdown-item accent-dropdown-item"
+                role="menuitem"
                   class:active={$currentThemeAccentKey
                     ? $currentThemeAccentKey === accent.id
                     : accent.id === currentTheme.defaultAccentKey}

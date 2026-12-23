@@ -7,6 +7,7 @@
 
   /** Shown only for factors the user can have several of, so they can be told apart. */
   export let askName = false;
+  export let modalId = 0;
   export let nameLabel = "";
   export let namePlaceholder = "";
   export let intro = "";
@@ -50,7 +51,7 @@
 
   function finish(result: NewFactorOptions | null): void {
     onDone(result);
-    dismissModal();
+    dismissModal(undefined, modalId || undefined);
   }
 </script>
 

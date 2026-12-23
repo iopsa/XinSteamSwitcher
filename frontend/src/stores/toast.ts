@@ -152,7 +152,11 @@ export function pushToast(input: ToastInput): string {
   const durationMs = resolvedDurationMs(input)
   const title = (input.title ?? '').trim()
   const message = (input.message ?? '').trim()
-  const key = contentKey({ type: input.type, title, message })
+  // Backend/window payloads are not case-consistent ("Error" vs "error"):
+  // eviction and de-duplication compared the raw string, so a capitalised
+  // error could be evicted as info and duplicates failed to merge.
+  const type = input.type.trim().toLowerCase()
+  const key = contentKey({ type, title, message })
 
   const visibleIdx = visible.findIndex((t) => contentKey(t) === key)
   if (visibleIdx >= 0) {
@@ -175,7 +179,7 @@ export function pushToast(input: ToastInput): string {
 
   const item: ToastItem = {
     id: crypto.randomUUID(),
-    type: input.type,
+    type,
     title,
     message,
     count: 1,

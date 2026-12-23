@@ -222,9 +222,16 @@ type Service struct {
 	// operation. s.mu alone was dropped between reading the stage path
 	// and using it (the safety backup runs outside it), so a cancel or a
 	// second plan could delete the stage mid-commit.
-	restoreMergeMu             sync.Mutex
-	restoreMergeStage          string
-	restoreMergeSource         string
+	restoreMergeMu     sync.Mutex
+	restoreMergeStage  string
+	restoreMergeSource string
+	// restoreMergeSourcePath is the canonical backup folder the stage was
+	// copied from; restoreMergeReusable marks a stage a password retry may
+	// reuse. A stage left by a partial commit is not reusable: the next
+	// plan is a new choice of backup and must stage that backup, not
+	// silently re-plan the old copy.
+	restoreMergeSourcePath     string
+	restoreMergeReusable       bool
 	timeState                  *otp.TimeState
 	timeSync                   *timesync.Client
 	timeSyncCancel             context.CancelFunc

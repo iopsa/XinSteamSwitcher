@@ -16,6 +16,10 @@ export function steamAccountVisualKey(account: SteamAccountRow): string {
     account.currentSession ?? false,
     account.offline ?? false,
     account.vac ?? false,
+    // Ban badge/name state: hiding a ban flips these without touching vac,
+    // and the tile (and its context menu) kept painting the old state.
+    account.hasVisibleBan ?? false,
+    account.banStatusHidden ?? false,
     account.ltd ?? false,
     account.lastLogin ?? "",
     account.showSteamId ?? false,

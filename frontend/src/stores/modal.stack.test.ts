@@ -6,6 +6,7 @@ import {
   dismissModal,
   dismissSteamGuardModal,
   modalBusy,
+  modalStackStore,
   openAlert,
   openConfirm,
   openPrompt,
@@ -53,6 +54,30 @@ describe("modal stack", () => {
     dismissModal();
     await first;
     expect(get(modalBusy)).toBe(false);
+  });
+
+  it("busy and dismiss honour the owning modal, not the top", async () => {
+    const first = openPrompt({ title: "First" });
+    const firstId = get(activeModal)!.id;
+    const second = openConfirm({ title: "Second" });
+    expect(get(modalStackStore).map((m) => m.title)).toEqual(["First", "Second"]);
+
+    // The covered body reporting busy must not block the dialog on top.
+    setModalBusy(true, firstId);
+    expect(get(modalBusy)).toBe(false);
+    setModalBusy(false, firstId);
+
+    // The covered body finishing closes itself, not the top dialog.
+    dismissModal("done", firstId);
+    await expect(first).resolves.toBe("done");
+    expect(get(activeModal)?.title).toBe("Second");
+
+    // A stale owner id pops nothing.
+    dismissModal(true, firstId);
+    expect(get(activeModal)?.title).toBe("Second");
+    dismissModal(true);
+    await expect(second).resolves.toBe(true);
+    expect(get(modalStackStore)).toEqual([]);
   });
 
   it("dismissSteamGuardModal settles it even under another dialog", async () => {

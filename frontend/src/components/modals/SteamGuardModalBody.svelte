@@ -76,6 +76,7 @@
   export let entry: SteamGuardModalEntry = "account";
   export let knownAccounts: SteamGuardAccountSummary[] = [];
   export let controller: SteamGuardModalController;
+  export let modalId = 0;
 
   let state: SteamGuardModalState = initialSteamGuardModalState(account, entry);
   const contentProtection = new SteamGuardContentProtectionLease(controller);
@@ -433,14 +434,14 @@
 				return null;
 		}
 	})();
-	$: setModalBackAction(headerBackAction);
+	$: setModalBackAction(headerBackAction, modalId || undefined);
 	// Escape, the backdrop and the close button mean the same thing as that back
 	// button, so they answer to the same busy state: a pending unlock can be
 	// waiting on a security-key prompt this modal has no way to call off.
-	$: setModalBusy(busy);
+	$: setModalBusy(busy, modalId || undefined);
 	onDestroy(() => {
-		clearModalBackAction();
-		setModalBusy(false);
+		clearModalBackAction(modalId || undefined);
+		setModalBusy(false, modalId || undefined);
 	});
 	// Whose vault record the picker is listed under, and so also whether there is
 	// a picker to go back to at all: with nothing to anchor a listing on, the
@@ -880,7 +881,7 @@
     // nothing behind this screen either - the way out is out of the modal.
     const anchor = listingAnchor;
     if (!anchor) {
-      dismissModal();
+      dismissModal(undefined, modalId || undefined);
       return;
     }
     busy = true;
@@ -940,7 +941,7 @@
       void openAccountScreen(pickerReturnAccount);
       return;
     }
-    dismissModal();
+    dismissModal(undefined, modalId || undefined);
   }
 
   async function showConfirmations(): Promise<void> {
@@ -1293,7 +1294,7 @@
 		vaultSetupOnly = false;
 		if (returnToSetup()) return;
 		// Nothing behind it, which is every way in that is not the setup page.
-		dismissModal();
+		dismissModal(undefined, modalId || undefined);
 	}
 
 	function restartSetup(): void {
@@ -2134,7 +2135,7 @@
 				vaultStatus = null;
 				authMessage = "";
 			},
-			dismiss: dismissModal,
+			dismiss: () => dismissModal(undefined, modalId || undefined),
 		});
 	}
 

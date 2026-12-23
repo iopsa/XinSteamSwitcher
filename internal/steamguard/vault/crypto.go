@@ -252,9 +252,15 @@ func deriveSlotKey(h header, slot keySlot, creds Credentials) ([]byte, error) {
 // alternatives, so the first one that opens wins.
 func openVaultKey(h header, creds Credentials) ([]byte, error) {
 	attempted := false
+	invalid := false
 	for _, slot := range h.Slots {
 		kek, err := deriveSlotKey(h, slot, creds)
 		if errors.Is(err, errFactorUnavailable) {
+			continue
+		}
+		if errors.Is(err, ErrInvalidFormat) {
+			// A poison slot must not brick the ways in after it.
+			invalid = true
 			continue
 		}
 		if err != nil {
@@ -273,6 +279,9 @@ func openVaultKey(h header, creds Credentials) ([]byte, error) {
 		return key, nil
 	}
 	if !attempted {
+		if invalid {
+			return nil, ErrInvalidFormat
+		}
 		return nil, ErrFactorRequired
 	}
 	return nil, ErrInvalidPassword

@@ -324,17 +324,30 @@ func reservedTagName(name string) bool {
 // findManagedTagID finds the app-managed definition for name, never a user
 // tag that merely shares it.
 func findManagedTagID(f *idsFile, name string) string {
+	ids := findManagedTagIDs(f, name)
+	if len(ids) == 0 {
+		return ""
+	}
+	return ids[0]
+}
+
+// findManagedTagIDs finds every app-managed definition for name. A file
+// can hold duplicates - a legacy definition beside the canonical one,
+// both recognised as the sweep's - and acting on only one (whichever the
+// map yielded) left the other assigned, displayed twice, and impossible
+// to clear. Sorted so the keeper is stable across calls.
+func findManagedTagIDs(f *idsFile, name string) []string {
+	var ids []string
 	for id, def := range f.Tags {
-		if strings.EqualFold(strings.TrimSpace(def.Name), name) && def.Managed {
-			return id
+		// Managed flag is identity (it also covers the special
+		// drop-claimed tag, which is not a sweep tag); the colour
+		// recognises pre-flag sweep definitions.
+		if strings.EqualFold(strings.TrimSpace(def.Name), name) && (def.Managed || isSweepManagedDef(def)) {
+			ids = append(ids, id)
 		}
 	}
-	for id, def := range f.Tags {
-		if strings.EqualFold(strings.TrimSpace(def.Name), name) && isSweepManagedDef(def) {
-			return id
-		}
-	}
-	return ""
+	sort.Strings(ids)
+	return ids
 }
 
 func managedTagColorFor(name string) string {
@@ -356,15 +369,15 @@ func ClearManagedTag(platformKey, name string) error {
 		return nil
 	}
 	return withIdsFile(platformKey, func(f *idsFile) (bool, error) {
-		tagID := findManagedTagID(f, name)
-		if tagID == "" {
+		tagIDs := findManagedTagIDs(f, name)
+		if len(tagIDs) == 0 {
 			return false, nil
 		}
 		changed := false
 		for uid, ids := range f.AccountTags {
 			remaining := make([]string, 0, len(ids))
 			for _, id := range ids {
-				if id != tagID {
+				if !containsTagID(tagIDs, id) {
 					remaining = append(remaining, id)
 				}
 			}
@@ -377,7 +390,9 @@ func ClearManagedTag(platformKey, name string) error {
 			} else {
 				f.AccountTags[uid] = remaining
 			}
-			clearAccountTagExpiry(f, uid, tagID)
+			for _, tagID := range tagIDs {
+				clearAccountTagExpiry(f, uid, tagID)
+			}
 		}
 		if !changed {
 			return false, nil
@@ -479,25 +494,32 @@ func SetExclusiveManagedTags(platformKey, uniqueID string, names []string, activ
 }
 
 func setManagedTagInFile(f *idsFile, uniqueID, name string, on bool, normalizedExpiry string) (bool, error) {
-	tagID := findManagedTagID(f, name)
-	if tagID != "" && !f.Tags[tagID].Managed {
-		def := f.Tags[tagID]
+	tagIDs := findManagedTagIDs(f, name)
+	tagID := ""
+	if len(tagIDs) > 0 {
+		tagID = tagIDs[0]
+	}
+	for _, id := range tagIDs {
+		if f.Tags[id].Managed {
+			continue
+		}
+		def := f.Tags[id]
 		def.Managed = true
 		// Adopt under the canonical name too, so the list shows one
 		// spelling however the legacy definition was cased.
 		if canonical, ok := canonicalManagedTagName(def.Name); ok {
 			def.Name = canonical
 		}
-		f.Tags[tagID] = def
+		f.Tags[id] = def
 	}
 
 	if !on {
-		if tagID == "" {
+		if len(tagIDs) == 0 {
 			return false, nil
 		}
 		remaining := make([]string, 0, len(f.AccountTags[uniqueID]))
 		for _, id := range f.AccountTags[uniqueID] {
-			if id != tagID {
+			if !containsTagID(tagIDs, id) {
 				remaining = append(remaining, id)
 			}
 		}
@@ -509,7 +531,9 @@ func setManagedTagInFile(f *idsFile, uniqueID, name string, on bool, normalizedE
 		} else {
 			f.AccountTags[uniqueID] = remaining
 		}
-		clearAccountTagExpiry(f, uniqueID, tagID)
+		for _, id := range tagIDs {
+			clearAccountTagExpiry(f, uniqueID, id)
+		}
 		pruneUnusedTagDefinitions(f)
 		return true, nil
 	}
@@ -522,6 +546,17 @@ func setManagedTagInFile(f *idsFile, uniqueID, name string, on bool, normalizedE
 		}
 		f.Tags[tagID] = tagFileEntry{Name: name, Color: managedTagColorFor(name), Managed: true}
 	}
+	// One keeper assignment: duplicate definitions of the same managed
+	// tag come off this account, so it never displays twice.
+	kept := make([]string, 0, len(f.AccountTags[uniqueID])+1)
+	for _, id := range f.AccountTags[uniqueID] {
+		if containsTagID(tagIDs, id) && !strings.EqualFold(strings.TrimSpace(id), tagID) {
+			clearAccountTagExpiry(f, uniqueID, id)
+			continue
+		}
+		kept = append(kept, id)
+	}
+	f.AccountTags[uniqueID] = kept
 	if !containsTagID(f.AccountTags[uniqueID], tagID) {
 		f.AccountTags[uniqueID] = append(f.AccountTags[uniqueID], tagID)
 	}
@@ -532,6 +567,7 @@ func setManagedTagInFile(f *idsFile, uniqueID, name string, on bool, normalizedE
 		}
 		f.AccountTagExpiries[uniqueID][tagID] = normalizedExpiry
 	}
+	pruneUnusedTagDefinitions(f)
 	return true, nil
 }
 

@@ -19,6 +19,7 @@ import {
 } from "./dom";
 import { supportsWindowsThemeAccent } from "./dom";
 import { currentThemeId, currentThemeAccentKey, currentThemeCustomAccentColor, currentWindowsThemeAccentColor } from "./stores";
+import { CHUNK_LOAD_TIMEOUT_MS, withLoadTimeout } from "../loadTimeout";
 
 const THEME_STORAGE_KEY = "xss:theme";
 const THEME_ACCENT_STORAGE_KEY = "xss:theme-accent";
@@ -185,7 +186,9 @@ async function applyTheme(id: string): Promise<void> {
   }
 
   const load = themeStyles[key];
-  const css = await load();
+  // A hung CSS chunk would also wedge the serialised theme-op queue behind
+  // it, so every later flip/accent pick queued forever with no error.
+  const css = await withLoadTimeout(load(), CHUNK_LOAD_TIMEOUT_MS, "Theme chunk timed out");
   if (requestId !== activeThemeRequestId) {
     return;
   }

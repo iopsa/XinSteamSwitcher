@@ -13,6 +13,7 @@
   };
 
   export let keys: SecurityKeyRow[] = [];
+  export let modalId = 0;
   export let available = true;
   export let unavailableReason = "";
   export let busy = false;
@@ -31,7 +32,7 @@
   function finish(chosen: () => void): void {
     chosen();
     onDone(null);
-    dismissModal();
+    dismissModal(undefined, modalId || undefined);
   }
 
   function blockReason(row: SecurityKeyRow): string {

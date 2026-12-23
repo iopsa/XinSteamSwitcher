@@ -99,10 +99,20 @@ func Directory(root, legacy, name string) (string, error) {
 		resolved[target] = true
 		return target, nil
 	}
-	// Decided before the started marker lands: the marker is what tells a
-	// resumed copy apart from a merge into a live target folder.
+	// Decided before the started marker lands, and recorded in it: a
+	// resumed copy must keep the mode it started with. Recomputing (or
+	// defaulting to overwrite) on resume overwrote the live target's
+	// newer non-vault files in merge mode, and copied a damaged legacy
+	// vault across in skip mode.
 	mode := mergeMode(source, target)
-	if err := writeMarker(filepath.Join(target, started), markerCopying); err != nil {
+	if err := writeMarker(filepath.Join(target, started), markerForMode(mode)); err != nil {
+		return "", err
+	}
+	// A completed marker from an earlier migration must not make this
+	// copy look finished if it is interrupted. Removed after the new
+	// started marker lands, so a crash between the two still recomputes
+	// the same mode from the untouched target.
+	if err := os.Remove(filepath.Join(target, completed)); err != nil && !os.IsNotExist(err) {
 		return "", err
 	}
 	manifest, err := copyTree(source, target, mode)
@@ -118,6 +128,9 @@ func Directory(root, legacy, name string) (string, error) {
 	if err := writeMarker(witness, markerComplete); err != nil {
 		return "", err
 	}
+	// Best effort: a leftover started marker beside a completed one is
+	// read as a finished migration, never as a resume.
+	_ = os.Remove(filepath.Join(target, started))
 	resolved[target] = true
 	return target, nil
 }
@@ -129,22 +142,49 @@ func Directory(root, legacy, name string) (string, error) {
 // generation is actually there. An "active" pointer alone proves
 // nothing: a partial copy or a deleted generation leaves one behind,
 // and treating that as a vault stranded the real one in the legacy
-// folder (or blocked creating a new one) permanently.
+// folder (or blocked creating a new one) permanently. The check mirrors
+// the vault's own shape - a 36-byte UUID pointer, its generation folder,
+// a non-empty header and keyring, and the records folder - because
+// anything looser counted a header-only partial copy (or a pointer at
+// some unrelated folder) as a vault and stranded the real one.
 func usableVaultDir(dir string) bool {
 	raw, err := os.ReadFile(filepath.Join(dir, "active"))
-	if err != nil {
+	if err != nil || len(raw) != 36 {
 		return false
 	}
-	id := strings.TrimSpace(string(raw))
-	if id == "" || strings.ContainsAny(id, `/\`) {
+	id := string(raw)
+	if !vaultGenerationID(id) {
 		return false
 	}
-	for _, candidate := range []string{filepath.Join(dir, "generation-"+id), filepath.Join(dir, id)} {
-		if info, err := os.Stat(filepath.Join(candidate, "header.json")); err == nil && info.Mode().IsRegular() {
-			return true
+	generation := filepath.Join(dir, "generation-"+id)
+	for _, name := range []string{"header.json", "keyring.bin"} {
+		info, err := os.Stat(filepath.Join(generation, name))
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			return false
 		}
 	}
-	return false
+	info, err := os.Stat(filepath.Join(generation, "records"))
+	return err == nil && info.IsDir()
+}
+
+// vaultGenerationID matches the vault's UUID generation ids.
+func vaultGenerationID(id string) bool {
+	if len(id) != 36 {
+		return false
+	}
+	for i, r := range id {
+		switch i {
+		case 8, 13, 18, 23:
+			if r != '-' {
+				return false
+			}
+		default:
+			if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func hasActivePointer(dir string) bool {
@@ -175,8 +215,18 @@ const (
 )
 
 func mergeMode(source, target string) copyMode {
-	if _, err := os.Stat(filepath.Join(target, started)); err == nil {
-		return copyOverwrite
+	// A started marker with no completed marker beside it is an
+	// interrupted copy resuming: keep the mode it began with, which
+	// the partial target can no longer be trusted to recompute (a
+	// half-copied generation already looks usable, and a skip copy
+	// leaves the damaged pointer looking copyable). A legacy marker
+	// with no mode recorded falls through to recomputing, which at
+	// least keeps skip mode; merge resumes from before the mode was
+	// recorded cannot be told apart from a plain copy.
+	if mode, ok := startedMode(target); ok {
+		if ready, err := os.ReadFile(filepath.Join(target, completed)); err != nil || !bytes.Equal(ready, markerComplete) {
+			return mode
+		}
 	}
 	if legacyVaultStranded(source, target) {
 		return copyMergeVault
@@ -185,6 +235,36 @@ func mergeMode(source, target string) copyMode {
 		return copySkipVault
 	}
 	return copyOverwrite
+}
+
+// markerForMode records the copy mode in the started marker.
+func markerForMode(mode copyMode) []byte {
+	switch mode {
+	case copyMergeVault:
+		return []byte("copying:merge\n")
+	case copySkipVault:
+		return []byte("copying:skip\n")
+	default:
+		return markerCopying
+	}
+}
+
+// startedMode reads the mode an interrupted copy recorded, if any.
+func startedMode(target string) (copyMode, bool) {
+	raw, err := os.ReadFile(filepath.Join(target, started))
+	if err != nil {
+		return copyOverwrite, false
+	}
+	switch string(raw) {
+	case "copying:merge\n":
+		return copyMergeVault, true
+	case "copying:skip\n":
+		return copySkipVault, true
+	}
+	// A plain legacy marker recorded no mode; recomputing is the best
+	// available answer for it, and for a plain overwrite copy it
+	// recomputes to overwrite anyway.
+	return copyOverwrite, false
 }
 
 func isVaultArtifact(rel string) bool {
@@ -215,7 +295,9 @@ func prepareMigrationTarget(source, target, witness string) (done bool, err erro
 	if markErr != nil && !os.IsNotExist(markErr) {
 		return false, markErr
 	}
-	if markErr == nil && !bytes.Equal(marker, markerCopying) {
+	if markErr == nil && !bytes.Equal(marker, markerCopying) &&
+		!bytes.Equal(marker, markerForMode(copyMergeVault)) &&
+		!bytes.Equal(marker, markerForMode(copySkipVault)) {
 		return false, errors.New("invalid authenticator migration marker")
 	}
 	return false, nil

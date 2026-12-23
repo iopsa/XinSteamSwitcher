@@ -98,7 +98,7 @@ func (s *SteamService) RunAdvancedClearingAction(action string) (AdvancedClearRe
 	if err != nil {
 		return AdvancedClearResult{}, err
 	}
-	root = accountsRoot(strings.TrimSpace(root))
+	root = advancedClearingRoot(strings.TrimSpace(root))
 	if action != acCloseSteam && !strings.HasPrefix(action, "reg_") {
 		if root == "" {
 			return AdvancedClearResult{}, fmt.Errorf("steam install folder not found")
@@ -190,6 +190,46 @@ func (s *SteamService) RunAdvancedClearingAction(action string) (AdvancedClearRe
 		return AdvancedClearResult{Lines: lines}, fmt.Errorf("advanced clearing incomplete: %d item(s) could not be removed", failures)
 	}
 	return AdvancedClearResult{Lines: lines}, nil
+}
+
+// advancedClearingRoot picks the install whose files are cleared. It is
+// not accountsRoot: that walks candidates for a loginusers.vdf, so after
+// this very screen deleted loginusers.vdf (or Steam was moved to a fresh
+// folder that has none yet) the next action cleared the old install the
+// walk found instead. The resolved folder wins while it still looks
+// like a Steam install; only a dead resolved path falls back to the
+// candidate walk.
+func advancedClearingRoot(resolved string) string {
+	if looksLikeSteamInstall(resolved) {
+		return resolved
+	}
+	if root := accountsRoot(resolved); looksLikeSteamInstall(root) {
+		return root
+	}
+	for _, root := range steamRootCandidatesFn() {
+		if looksLikeSteamInstall(root) {
+			return root
+		}
+	}
+	return resolved
+}
+
+func looksLikeSteamInstall(root string) bool {
+	if strings.TrimSpace(root) == "" {
+		return false
+	}
+	if info, err := os.Stat(root); err != nil || !info.IsDir() {
+		return false
+	}
+	if LoginUsersFileExists(root) {
+		return true
+	}
+	for _, name := range []string{"steam.exe", "steam", "steam_osx", "config", "userdata"} {
+		if _, err := os.Stat(filepath.Join(root, name)); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // steamLocalHTMLCachePath locates the CEF cache for an already-resolved install

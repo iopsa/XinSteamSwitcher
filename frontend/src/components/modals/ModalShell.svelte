@@ -71,13 +71,16 @@
   function preferredInitialFocus(): HTMLElement | null {
     const scroll = modalFgEl?.querySelector(".modal-scroll");
     if (!(scroll instanceof HTMLElement)) return null;
-    const marked = scroll.querySelector<HTMLElement>(
+    // Covered stack bodies stay mounted but hidden; focus must land in the
+    // visible (top) one, never in a dialog underneath it.
+    const visible = (el: HTMLElement) => !el.closest("[hidden]");
+    const marked = [...scroll.querySelectorAll<HTMLElement>(
       "[data-modal-autofocus], [data-steamguard-autofocus], [data-steamguard-focus]",
-    );
+    )].find(visible);
     if (marked) return marked;
-    return scroll.querySelector<HTMLElement>(
+    return [...scroll.querySelectorAll<HTMLElement>(
       "input:not([type='hidden']):not(:disabled), textarea:not(:disabled), select:not(:disabled), button:not(:disabled), a[href]",
-    );
+    )].find(visible) ?? null;
   }
 
   let lastInitId = -1;
@@ -277,7 +280,7 @@
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <header class="modal-headerbar" bind:this={headerEl} on:pointerdown={onHeaderPointerDown}>
         <span class="modal-title-left">
-          {#if $modalBackAction}
+          {#if $modalBackAction && ($modalBackAction.ownerId === undefined || $modalBackAction.ownerId === modalId)}
             <!-- Sits where the window back button does, so leaving a screen is
                  in the same place whether you are in a modal or not. The body
                  publishes the action, so this mirrors that screen's own back,

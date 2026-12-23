@@ -334,6 +334,10 @@ func mergeUnknownSteamSettingsKeys(path string, data []byte) ([]byte, error) {
 		"PullAccountImagesOnSwitch": true, "ClosingMethodForced": true,
 		// omitempty: an absent LaunchArguments means cleared.
 		"LaunchArguments": true,
+		// omitempty: an absent hidden-ban list means every ban was
+		// unhidden. Without this the merge resurrected the old list and
+		// unhiding the last account never persisted.
+		"Steam_HiddenBanStatus": true,
 	}
 	changed := false
 	for k, v := range oldMap {

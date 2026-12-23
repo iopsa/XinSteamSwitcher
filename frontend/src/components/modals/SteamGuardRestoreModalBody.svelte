@@ -11,6 +11,7 @@
   };
 
   export let accounts: RestoreAccountRow[] = [];
+  export let modalId = 0;
   /** Receives the chosen SteamID64s, or null when the dialog is dismissed. */
   export let onDone: (selected: string[] | null) => void = () => {};
 
@@ -39,7 +40,7 @@
 
   function finish(result: string[] | null): void {
     onDone(result);
-    dismissModal();
+    dismissModal(undefined, modalId || undefined);
   }
 </script>
 

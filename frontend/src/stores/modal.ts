@@ -102,6 +102,9 @@ function publishTopModal(): void {
   const top = modalStack[modalStack.length - 1];
   activeModal.set(top ? top.modal : null);
   modalBusy.set(top ? top.busy : false);
+  // Every entry, bottom first: the renderer keeps covered bodies mounted
+  // (hidden) so their state survives being preempted and revealed again.
+  modalStackStore.set(modalStack.map((entry) => entry.modal));
 }
 
 function openModal(modal: ActiveModal, resolve: (value: unknown) => void): void {
@@ -116,6 +119,9 @@ function bumpId(): number {
 
 export const activeModal = writable<ActiveModal | null>(null);
 
+/** The whole stack, bottom first; `activeModal` is its last entry. */
+export const modalStackStore = writable<ActiveModal[]>([]);
+
 /**
  * Set by a modal body while an operation it cannot cancel is in flight. Escape,
  * the backdrop and the close button respect it, the same way a body already
@@ -124,19 +130,39 @@ export const activeModal = writable<ActiveModal | null>(null);
  */
 export const modalBusy = writable(false);
 
-export function setModalBusy(busy: boolean): void {
-  const top = modalStack[modalStack.length - 1];
-  if (top) top.busy = busy;
-  modalBusy.set(busy);
+/**
+ * `ownerId` is the modal the caller belongs to. A covered body stays mounted,
+ * so its busy flag can still move while another dialog sits on top; without
+ * the owner that write landed on the top entry and made the wrong dialog
+ * refuse Escape (or let a busy one be torn down). Omitting it keeps the old
+ * top-of-stack behaviour for callers that can only run while on top.
+ */
+export function setModalBusy(busy: boolean, ownerId?: number): void {
+  const entry = ownerId === undefined
+    ? modalStack[modalStack.length - 1]
+    : modalStack.find((candidate) => candidate.modal.id === ownerId);
+  if (!entry) return;
+  entry.busy = busy;
+  if (entry === modalStack[modalStack.length - 1]) modalBusy.set(busy);
 }
 
-export function dismissModal(result?: unknown): void {
-  const entry = modalStack.pop();
+/**
+ * Settles one modal. With `ownerId`, that entry wherever it sits — a body
+ * finishing async work after another dialog opened over it must close
+ * itself, not whichever dialog happens to be on top. An owner that is
+ * already gone is a no-op rather than popping a stranger.
+ */
+export function dismissModal(result?: unknown, ownerId?: number): void {
+  const idx = ownerId === undefined
+    ? modalStack.length - 1
+    : modalStack.findIndex((candidate) => candidate.modal.id === ownerId);
+  if (idx < 0) return;
+  const [entry] = modalStack.splice(idx, 1);
   // The busy flag belongs to the entry that raised it: revealing the modal
   // below restores its own, and a leaked flag dies with its entry instead of
   // leaving every later modal refusing Escape.
   publishTopModal();
-  entry?.resolve(result);
+  entry.resolve(result);
 }
 
 export function openAlert(
@@ -380,17 +406,14 @@ export function openSteamGuardQrLogin(
  * even if another dialog is currently on top of it.
  */
 export function dismissSteamGuardModal(): void {
-  const idx = modalStack.findIndex((entry) => entry.modal.kind === "steamGuard");
-  if (idx < 0) return;
-  const [entry] = modalStack.splice(idx, 1);
-  publishTopModal();
-  entry.resolve(undefined);
+  const entry = modalStack.find((candidate) => candidate.modal.kind === "steamGuard");
+  if (entry) dismissModal(undefined, entry.modal.id);
 }
 
 export function cancelActiveModal(): void {
   const m = get(activeModal);
   if (!m) return;
-  if (m.kind === "alert" || m.kind === "alertNoButton") dismissModal();
-  else if (m.kind === "confirm") dismissModal(false);
-  else dismissModal(null);
+  if (m.kind === "alert" || m.kind === "alertNoButton") dismissModal(undefined, m.id);
+  else if (m.kind === "confirm") dismissModal(false, m.id);
+  else dismissModal(null, m.id);
 }

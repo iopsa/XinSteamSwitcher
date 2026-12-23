@@ -35,6 +35,22 @@ var loginUserKnownFields = map[string]bool{
 	"rememberpassword": true, "skipofflinemodewarning": true,
 }
 
+// markerChildStringCI reads a session marker, OR-ing duplicate keys: a
+// row carrying AutoLogin "0" and later "1" (hand edit, Steam rewrite
+// race) is marked, and first-wins read it as unmarked.
+func markerChildStringCI(kv steamvdf.KeyValue, key string) string {
+	value := ""
+	for _, ch := range kv.Children {
+		if strings.EqualFold(ch.Key, key) && strings.TrimSpace(ch.Value) != "" {
+			if strings.TrimSpace(ch.Value) == "1" {
+				return "1"
+			}
+			value = ch.Value
+		}
+	}
+	return value
+}
+
 func childStringCI(kv steamvdf.KeyValue, key string) string {
 	klow := strings.ToLower(key)
 	for _, ch := range kv.Children {
@@ -95,11 +111,8 @@ func ParseLoginUsers(path string) ([]LoginUser, error) {
 			}
 			ts := childStringCI(u, "Timestamp")
 			off := childStringCI(u, "WantsOfflineMode")
-			mr := childStringCI(u, "MostRecent")
-			if mr == "" {
-				mr = childStringCI(u, "mostrecent")
-			}
-			auto := childStringCI(u, "AutoLogin")
+			mr := markerChildStringCI(u, "MostRecent")
+			auto := markerChildStringCI(u, "AutoLogin")
 			rem := childStringCI(u, "RememberPassword")
 			if rem == "" {
 				rem = childStringCI(u, "rememberpassword")
@@ -248,8 +261,12 @@ func mergeLoginUsers(a, b LoginUser) LoginUser {
 	fill(&a.AccountName, b.AccountName)
 	fill(&a.Timestamp, b.Timestamp)
 	fill(&a.WantsOffline, b.WantsOffline)
-	fill(&a.MostRecent, b.MostRecent)
-	fill(&a.AutoLogin, b.AutoLogin)
+	// Markers OR across duplicates: fill-if-empty kept a "0" from one
+	// row over the "1" in the other, and the merged row then read as
+	// nobody's session (AutoLogin present but unmarked also suppresses
+	// the MostRecent fallback in ActiveSessionSteamID64).
+	a.MostRecent = orMarker(a.MostRecent, b.MostRecent)
+	a.AutoLogin = orMarker(a.AutoLogin, b.AutoLogin)
 	fill(&a.RememberPassword, b.RememberPassword)
 	fill(&a.SkipOfflineWarn, b.SkipOfflineWarn)
 	seen := map[string]bool{}
@@ -262,6 +279,16 @@ func mergeLoginUsers(a, b LoginUser) LoginUser {
 		}
 	}
 	return a
+}
+
+func orMarker(a, b string) string {
+	if strings.TrimSpace(a) == "1" || strings.TrimSpace(b) == "1" {
+		return "1"
+	}
+	if strings.TrimSpace(a) != "" {
+		return a
+	}
+	return b
 }
 
 func loginUserMarked(u LoginUser) bool {

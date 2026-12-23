@@ -1,5 +1,6 @@
 import type { Component } from "svelte";
 import type { Route } from "../stores/routeCodec";
+import { CHUNK_LOAD_TIMEOUT_MS, withLoadTimeout } from "./loadTimeout";
 
 type PageModule = { default: Component<any> };
 
@@ -37,7 +38,9 @@ export function loadPageModule(route: Route): Promise<PageModule> {
   const key = cacheKey(route);
   let cached = pageCache.get(key);
   if (!cached) {
-    cached = loaderFor(route)();
+    // Timed out like a failed load (and evicted below): a hung chunk used to
+    // sit on "Loading…" forever with no Retry ever offered.
+    cached = withLoadTimeout(loaderFor(route)(), CHUNK_LOAD_TIMEOUT_MS, "Page chunk timed out");
     pageCache.set(key, cached);
     cached.catch(() => {
       if (pageCache.get(key) === cached) pageCache.delete(key);

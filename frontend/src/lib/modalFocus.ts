@@ -26,6 +26,10 @@ function getFocusableElements(node: HTMLElement): HTMLElement[] {
 function restoreFocus(target: HTMLElement | null): void {
   if (!target || !target.isConnected) return;
   if ("disabled" in target && target.disabled) return;
+  // Hidden since the trap opened (panel switched, row filtered out): handing
+  // focus back there leaves Space/Enter activating an invisible control.
+  if (target.closest("[hidden], [aria-hidden='true']")) return;
+  if (target.getClientRects().length === 0) return;
   requestAnimationFrame(() => {
     target.focus({ preventScroll: true });
   });

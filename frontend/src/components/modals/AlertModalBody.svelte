@@ -8,6 +8,7 @@
   export let html: string | undefined = undefined;
   export let component: Component<any> | undefined = undefined;
   export let componentProps: Record<string, unknown> | undefined = undefined;
+  export let modalId = 0;
 
   const dispatch = createEventDispatcher<{ resolve: void }>();
 
@@ -21,6 +22,7 @@
     {html}
     {component}
     {componentProps}
+    {modalId}
   />
   {#if dismissLabel !== undefined}
     <div class="modal-inline-actions settingsCol inputAndButton">

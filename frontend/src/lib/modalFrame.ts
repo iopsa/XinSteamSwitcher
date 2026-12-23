@@ -277,6 +277,11 @@ type PointerSessionOpts = {
   cursor?: string;
 };
 
+// One drag/resize session at a time: a second touch used to start a rival
+// session whose moves fought the first and whose end cleared the body
+// cursor/user-select mid-drag.
+let activePointerId: number | null = null;
+
 function beginPointerSession(
   e: PointerEvent,
   target: HTMLElement,
@@ -288,12 +293,14 @@ function beginPointerSession(
   } catch {
     /* Some WebView targets can lose capture eligibility between event dispatch and setup. */
   }
+  activePointerId = e.pointerId;
   document.body.style.userSelect = "none";
   document.body.style.cursor = cursor;
   return { startX: e.clientX, startY: e.clientY };
 }
 
 function endPointerSession(target: HTMLElement, pointerId: number): void {
+  if (activePointerId === pointerId) activePointerId = null;
   try {
     target.releasePointerCapture(pointerId);
   } catch {
@@ -309,7 +316,7 @@ export function startModalDrag(
   rect: ModalFrameRect,
   opts: PointerSessionOpts,
 ): void {
-  if (e.button !== 0) return;
+  if (e.button !== 0 || activePointerId !== null) return;
   const t = e.target;
   if (!(t instanceof Element)) return;
   // A control inside the drag handle must not also drag the window: pressing it
@@ -342,11 +349,15 @@ export function startModalDrag(
     window.removeEventListener("pointermove", onMove);
     window.removeEventListener("pointerup", onEnd);
     window.removeEventListener("pointercancel", onEnd);
+    window.removeEventListener("blur", onBlur);
   };
+  // A pointerup lost to a focus change must not wedge the session guard.
+  const onBlur = () => onEnd(e);
 
   window.addEventListener("pointermove", onMove);
   window.addEventListener("pointerup", onEnd);
   window.addEventListener("pointercancel", onEnd);
+  window.addEventListener("blur", onBlur);
 }
 
 export function startModalResize(
@@ -356,7 +367,7 @@ export function startModalResize(
   rect: ModalFrameRect,
   opts: PointerSessionOpts,
 ): void {
-  if (e.button !== 0) return;
+  if (e.button !== 0 || activePointerId !== null) return;
   e.stopPropagation();
 
   const startRect = { ...rect };
@@ -381,9 +392,13 @@ export function startModalResize(
     window.removeEventListener("pointermove", onMove);
     window.removeEventListener("pointerup", onEnd);
     window.removeEventListener("pointercancel", onEnd);
+    window.removeEventListener("blur", onBlur);
   };
+  // A pointerup lost to a focus change must not wedge the session guard.
+  const onBlur = () => onEnd(e);
 
   window.addEventListener("pointermove", onMove);
   window.addEventListener("pointerup", onEnd);
   window.addEventListener("pointercancel", onEnd);
+  window.addEventListener("blur", onBlur);
 }

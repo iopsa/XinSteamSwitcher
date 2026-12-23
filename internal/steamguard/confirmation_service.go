@@ -282,22 +282,17 @@ func (s *Service) CancelConfirmations(token string) error {
 		return err
 	}
 	confirmationsLogger().Debug("cancelling Steam confirmation operation", "steamId64", binding.AccountID)
+	// Only the list refresh: this is the refresh's abort path, and it
+	// landing mid-Decide cancelled a submission Steam may or may not
+	// have acted on. Decisions and detail fetches have their own slots
+	// and are cancelled only by window teardown
+	// (resetConfirmationLocked).
 	s.confirmationWindowMu.Lock()
 	if s.confirmationCancel != nil {
 		s.confirmationCancel()
 		s.confirmationCancel = nil
 	}
-	if s.confirmationDecisionCancel != nil {
-		s.confirmationDecisionCancel()
-		s.confirmationDecisionCancel = nil
-	}
-	if s.confirmationDetailCancel != nil {
-		s.confirmationDetailCancel()
-		s.confirmationDetailCancel = nil
-	}
 	s.confirmationOperation++
-	s.confirmationDecisionOperation++
-	s.confirmationDetailOperation++
 	s.confirmationWindowMu.Unlock()
 	return nil
 }
