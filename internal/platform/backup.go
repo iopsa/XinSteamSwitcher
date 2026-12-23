@@ -48,6 +48,12 @@ type BackupResult struct {
 	// SafetyBackupPath is the archive of the pre-restore config/userdata a
 	// restore wrote before overwriting anything.
 	SafetyBackupPath string `json:"safetyBackupPath,omitempty"`
+	// Skipped lists paths a backup/restore deliberately did not touch
+	// (symlinks/junctions, unreadable entries): the result is partial
+	// and Warning says so, instead of the whole operation failing or
+	// silently claiming completeness (audit5 Medium).
+	Skipped []string `json:"skipped,omitempty"`
+	Warning string   `json:"warning,omitempty"`
 }
 
 type backupMapping struct {
@@ -124,7 +130,7 @@ func (p *PlatformService) BackupPlatform(platformKey string, everything bool) (B
 	if err := requireSteamStoppedForRestore(d); err != nil {
 		return BackupResult{}, err
 	}
-	files, bytesWritten, err := writeBackupArchive(archive, mappings, d.Extras.BackupFileTypesInclude, d.Extras.BackupFileTypesIgnore, everything)
+	files, bytesWritten, skipped, err := writeBackupArchiveReport(archive, mappings, d.Extras.BackupFileTypesInclude, d.Extras.BackupFileTypesIgnore, everything)
 	if err != nil {
 		return BackupResult{}, err
 	}
@@ -132,11 +138,75 @@ func (p *PlatformService) BackupPlatform(platformKey string, everything bool) (B
 		_ = os.Remove(archive)
 		return BackupResult{}, fmt.Errorf("Steam started during backup; partial archive discarded: %w", err)
 	}
-	return BackupResult{
+	prunePlatformBackups(backupDir, safeBackupPlatformName(platformKey), platformBackupRetention, archive)
+	result := BackupResult{
 		ArchivePath: archive,
 		Files:       files,
 		Bytes:       bytesWritten,
-	}, nil
+		Skipped:     skipped,
+	}
+	if len(skipped) > 0 {
+		result.Warning = fmt.Sprintf("Partial backup: %d path(s) were skipped (symlink/junction or unreadable) and are not in the archive.", len(skipped))
+	}
+	return result, nil
+}
+
+const platformBackupRetention = 20
+
+// prunePlatformBackups keeps the newest keep regular Backup archives
+// (by the timestamp in the filename, not mtime: copying an old archive
+// back must not make it "newest"). Best effort.
+func prunePlatformBackups(backupDir, safePlatform string, keep int, keepPath string) {
+	entries, err := os.ReadDir(backupDir)
+	if err != nil {
+		return
+	}
+	prefix := "Backup_" + safePlatform + "_"
+	type candidate struct {
+		path string
+		when time.Time
+	}
+	var candidates []candidate
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasPrefix(entry.Name(), prefix) ||
+			!strings.HasSuffix(strings.ToLower(entry.Name()), ".zip") {
+			continue
+		}
+		fi, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		candidates = append(candidates, candidate{
+			filepath.Join(backupDir, entry.Name()),
+			backupArchiveTime(entry.Name(), fi.ModTime()),
+		})
+	}
+	sort.Slice(candidates, func(i, j int) bool { return candidates[i].when.After(candidates[j].when) })
+	kept := 0
+	for _, c := range candidates {
+		if keepPath != "" && strings.EqualFold(c.path, keepPath) {
+			continue
+		}
+		kept++
+		if kept > keep {
+			_ = os.Remove(c.path)
+		}
+	}
+}
+
+// backupArchiveTime extracts the creation time embedded in a backup
+// filename (Backup_<platform>_2006-01-02_15-04-05_<unixnano>.zip, same
+// for SafetyBackup_), falling back to the file mtime for foreign names.
+func backupArchiveTime(name string, mod time.Time) time.Time {
+	base := strings.TrimSuffix(name, filepath.Ext(name))
+	parts := strings.Split(base, "_")
+	if len(parts) >= 4 {
+		if t, err := time.ParseInLocation("2006-01-02_15-04-05",
+			parts[len(parts)-3]+"_"+parts[len(parts)-2], time.Local); err == nil {
+			return t
+		}
+	}
+	return mod
 }
 
 func (p *PlatformService) OpenPlatformBackupFolder(platformKey string) error {
@@ -258,7 +328,8 @@ func (p *PlatformService) RestoreLatestPlatformBackup(platformKey string) (Backu
 		fmt.Sprintf("SafetyBackup_%s_%s_%d.zip", safeBackupPlatformName(platformKey),
 			time.Now().Format("2006-01-02_15-04-05"), time.Now().UnixNano()),
 	)
-	if _, _, err := writeSafetyBackupArchive(safetyArchive, mappings); err != nil {
+	_, _, safetySkipped, err := writeSafetyBackupArchiveReport(safetyArchive, mappings)
+	if err != nil {
 		// Repeated failed restores each left a full safety snapshot;
 		// retention applies on failure paths too, not only success.
 		pruneSafetyBackups(backupDir, safeBackupPlatformName(platformKey), safetyBackupRetention)
@@ -274,7 +345,8 @@ func (p *PlatformService) RestoreLatestPlatformBackup(platformKey string) (Backu
 		return BackupResult{}, err
 	}
 	guard := func() error { return requireSteamStoppedForRestore(d) }
-	if err := restoreExtractedBackup(restoreRoot, mappings, d.Extras.BackupFileTypesInclude, d.Extras.BackupFileTypesIgnore, false, guard); err != nil {
+	restoreSkipped, err := restoreExtractedBackupReport(restoreRoot, mappings, d.Extras.BackupFileTypesInclude, d.Extras.BackupFileTypesIgnore, false, guard)
+	if err != nil {
 		// A half-applied restore is worse than none: put the pre-restore
 		// state back from the safety archive before reporting failure.
 		if rbErr := rollbackRestore(safetyArchive, backupDir, mappings); rbErr != nil {
@@ -287,13 +359,19 @@ func (p *PlatformService) RestoreLatestPlatformBackup(platformKey string) (Backu
 		return BackupResult{}, fmt.Errorf("restore failed and was rolled back from %s: %w", safetyArchive, err)
 	}
 
-	return BackupResult{
+	skipped := append(append([]string{}, safetySkipped...), restoreSkipped...)
+	result := BackupResult{
 		ArchivePath:      archive,
 		Files:            files,
 		Bytes:            bytesWritten,
 		RestoredFrom:     archive,
 		SafetyBackupPath: safetyArchive,
-	}, nil
+		Skipped:          skipped,
+	}
+	if len(skipped) > 0 {
+		result.Warning = fmt.Sprintf("Partial restore: %d path(s) were skipped (symlink/junction or unreadable) and were left as they were. The pre-restore safety backup is at %s.", len(skipped), safetyArchive)
+	}
+	return result, nil
 }
 
 const safetyBackupRetention = 3
@@ -327,7 +405,7 @@ func pruneSafetyBackupsKeeping(backupDir, safePlatform string, keep int, keepPat
 		if err != nil {
 			continue
 		}
-		candidates = append(candidates, candidate{filepath.Join(backupDir, entry.Name()), fi.ModTime()})
+		candidates = append(candidates, candidate{filepath.Join(backupDir, entry.Name()), backupArchiveTime(entry.Name(), fi.ModTime())})
 	}
 	sort.Slice(candidates, func(i, j int) bool { return candidates[i].mod.After(candidates[j].mod) })
 	kept := 0
@@ -451,6 +529,11 @@ func normalizeExtensionSet(exts []string) map[string]struct{} {
 // behind: an empty zip used to become the latest restore candidate and
 // "restore" nothing successfully.
 func writeBackupArchive(archivePath string, mappings []backupMapping, include, ignore []string, everything bool) (int, int64, error) {
+	files, n, _, err := writeBackupArchiveReport(archivePath, mappings, include, ignore, everything)
+	return files, n, err
+}
+
+func writeBackupArchiveReport(archivePath string, mappings []backupMapping, include, ignore []string, everything bool) (int, int64, []string, error) {
 	return writeBackupArchiveMode(archivePath, mappings, include, ignore, everything, false)
 }
 
@@ -458,10 +541,15 @@ func writeBackupArchive(archivePath string, mappings []backupMapping, include, i
 // exist yet (a fresh install) and an empty result are legitimate there:
 // rollback reads absence as "remove what the restore created".
 func writeSafetyBackupArchive(archivePath string, mappings []backupMapping) (int, int64, error) {
+	files, n, _, err := writeSafetyBackupArchiveReport(archivePath, mappings)
+	return files, n, err
+}
+
+func writeSafetyBackupArchiveReport(archivePath string, mappings []backupMapping) (int, int64, []string, error) {
 	return writeBackupArchiveMode(archivePath, mappings, nil, nil, true, true)
 }
 
-func writeBackupArchiveMode(archivePath string, mappings []backupMapping, include, ignore []string, everything, allowMissing bool) (int, int64, error) {
+func writeBackupArchiveMode(archivePath string, mappings []backupMapping, include, ignore []string, everything, allowMissing bool) (int, int64, []string, error) {
 	// Written beside the destination under a name latestBackupZip never
 	// matches, then renamed: a concurrent reader cannot pick a partial
 	// archive, and a failed backup leaves the previous latest untouched.
@@ -470,7 +558,7 @@ func writeBackupArchiveMode(archivePath string, mappings []backupMapping, includ
 	// Unix modes alone do not restrict anything on Windows.
 	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, nil, err
 	}
 	_ = hardenPrivatePath(tmpPath)
 	complete := false
@@ -490,8 +578,13 @@ func writeBackupArchiveMode(archivePath string, mappings []backupMapping, includ
 	ignoreSet := normalizeExtensionSet(ignore)
 	files := 0
 	var bytesWritten int64
+	var skipped []string
 
 	for _, m := range mappings {
+		if lst, lerr := os.Lstat(m.sourcePath); lerr == nil && lst.Mode()&os.ModeSymlink != 0 {
+			skipped = append(skipped, m.sourcePath)
+			continue
+		}
 		st, err := os.Stat(m.sourcePath)
 		if err != nil {
 			if os.IsNotExist(err) && allowMissing {
@@ -499,9 +592,9 @@ func writeBackupArchiveMode(archivePath string, mappings []backupMapping, includ
 			}
 			_ = zw.Close()
 			if os.IsNotExist(err) {
-				return 0, 0, fmt.Errorf("backup source does not exist: %s", m.sourcePath)
+				return 0, 0, nil, fmt.Errorf("backup source does not exist: %s", m.sourcePath)
 			}
-			return 0, 0, err
+			return 0, 0, nil, err
 		}
 
 		if !st.IsDir() {
@@ -510,8 +603,8 @@ func writeBackupArchiveMode(archivePath string, mappings []backupMapping, includ
 			}
 			n, err := addFileToZip(zw, m.sourcePath, m.archiveRel)
 			if err != nil {
-				_ = zw.Close()
-				return 0, 0, err
+				skipped = append(skipped, m.sourcePath)
+				continue
 			}
 			files++
 			bytesWritten += n
@@ -520,13 +613,19 @@ func writeBackupArchiveMode(archivePath string, mappings []backupMapping, includ
 
 		err = filepath.WalkDir(m.sourcePath, func(path string, de os.DirEntry, walkErr error) error {
 			if walkErr != nil {
-				return walkErr
+				// Unreadable entry/subtree: skip it and report the
+				// backup as partial instead of failing outright.
+				skipped = append(skipped, path)
+				return nil
 			}
 			if de.IsDir() {
 				return nil
 			}
-			if de.Type()&os.ModeSymlink != 0 {
-				return fmt.Errorf("backup source contains a symlink, refusing to follow it: %s", path)
+			if de.Type()&os.ModeSymlink != 0 || !de.Type().IsRegular() {
+				// Never follow a symlink/junction out of the backup
+				// tree; skip and report it.
+				skipped = append(skipped, path)
+				return nil
 			}
 			if !shouldIncludeBackupFile(path, includeSet, ignoreSet, everything) {
 				return nil
@@ -538,7 +637,8 @@ func writeBackupArchiveMode(archivePath string, mappings []backupMapping, includ
 			zipPath := filepath.Join(m.archiveRel, rel)
 			n, err := addFileToZip(zw, path, zipPath)
 			if err != nil {
-				return err
+				skipped = append(skipped, path)
+				return nil
 			}
 			files++
 			bytesWritten += n
@@ -546,28 +646,28 @@ func writeBackupArchiveMode(archivePath string, mappings []backupMapping, includ
 		})
 		if err != nil {
 			_ = zw.Close()
-			return 0, 0, err
+			return 0, 0, nil, err
 		}
 	}
 
 	if err := zw.Close(); err != nil {
-		return 0, 0, err
+		return 0, 0, nil, err
 	}
 	if files == 0 && !allowMissing {
-		return 0, 0, ErrBackupEmpty
+		return 0, 0, skipped, ErrBackupEmpty
 	}
 	if err := f.Sync(); err != nil {
-		return 0, 0, err
+		return 0, 0, nil, err
 	}
 	if err := f.Close(); err != nil {
-		return 0, 0, err
+		return 0, 0, nil, err
 	}
 	if err := os.Rename(tmpPath, archivePath); err != nil {
-		return 0, 0, err
+		return 0, 0, nil, err
 	}
 	complete = true
 	_ = hardenPrivatePath(archivePath)
-	return files, bytesWritten, nil
+	return files, bytesWritten, skipped, nil
 }
 
 func requireSteamStoppedForRestore(d Descriptor) error {
@@ -707,8 +807,9 @@ func latestBackupZip(backupDir, safePlatform string) (string, error) {
 		if !zipHasFiles(filepath.Join(backupDir, name)) {
 			continue
 		}
-		if newest == "" || fi.ModTime().After(newestTime) {
-			newestTime = fi.ModTime()
+		when := backupArchiveTime(name, fi.ModTime())
+		if newest == "" || when.After(newestTime) {
+			newestTime = when
 			newest = filepath.Join(backupDir, name)
 		}
 	}
@@ -878,16 +979,25 @@ func safeJoinZipPath(baseDir, archiveName string) (string, error) {
 // what rollback from the safety archive needs. A mapping absent from the
 // archive is skipped, never pruned.
 func restoreExtractedBackup(restoreRoot string, mappings []backupMapping, include, ignore []string, everything bool, guard func() error) error {
+	_, err := restoreExtractedBackupReport(restoreRoot, mappings, include, ignore, everything, guard)
+	return err
+}
+
+// restoreExtractedBackupReport additionally returns paths skipped
+// because they are symlinks/junctions or could not be removed: those
+// are left untouched and the restore is partial, not failed outright.
+func restoreExtractedBackupReport(restoreRoot string, mappings []backupMapping, include, ignore []string, everything bool, guard func() error) ([]string, error) {
 	includeSet := normalizeExtensionSet(include)
 	ignoreSet := normalizeExtensionSet(ignore)
 	applied := 0
+	var skipped []string
 	for _, m := range mappings {
 		// Steam starting mid-restore would rewrite files under the
 		// overwrite and on exit; stop before the next mapping so the
 		// caller can roll back.
 		if guard != nil {
 			if err := guard(); err != nil {
-				return err
+				return skipped, err
 			}
 		}
 		from := filepath.Join(restoreRoot, filepath.FromSlash(m.archiveRel))
@@ -896,26 +1006,30 @@ func restoreExtractedBackup(restoreRoot string, mappings []backupMapping, includ
 			if os.IsNotExist(err) {
 				continue
 			}
-			return err
+			return skipped, err
 		}
 		if err := ValidateDeleteTargetPath(m.sourcePath); err != nil {
-			return err
+			return skipped, err
 		}
 		if !st.IsDir() {
+			if lst, lerr := os.Lstat(m.sourcePath); lerr == nil && lst.Mode()&os.ModeSymlink != 0 {
+				skipped = append(skipped, m.sourcePath)
+				continue
+			}
 			data, err := os.ReadFile(from)
 			if err != nil {
-				return err
+				return skipped, err
 			}
 			if err := os.MkdirAll(filepath.Dir(m.sourcePath), 0o755); err != nil {
-				return err
+				return skipped, err
 			}
 			if err := fsutil.WriteFileAtomic(m.sourcePath, data, 0o600); err != nil {
-				return err
+				return skipped, err
 			}
 			applied++
 			if guard != nil {
 				if err := guard(); err != nil {
-					return err
+					return skipped, err
 				}
 			}
 			continue
@@ -939,19 +1053,23 @@ func restoreExtractedBackup(restoreRoot string, mappings []backupMapping, includ
 			return nil
 		})
 		if err != nil {
-			return err
+			return skipped, err
 		}
-		if err := fsutil.CopyDir(from, m.sourcePath); err != nil {
-			return err
+		copySkipped, err := fsutil.CopyDirReport(from, m.sourcePath)
+		skipped = append(skipped, copySkipped...)
+		if err != nil {
+			return skipped, err
 		}
-		applied += len(extracted)
+		if n := len(extracted) - len(copySkipped); n > 0 {
+			applied += n
+		}
 		// Re-check before the destructive prune, and again after the
 		// mapping (below): checking only before each mapping left the
 		// last mapping - often the largest - unguarded while it copied
 		// and deleted, so Steam starting then was never noticed.
 		if guard != nil {
 			if err := guard(); err != nil {
-				return err
+				return skipped, err
 			}
 		}
 		if _, err := os.Stat(m.sourcePath); err != nil {
@@ -960,9 +1078,16 @@ func restoreExtractedBackup(restoreRoot string, mappings []backupMapping, includ
 		var stale []string
 		err = filepath.WalkDir(m.sourcePath, func(path string, de os.DirEntry, walkErr error) error {
 			if walkErr != nil {
-				return walkErr
+				skipped = append(skipped, path)
+				return nil
 			}
 			if de.IsDir() {
+				return nil
+			}
+			if de.Type()&os.ModeSymlink != 0 {
+				// A junction/symlink in the target is never pruned or
+				// followed; it stays, and the restore is partial.
+				skipped = append(skipped, path)
 				return nil
 			}
 			rel, err := filepath.Rel(m.sourcePath, path)
@@ -978,23 +1103,23 @@ func restoreExtractedBackup(restoreRoot string, mappings []backupMapping, includ
 			return nil
 		})
 		if err != nil {
-			return err
+			return skipped, err
 		}
 		for _, path := range stale {
 			if err := os.Remove(path); err != nil {
-				return err
+				skipped = append(skipped, path)
 			}
 		}
 		if guard != nil {
 			if err := guard(); err != nil {
-				return err
+				return skipped, err
 			}
 		}
 	}
 	if applied == 0 {
-		return ErrBackupEmpty
+		return skipped, ErrBackupEmpty
 	}
-	return nil
+	return skipped, nil
 }
 
 func platformBackupDir(platformKey string) (string, error) {

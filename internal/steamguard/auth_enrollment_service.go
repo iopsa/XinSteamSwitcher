@@ -619,6 +619,62 @@ func (s *Service) ResumeSteamGuardEnrollment(accountID, token string) (SteamEnro
 	return result, nil
 }
 
+// SteamGuardPendingStashState reports the account's emergency enrollment
+// stash, so the UI can offer to discard one recovery keeps failing on.
+// Recoverable is false when a payload stash exists but cannot be opened
+// (corrupt, or sealed under an outer layer that has since changed) - the
+// state that used to block Resume/Start with no way out.
+type SteamGuardPendingStashState struct {
+	Exists      bool `json:"exists"`
+	HasPayload  bool `json:"hasPayload"`
+	Recoverable bool `json:"recoverable"`
+}
+
+func (s *Service) SteamGuardPendingStashState(accountID, token string) (SteamGuardPendingStashState, error) {
+	v, _, _, err := s.authorizeSteamFlow(accountID, token)
+	if err != nil {
+		return SteamGuardPendingStashState{}, err
+	}
+	exists, hasPayload := v.HasPendingStash(accountID)
+	state := SteamGuardPendingStashState{Exists: exists, HasPayload: hasPayload, Recoverable: true}
+	if exists && hasPayload {
+		records, failures, recoverErr := v.RecoverPendingStashes()
+		for _, record := range records {
+			wipe(record.Plaintext)
+		}
+		if recoverErr != nil {
+			return SteamGuardPendingStashState{}, recoverErr
+		}
+		for _, failure := range failures {
+			if failure.SteamID64 == strings.TrimSpace(accountID) {
+				state.Recoverable = false
+			}
+		}
+	}
+	return state, nil
+}
+
+// DiscardSteamGuardPendingStash deletes the account's emergency enrollment
+// stash at the user's explicit request. This is the way out of a stash
+// that cannot be opened: without it, that one file blocked the account's
+// enrollment forever. It may destroy the only copy of a pending secret,
+// so it is never called automatically - the UI must confirm first.
+func (s *Service) DiscardSteamGuardPendingStash(accountID, token string) error {
+	v, _, _, err := s.authorizeSteamFlow(accountID, token)
+	if err != nil {
+		return err
+	}
+	if err := requireAppUnlocked(); err != nil {
+		return err
+	}
+	if err := v.DiscardPendingStash(accountID); err != nil {
+		return err
+	}
+	authflowLogger().Warn("Steam Guard pending enrollment stash discarded at user request",
+		"steamId64", accountID)
+	return nil
+}
+
 func (s *Service) RevealSteamGuardRevocationCode(accountID, token string) (SteamRevocationView, error) {
 	v, _, steamID, err := s.authorizeSteamFlow(accountID, token)
 	if err != nil {

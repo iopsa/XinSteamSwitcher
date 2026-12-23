@@ -162,6 +162,9 @@ func (s *Service) RequestConfirmationsCapability(requestID string) error {
 	}
 	s.confirmationWindowMu.Lock()
 	defer s.confirmationWindowMu.Unlock()
+	if err := requireAppUnlocked(); err != nil {
+		return err
+	}
 	if s.confirmationAccountID == "" || s.confirmationInstanceID == "" || s.capabilities == nil {
 		return capability.ErrInvalidCapability
 	}

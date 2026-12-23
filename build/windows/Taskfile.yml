@@ -75,13 +75,16 @@ tasks:
       - wails3 generate webview2bootstrapper -dir "{{.ROOT_DIR}}/build/windows/nsis"
       - | 
         {{if eq OS "windows"}}
-        makensis -DVERSION={{.APP_VERSION}}.0 -DDISPLAY_VERSION={{.APP_VERSION}} -DARG_WAILS_{{.ARG_FLAG}}_BINARY="{{.ROOT_DIR}}\{{.BIN_DIR}}\{{.APP_NAME}}.exe" project.nsi
+        makensis -DVERSION={{.APP_VERSION}}.0 -DDISPLAY_VERSION={{.APP_VERSION}} -DINSTALLER_ARCH={{.INSTALLER_ARCH}} -DARG_WAILS_{{.ARG_FLAG}}_BINARY="{{.ROOT_DIR}}\{{.BIN_DIR}}\{{.APP_NAME}}.exe" project.nsi
         {{else}}
-        makensis -DVERSION={{.APP_VERSION}}.0 -DDISPLAY_VERSION={{.APP_VERSION}} -DARG_WAILS_{{.ARG_FLAG}}_BINARY="{{.ROOT_DIR}}/{{.BIN_DIR}}/{{.APP_NAME}}.exe" project.nsi
+        makensis -DVERSION={{.APP_VERSION}}.0 -DDISPLAY_VERSION={{.APP_VERSION}} -DINSTALLER_ARCH={{.INSTALLER_ARCH}} -DARG_WAILS_{{.ARG_FLAG}}_BINARY="{{.ROOT_DIR}}/{{.BIN_DIR}}/{{.APP_NAME}}.exe" project.nsi
         {{end}}
     vars:
       ARCH: '{{.ARCH | default ARCH}}'
       ARG_FLAG: '{{if eq .ARCH "amd64"}}AMD64{{else}}ARM64{{end}}'
+      # Asset name carries the architecture (x64/arm64) so the two
+      # installers never ship under one identical name.
+      INSTALLER_ARCH: '{{if eq .ARCH "amd64"}}x64{{else}}arm64{{end}}'
       # Single source of truth for the version: build/config.yml.
       APP_VERSION:
         sh: grep -E '^  version:' "{{.ROOT_DIR}}/build/config.yml" | head -1 | sed -E 's/.*version:[[:space:]]*"?([^" ]+)"?.*/\1/'
@@ -139,10 +142,12 @@ tasks:
     deps:
       - task: create:nsis:installer
     cmds:
-      # OutFile in project.nsi is "XinSteamSwitcher Installer.exe" in
-      # the nsis dir; the old {{.APP_NAME}}-installer.exe name never
-      # existed, so signing always failed on a missing file.
-      - wails3 tool sign --input "build/windows/nsis/{{.APP_NAME}} Installer.exe" {{if .SIGN_CERTIFICATE}}--certificate {{.SIGN_CERTIFICATE}}{{end}} {{if .SIGN_THUMBPRINT}}--thumbprint {{.SIGN_THUMBPRINT}}{{end}} {{if .TIMESTAMP_SERVER}}--timestamp {{.TIMESTAMP_SERVER}}{{end}}
+      # OutFile in project.nsi is "XinSteamSwitcher Installer-<arch>.exe"
+      # in the nsis dir.
+      - wails3 tool sign --input "build/windows/nsis/{{.APP_NAME}} Installer-{{.INSTALLER_ARCH}}.exe" {{if .SIGN_CERTIFICATE}}--certificate {{.SIGN_CERTIFICATE}}{{end}} {{if .SIGN_THUMBPRINT}}--thumbprint {{.SIGN_THUMBPRINT}}{{end}} {{if .TIMESTAMP_SERVER}}--timestamp {{.TIMESTAMP_SERVER}}{{end}}
     preconditions:
       - sh: '[ -n "{{.SIGN_CERTIFICATE}}" ] || [ -n "{{.SIGN_THUMBPRINT}}" ]'
         msg: "Either SIGN_CERTIFICATE or SIGN_THUMBPRINT is required. Set it in the vars section at the top of build/windows/Taskfile.yml"
+    vars:
+      ARCH: '{{.ARCH | default ARCH}}'
+      INSTALLER_ARCH: '{{if eq .ARCH "amd64"}}x64{{else}}arm64{{end}}'

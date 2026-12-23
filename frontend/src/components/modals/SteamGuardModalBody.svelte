@@ -162,14 +162,30 @@
 	 * a failure to ask is not a verdict.
 	 */
 	let sessionVerdict: SteamGuardSessionStatus = "unknown";
+	/** The account the verdict belongs to; a verdict for another account
+	 *  (probe still in flight while the user switched) reads as unknown. */
+	let sessionVerdictAccount = "";
+	let sessionCheckGeneration = 0;
+	let verdictAccountId = "";
+	$: verdictAccountId =
+		state.screen === "account-code"
+			? state.view.account.id
+			: "account" in state
+				? (state.account?.id ?? "")
+				: "";
+	let effectiveSessionVerdict: SteamGuardSessionStatus = "unknown";
+	$: effectiveSessionVerdict =
+		sessionVerdictAccount && sessionVerdictAccount === verdictAccountId
+			? sessionVerdict
+			: "unknown";
 	/** Highlights Login Again when the stored Steam session will not work. */
-	$: sessionNeedsLogin = sessionVerdict === "needs-login";
+	$: sessionNeedsLogin = effectiveSessionVerdict === "needs-login";
 	/**
 	 * Browsing rides on that session, so it is offered only once something has
 	 * said the session works. An undecided one hides it rather than opening a
 	 * window that would land on a signed-out page.
 	 */
-	$: canBrowse = sessionVerdict === "valid";
+	$: canBrowse = effectiveSessionVerdict === "valid";
 	/** Second click of the inline Remove confirmation; reset on every transition. */
 	let removeConfirming = false;
 	let sessionCheckedAccount = "";
@@ -1136,6 +1152,10 @@
    * end of it. A fresh attempt id is minted per press because Go issues one per
    * sign-in, and a second press must not reuse the first one id.
    */
+  function focusAddAccountPurpose(): void {
+    bodyEl?.querySelector<HTMLElement>("[data-add-account-purpose]")?.focus();
+  }
+
   async function beginAddAccount(purpose: SteamAuthPurpose): Promise<void> {
     if (busy || state.screen !== "add-account") return;
     if (!authAccountName.trim() || !authPassword) return;
@@ -1737,11 +1757,17 @@
 	async function checkSessionNeedsLogin(currentAccount: SteamGuardAccountRef): Promise<void> {
 		if (!currentAccount.id || sessionCheckedAccount === currentAccount.id) return;
 		sessionCheckedAccount = currentAccount.id;
+		const generation = ++sessionCheckGeneration;
+		const stillCurrent = () =>
+			generation === sessionCheckGeneration &&
+			sessionCheckedAccount === currentAccount.id;
 		sessionVerdict = "unknown";
+		sessionVerdictAccount = currentAccount.id;
 
 		let capability = "";
 		try {
 			capability = await ensureCapability(currentAccount);
+			if (!stillCurrent()) return;
 		} catch (error) {
 			console.warn("Steam Guard: session state needs a capability", error);
 			return;
@@ -1759,15 +1785,25 @@
 				await refreshCapabilityIfRequired(currentAccount, true);
 				capability = capabilityFor(currentAccount);
 			}
+			if (!stillCurrent()) return;
 			const local = renewed ?? await controller.steamSessionLocalState?.(currentAccount.id, capability);
-			if (local) sessionVerdict = local.needsLogin ? "needs-login" : "valid";
+			if (!stillCurrent()) return;
+			if (local) {
+				sessionVerdict = local.needsLogin ? "needs-login" : "valid";
+				sessionVerdictAccount = currentAccount.id;
+			}
 		} catch (error) {
 			console.warn("Steam Guard: stored session could not be read", error);
 		}
-		if (sessionVerdict === "needs-login") return;
+		if (!stillCurrent()) return;
+		if (sessionVerdictAccount === currentAccount.id && sessionVerdict === "needs-login") return;
 		try {
 			const probed = await controller.probeSteamSession?.(currentAccount.id, capability);
-			if (probed) sessionVerdict = probed.needsLogin ? "needs-login" : "valid";
+			if (!stillCurrent()) return;
+			if (probed) {
+				sessionVerdict = probed.needsLogin ? "needs-login" : "valid";
+				sessionVerdictAccount = currentAccount.id;
+			}
 		} catch (error) {
 			console.warn("Steam Guard: session could not be checked with Steam", error);
 		}
@@ -1781,7 +1817,9 @@
 		clearAuthTimer();
 		// The session just changed, so the old verdict no longer describes it.
 		sessionCheckedAccount = "";
+		sessionCheckGeneration++;
 		sessionVerdict = "unknown";
+		sessionVerdictAccount = "";
 		authStage = "success";
 		successCountdown = LOGIN_SUCCESS_SECONDS;
 		successTimer = setInterval(() => {
@@ -2237,6 +2275,13 @@
 			await withCapability(currentAccount, (capability) =>
 				decode(currentAccount.id, path, capability).then((result) =>
 					handleQRScanResult(currentAccount, capability, result)));
+		} catch (error) {
+			// A rejected decode (unreadable file, capability gone) used to
+			// leave qrStage at "scanning" with busy cleared: a spinner that
+			// never ends and no error to act on.
+			console.error("Steam Guard: dropped screenshot could not be read", error);
+			qrStage = "error";
+			qrMessage = $t("SteamGuard_QR_ScreenshotUnreadable");
 		} finally {
 			busy = false;
 		}
@@ -2967,7 +3012,10 @@
            and without this there is nothing on screen saying what was typed. -->
       {#if state.account?.username}<p class="steam-guard__account">{state.account.username}</p>{/if}
       {#if authStage === "idle"}
-        <form class="steam-guard__stack" on:submit|preventDefault={() => void beginAddAccount(authPurpose)}>
+        <!-- Enter must not choose a purpose: login-only vs authenticator is an
+             explicit click, never the stale/default authPurpose. Submit only
+             moves focus to the choice. -->
+        <form class="steam-guard__stack" on:submit|preventDefault={focusAddAccountPurpose}>
           <p>{$t("SteamGuard_AddAccount_Body")}</p>
           <label class="steam-guard__field" for="steam-add-account">
             <span>{$t("SteamGuard_Field_SteamAccountName")}</span>
@@ -2988,7 +3036,7 @@
               {listingAnchor ? $t("SteamGuard_Back") : $t("Button_Close")}
             </button>
             <div class="steam-guard__actions-group">
-              <button type="button" class="btnicontext modal-primary" aria-busy={busy} disabled={busy || !authAccountName.trim() || !authPassword} on:click={() => void beginAddAccount("login_only")}>
+              <button type="button" class="btnicontext modal-primary" data-add-account-purpose aria-busy={busy} disabled={busy || !authAccountName.trim() || !authPassword} on:click={() => void beginAddAccount("login_only")}>
                 {#if busy}<span class="steam-guard__spinner" aria-hidden="true"></span>{:else}<svg class="steam-guard__icon" viewBox={ICONS.key.box} aria-hidden="true"><path d={ICONS.key.path} /></svg>{/if}{$t("SteamGuard_AddAccount_AsLoginOnly")}
               </button>
               <button type="button" class="btnicontext modal-primary" aria-busy={busy} disabled={busy || !authAccountName.trim() || !authPassword} on:click={() => void beginAddAccount("add_authenticator")}>

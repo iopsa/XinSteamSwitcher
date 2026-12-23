@@ -44,7 +44,7 @@ export function consumePlatformSort(id: number): void {
  */
 export function createPlatformSortConsumer(
   apply: (kind: PlatformSortKind) => void,
-): { start: () => () => void; setReady: () => void } {
+): { start: () => () => void; setReady: () => void; cancelPending: () => void } {
   let pending: PlatformSortSignal | null = null;
   let ready = false;
 
@@ -68,6 +68,15 @@ export function createPlatformSortConsumer(
     setReady() {
       ready = true;
       flush();
+    },
+    // A manual reorder made while a sort was still waiting for the load is
+    // the newer instruction: the pending sort must not land afterwards and
+    // overwrite (and re-save over) the order the user just dragged.
+    cancelPending() {
+      if (!pending) return;
+      const sig = pending;
+      pending = null;
+      consumePlatformSort(sig.id);
     },
   };
 }

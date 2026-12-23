@@ -3,9 +3,32 @@
 package winutil
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
+
+// homeShortcutOwnedByUs reports whether the .lnk at path targets one
+// of our exe names (or a target that no longer exists). A same-named
+// shortcut the user made to something else is not ours to count,
+// overwrite, or delete (audit5 Medium: shortcut ownership).
+func homeShortcutOwnedByUs(path string) bool {
+	target, _, _, err := ReadLnkShortcut(path)
+	if err != nil || strings.TrimSpace(target) == "" {
+		// Unreadable/empty: only treat as ours when it does not exist
+		// as a regular file at all.
+		_, statErr := os.Stat(path)
+		return os.IsNotExist(statErr)
+	}
+	base := filepath.Base(strings.ReplaceAll(target, "/", `\`))
+	if strings.EqualFold(base, "XinSteamSwitcher.exe") ||
+		strings.EqualFold(base, "TcNo-Acc-Switcher.exe") {
+		return true
+	}
+	_, statErr := os.Stat(target)
+	return os.IsNotExist(statErr)
+}
 
 // HomeDesktopShortcutName is the fixed .lnk basename for the app home shortcut.
 const HomeDesktopShortcutName = "XinSteamSwitcher.lnk"
@@ -19,7 +42,8 @@ const LegacyHomeDesktopShortcutName = "TcNo Account Switcher.lnk"
 func HomeDesktopShortcutExists() bool {
 	for _, name := range []string{HomeDesktopShortcutName, LegacyHomeDesktopShortcutName} {
 		for _, dir := range DesktopSearchDirs() {
-			if st, err := os.Stat(filepath.Join(dir, name)); err == nil && !st.IsDir() {
+			p := filepath.Join(dir, name)
+			if st, err := os.Stat(p); err == nil && !st.IsDir() && homeShortcutOwnedByUs(p) {
 				return true
 			}
 		}
@@ -29,7 +53,10 @@ func HomeDesktopShortcutExists() bool {
 
 func removeLegacyHomeDesktopShortcut() {
 	for _, dir := range DesktopSearchDirs() {
-		_ = os.Remove(filepath.Join(dir, LegacyHomeDesktopShortcutName))
+		p := filepath.Join(dir, LegacyHomeDesktopShortcutName)
+		if homeShortcutOwnedByUs(p) {
+			_ = os.Remove(p)
+		}
 	}
 }
 
@@ -38,7 +65,10 @@ func SetHomeDesktopShortcut(create bool) error {
 	removeLegacyHomeDesktopShortcut()
 	if !create {
 		for _, dir := range DesktopSearchDirs() {
-			_ = os.Remove(filepath.Join(dir, HomeDesktopShortcutName))
+			p := filepath.Join(dir, HomeDesktopShortcutName)
+			if homeShortcutOwnedByUs(p) {
+				_ = os.Remove(p)
+			}
 		}
 		return nil
 	}
@@ -52,6 +82,9 @@ func SetHomeDesktopShortcut(create bool) error {
 		return err
 	}
 	out := filepath.Join(dir, HomeDesktopShortcutName)
+	if st, err := os.Stat(out); err == nil && !st.IsDir() && !homeShortcutOwnedByUs(out) {
+		return fmt.Errorf("a different shortcut named %q already exists on the Desktop", HomeDesktopShortcutName)
+	}
 	workDir := filepath.Dir(self)
 	desc := "XinSteamSwitcher — Home"
 	icon := self + ",0"

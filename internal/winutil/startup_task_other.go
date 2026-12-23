@@ -2,4 +2,4 @@
 
 package winutil
 
-func SetStartupTrayTask(exePath string, enabled bool) error { return nil }
+func SetStartupTrayTask(exePath string, enabled, force bool) error { return nil }

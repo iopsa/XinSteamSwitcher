@@ -341,6 +341,9 @@ func serviceList() []application.Service {
 		log.Printf("account browser data path: %v", err)
 	}
 	steamBrowserSvc = steambrowser.NewService(steamguard.NewBrowserSessionSource(steamGuardSvc), browserDataPath, true)
+	// Every lock revokes Steam Guard leases; the session windows have to
+	// come down with them or they stay signed in behind the lock screen.
+	steamguard.RegisterSessionBrowserCloser(steamGuardSvc, steamBrowserSvc.CloseAll)
 
 	return []application.Service{
 		application.NewService(&filesystemservice.Service{}),

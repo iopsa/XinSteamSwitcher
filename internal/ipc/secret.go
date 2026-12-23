@@ -5,9 +5,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"XinSteamSwitcher/internal/fsutil"
 	"XinSteamSwitcher/internal/settingsfile"
@@ -31,6 +33,14 @@ func secretPath() (string, error) {
 }
 
 func readSecret(path string) ([]byte, error) {
+	// A symlinked secret would let another location dictate the value
+	// both sides trust; only a regular file in the bootstrap folder is
+	// the secret.
+	if st, err := os.Lstat(path); err != nil {
+		return nil, err
+	} else if !st.Mode().IsRegular() {
+		return nil, errors.New("ipc: stored secret is not a regular file")
+	}
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -60,10 +70,20 @@ func loadOrCreateSecret() ([]byte, error) {
 	if secret, err := readSecret(path); err == nil {
 		return secret, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
-		// Corrupt/truncated secret: replace it. Clients holding the old
-		// value fail the handshake rather than leaking argv, and the
-		// next launch reads the new one.
-		_ = os.Remove(path)
+		// Corrupt/truncated secret: quarantine it (never silently
+		// rotate: a silent replacement hid tampering/corruption and
+		// broke forwarding with no trace) and log loudly. Clients
+		// holding the old value fail the handshake rather than leaking
+		// argv, and the next launch reads the new one.
+		quarantine := fmt.Sprintf("%s.corrupt-%s", path, time.Now().Format("20060102-150405"))
+		if rErr := os.Rename(path, quarantine); rErr != nil {
+			if rmErr := os.Remove(path); rmErr != nil {
+				return nil, fmt.Errorf("ipc: stored secret is invalid (%v) and could not be moved aside: %w", err, rmErr)
+			}
+			log.Printf("ipc: stored secret was invalid (%v) and has been removed; a new one will be created", err)
+		} else {
+			log.Printf("ipc: stored secret was invalid (%v) and has been moved to %q; a new one will be created", err, quarantine)
+		}
 	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {

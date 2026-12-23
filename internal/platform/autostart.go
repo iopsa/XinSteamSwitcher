@@ -23,7 +23,8 @@ const legacyAutostartIdentifier = "co.tcno.acc-switcher"
 var errAutostartAppUnavailable = errors.New("application is not available")
 
 func SetAutostartPreference(enabled, elevated bool) error {
-	return SyncAutostartPreference(application.Get(), enabled, elevated)
+	// Explicit settings toggle: this copy takes ownership.
+	return syncAutostartPreference(application.Get(), enabled, elevated, true)
 }
 
 // SyncAutostartPreference reconciles both Windows startup mechanisms with the
@@ -31,9 +32,15 @@ func SetAutostartPreference(enabled, elevated bool) error {
 // a logon scheduled task, which is the only way to start elevated without a UAC
 // prompt at every sign-in. Exactly one of the two is left in place.
 func SyncAutostartPreference(app *application.App, enabled, elevated bool) error {
+	// Every-launch sync: never steal a registration another existing
+	// copy made for itself.
+	return syncAutostartPreference(app, enabled, elevated, false)
+}
+
+func syncAutostartPreference(app *application.App, enabled, elevated, force bool) error {
 	removeLegacyAutostartEntries()
 	if runtime.GOOS == "windows" {
-		return syncWindowsAutostart(app, enabled, elevated)
+		return syncWindowsAutostart(app, enabled, elevated, force)
 	}
 	err := applyWailsAutostart(app, enabled)
 	if err == nil {
@@ -65,7 +72,7 @@ func removeLegacyAutostartEntries() {
 	}
 }
 
-func syncWindowsAutostart(app *application.App, enabled, elevated bool) error {
+func syncWindowsAutostart(app *application.App, enabled, elevated, force bool) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
@@ -79,7 +86,7 @@ func syncWindowsAutostart(app *application.App, enabled, elevated bool) error {
 	// different: when autostart is being turned off (or de-elevated), a
 	// leftover task would keep launching the app at sign-in, so that
 	// failure must be reported instead of a false success.
-	taskErr := winutil.SetStartupTrayTask(self, wantTask)
+	taskErr := winutil.SetStartupTrayTask(self, wantTask, force)
 	if taskErr != nil {
 		log.Printf("autostart: scheduled task (elevated startup): %v", taskErr)
 	}
@@ -87,7 +94,12 @@ func syncWindowsAutostart(app *application.App, enabled, elevated bool) error {
 	// A Run entry cannot start elevated, so it stays the fallback: a UAC prompt
 	// at sign-in beats not starting at all.
 	wantRunEntry := enabled && (!wantTask || taskErr != nil)
-	if err := setWindowsRunEntry(app, wantRunEntry); err != nil {
+	if wantRunEntry && !force && winutil.RunEntryOwnedByOther(self) {
+		// Another copy owns sign-in launch; leave it (and do not add
+		// a second entry beside it).
+		return nil
+	}
+	if err := setWindowsRunEntry(app, wantRunEntry, force); err != nil {
 		return err
 	}
 	if taskErr != nil && !wantTask {
@@ -96,13 +108,13 @@ func syncWindowsAutostart(app *application.App, enabled, elevated bool) error {
 	return nil
 }
 
-func setWindowsRunEntry(app *application.App, enabled bool) error {
+func setWindowsRunEntry(app *application.App, enabled, force bool) error {
 	err := applyWailsAutostart(app, enabled)
 	if err == nil {
 		return nil
 	}
 	if errors.Is(err, errAutostartAppUnavailable) || errors.Is(err, application.ErrAutostartNotSupported) {
-		return syncWindowsAutostartFallback(enabled)
+		return syncWindowsAutostartFallback(enabled, force)
 	}
 	return err
 }
@@ -120,12 +132,12 @@ func applyWailsAutostart(app *application.App, enabled bool) error {
 	})
 }
 
-func syncWindowsAutostartFallback(enabled bool) error {
+func syncWindowsAutostartFallback(enabled, force bool) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	return winutil.SetRunAtStartupTray(filepath.Clean(self), enabled)
+	return winutil.SetRunAtStartupTray(filepath.Clean(self), enabled, force)
 }
 
 // removeLegacyAutostartFile deletes a pre-rename autostart file only

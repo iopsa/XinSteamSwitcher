@@ -9,6 +9,7 @@ import (
 
 	"XinSteamSwitcher/internal/actionlog"
 	"XinSteamSwitcher/internal/crashlog"
+	"XinSteamSwitcher/internal/swapgate"
 	"XinSteamSwitcher/internal/winutil"
 )
 
@@ -34,8 +35,16 @@ var steamLaunchWatches struct {
 	gen uint64
 }
 
-// stopSteamLaunchWatch cancels any pending relaunch. Call it before closing Steam.
+// stopSteamLaunchWatch cancels any pending relaunch. Call it before closing Steam,
+// and before anything that needs Steam to stay closed (Forget, clearing):
+// a watch left running relaunched Steam into the middle of both.
 func stopSteamLaunchWatch() { beginSteamLaunchWatch() }
+
+func init() {
+	// A quit cancels a pending relaunch too: Steam coming back up while
+	// the app exits was the watch undoing the user's close.
+	swapgate.OnQuit(stopSteamLaunchWatch)
+}
 
 // beginSteamLaunchWatch starts a new watch, replacing any earlier one.
 func beginSteamLaunchWatch() uint64 {
@@ -68,6 +77,16 @@ func watchSteamLaunch(exe string, args []string, opts winutil.StartOpts) {
 		defer crashlog.Capture()
 		started := false
 		relaunched, err := relaunchIfSteamVanishes(steamIsRunning, func() (err error) {
+			// Through the swap gate, taken before the watch lock: a
+			// relaunch is a launch, so it must not land inside a swap,
+			// a Forget, a clearing, or after a quit began. Begin
+			// first, because a swap holding the gate stops the watch
+			// (taking the watch lock) - the reverse order deadlocks.
+			release, gateErr := swapgate.Begin()
+			if gateErr != nil {
+				return nil
+			}
+			defer release()
 			started, err = startIfCurrent(gen, func() error { return winutil.Start(exe, args, opts) })
 			return err
 		}, time.Sleep, steamLaunchWatch, steamLaunchPoll)
@@ -97,6 +116,11 @@ func relaunchIfSteamVanishes(running func() bool, relaunch func() error, sleep f
 			continue
 		}
 		gone++
+		// Presence must be continuous to count as established: stable
+		// was cumulative across disappearances, so a Steam that kept
+		// flickering out and back eventually read as stable and the
+		// watch gave up on the handoff exit it exists for.
+		stable = 0
 		if gone >= steamGonePolls {
 			return true, relaunch()
 		}

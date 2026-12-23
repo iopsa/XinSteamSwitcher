@@ -15,6 +15,7 @@
   var timer = null;
   var booted = false;
   var panel = null;
+  var panelWatch = null;
 
   function describe(value) {
     if (value === null || value === undefined) return "unknown error";
@@ -90,6 +91,9 @@
 
     panel = document.createElement("div");
     panel.setAttribute("data-xss-boot-error", "");
+    panel.setAttribute("role", "alertdialog");
+    panel.setAttribute("aria-labelledby", "xss-boot-error-title");
+    panel.setAttribute("aria-describedby", "xss-boot-error-body");
     panel.style.cssText =
       "position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;" +
       "justify-content:center;padding:24px;background:#1b2636;color:#e6ecf5;" +
@@ -105,10 +109,12 @@
       "border-radius:8px;padding:20px 22px;box-shadow:0 12px 32px rgba(0,0,0,.45);";
 
     var title = document.createElement("h1");
+    title.id = "xss-boot-error-title";
     title.textContent = "The interface didn't load";
     title.style.cssText = "margin:0 0 8px;font-size:18px;font-weight:600;";
 
     var body = document.createElement("p");
+    body.id = "xss-boot-error-body";
     body.textContent =
       "XinSteamSwitcher started, but its window never rendered. " +
       "Reloading usually fixes it. If it doesn't, close the app and open it again.";
@@ -134,9 +140,13 @@
     copy.addEventListener("click", function () {
       var text = failures.join("\n");
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).catch(function () {});
+        navigator.clipboard.writeText(text).then(
+          function () { copy.textContent = "Copied"; },
+          function () { copy.textContent = "Copy failed"; },
+        );
+      } else {
+        copy.textContent = "Copy unavailable";
       }
-      copy.textContent = "Copied";
       window.setTimeout(function () {
         copy.textContent = "Copy details";
       }, 1500);
@@ -151,6 +161,24 @@
     panel.appendChild(dragStrip);
     panel.appendChild(card);
     (document.body || document.documentElement).appendChild(panel);
+    // Keyboard users land on the recovery action, not <body> behind it.
+    reload.focus();
+    // A slow boot can still finish after the panel appears (ready() also
+    // removes it, but only if main.ts reaches that call): if the app has
+    // mounted, the panel must not stay over a working interface.
+    panelWatch = window.setInterval(function () {
+      if (!panel) {
+        window.clearInterval(panelWatch);
+        panelWatch = null;
+        return;
+      }
+      if (booted || mounted()) {
+        panel.remove();
+        panel = null;
+        window.clearInterval(panelWatch);
+        panelWatch = null;
+      }
+    }, 1000);
   }
 
   window.__xssBoot = {
@@ -161,6 +189,10 @@
       if (panel) {
         panel.remove();
         panel = null;
+      }
+      if (panelWatch !== null) {
+        window.clearInterval(panelWatch);
+        panelWatch = null;
       }
     },
     fail: function (stage, error) {

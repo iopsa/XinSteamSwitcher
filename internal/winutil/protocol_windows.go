@@ -33,6 +33,22 @@ func RegisterProtocol(exePath string) error {
 	return registerProtocolScheme(protocolScheme, exePath)
 }
 
+// RegisterProtocolIfMissingOrOwned is the every-launch sync variant: if
+// xss:// already points at another existing copy, that copy keeps it -
+// two copies with the setting on used to steal the scheme from each
+// other on every start. An explicit settings toggle uses
+// RegisterProtocol and takes ownership.
+func RegisterProtocolIfMissingOrOwned(exePath string) error {
+	exePath = strings.TrimSpace(exePath)
+	if exePath == "" {
+		return fmt.Errorf("empty exe path")
+	}
+	if !protocolRegistrationOwned(registry.CURRENT_USER, classesPath+protocolScheme, protocolScheme, exePath) {
+		return nil
+	}
+	return registerProtocolScheme(protocolScheme, exePath)
+}
+
 func registerProtocolScheme(scheme, exePath string) error {
 	k, _, err := registry.CreateKey(registry.CURRENT_USER, classesPath+scheme, registry.SET_VALUE)
 	if err != nil {

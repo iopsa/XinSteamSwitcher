@@ -84,6 +84,9 @@ func (s *Service) PlanRestoreMergeWithFactors(source, password, backupPassword, 
 	}
 	s.restoreMergeMu.Lock()
 	defer s.restoreMergeMu.Unlock()
+	if err := requireAppUnlocked(); err != nil {
+		return RestoreMergePlan{}, err
+	}
 	live, backup, err := mergeCredentials(password, backupPassword, keyfilePath, backupKey)
 	if err != nil {
 		return RestoreMergePlan{}, err
@@ -184,7 +187,9 @@ func sameRestoreSource(source, stagedSource string) bool {
 }
 
 func (s *Service) planStagedRestoreMerge(stage string, live, backup vault.Credentials, backupAppPassword string) (RestoreMergePlan, error) {
-	s.mu.Lock()
+	if err := s.lockAfterAppGate(); err != nil {
+		return RestoreMergePlan{}, err
+	}
 	defer s.mu.Unlock()
 	staged, err := s.openStagedRestoreMergeLocked(stage, backup, backupAppPassword)
 	if errors.Is(err, vault.ErrInvalidPassword) {
@@ -262,6 +267,9 @@ func (s *Service) CommitRestoreMergeWithFactors(password, backupPassword, backup
 	}
 	s.restoreMergeMu.Lock()
 	defer s.restoreMergeMu.Unlock()
+	if err := requireAppUnlocked(); err != nil {
+		return RestoreMergeResult{}, err
+	}
 	live, backup, err := mergeCredentials(password, backupPassword, keyfilePath, backupKey)
 	if err != nil {
 		return RestoreMergeResult{}, err
@@ -283,7 +291,9 @@ func (s *Service) CommitRestoreMergeWithFactors(password, backupPassword, backup
 		return RestoreMergeResult{}, err
 	}
 
-	s.mu.Lock()
+	if err := s.lockAfterAppGate(); err != nil {
+		return RestoreMergeResult{}, err
+	}
 	defer s.mu.Unlock()
 	staged, err := s.openStagedRestoreMergeLocked(stage, backup, backupAppPassword)
 	if err != nil {

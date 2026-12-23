@@ -2,6 +2,8 @@ package vault
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -705,6 +707,13 @@ func (v *Vault) PutRecord(steamID64 string, plaintext []byte) (string, error) {
 type RecordUpdate struct {
 	SteamID64 string
 	Plaintext []byte
+	// ExpectedSHA256, when set, is the digest of the plaintext this
+	// update was derived from. PutRecordsIfUnchanged skips the update
+	// when the stored record no longer hashes to it - the record was
+	// replaced (an import, an enrollment) while the caller was working
+	// from the old copy, and writing the derived copy back would
+	// silently revert that replacement.
+	ExpectedSHA256 *[sha256.Size]byte
 }
 
 // PutRecords replaces several accounts in a single generation.
@@ -715,8 +724,22 @@ type RecordUpdate struct {
 // It is all-or-nothing: the new generation is written, verified and only then
 // made active, so a failure part-way leaves every record on the old one.
 func (v *Vault) PutRecords(updates []RecordUpdate) error {
+	_, err := v.putRecords(updates, false)
+	return err
+}
+
+// PutRecordsIfUnchanged is PutRecords with compare-and-swap: an update
+// carrying ExpectedSHA256 is skipped (and its SteamID64 returned in
+// skipped) when the stored record changed since the caller read it. The
+// rest still commit in one generation. A skipped record is not an error:
+// the newer record wins, and the caller drops its stale derivation.
+func (v *Vault) PutRecordsIfUnchanged(updates []RecordUpdate) (skipped []string, err error) {
+	return v.putRecords(updates, true)
+}
+
+func (v *Vault) putRecords(updates []RecordUpdate, skipChanged bool) ([]string, error) {
 	if len(updates) == 0 {
-		return nil
+		return nil, nil
 	}
 	seen := make(map[string]bool, len(updates))
 	for _, update := range updates {
@@ -724,20 +747,36 @@ func (v *Vault) PutRecords(updates []RecordUpdate) error {
 		// A duplicate would stage two record files for one account and leave the
 		// keyring pointing at whichever won, orphaning the other.
 		if steamID64 == "" || len(update.Plaintext) > maxPlainBytes || seen[steamID64] {
-			return ErrInvalidFormat
+			return nil, ErrInvalidFormat
 		}
 		seen[steamID64] = true
 	}
 
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	return v.withKeysLocked(func(vaultKey, outerKey []byte) error {
+	var skipped []string
+	err := v.withKeysLocked(func(vaultKey, outerKey []byte) error {
 		ring, err := v.loadKeyring(vaultKey, outerKey)
 		if err != nil {
 			return err
 		}
-		staged := make(map[string][]byte, len(updates))
-		for _, update := range updates {
+		kept := updates
+		if skipChanged {
+			kept = make([]RecordUpdate, 0, len(updates))
+			for _, update := range updates {
+				if update.ExpectedSHA256 != nil &&
+					!v.recordUnchangedLocked(ring, vaultKey, outerKey, strings.TrimSpace(update.SteamID64), update.ExpectedSHA256) {
+					skipped = append(skipped, strings.TrimSpace(update.SteamID64))
+					continue
+				}
+				kept = append(kept, update)
+			}
+			if len(kept) == 0 {
+				return nil
+			}
+		}
+		staged := make(map[string][]byte, len(kept))
+		for _, update := range kept {
 			if _, err := v.stageRecordLocked(vaultKey, &ring, staged, strings.TrimSpace(update.SteamID64), update.Plaintext); err != nil {
 				return err
 			}
@@ -748,6 +787,27 @@ func (v *Vault) PutRecords(updates []RecordUpdate) error {
 		}
 		return v.commitGenerationLocked(vaultKey, outerKey, v.header, ring, files)
 	})
+	return skipped, err
+}
+
+// recordUnchangedLocked reports whether the stored record for steamID64
+// still hashes to expected. A record that is gone or unreadable counts as
+// changed: the caller's derivation is stale either way, and skipping it
+// preserves whatever replaced it.
+func (v *Vault) recordUnchangedLocked(ring keyringPayload, vaultKey, outerKey []byte, steamID64 string, expected *[sha256.Size]byte) bool {
+	for _, entry := range ring.Records {
+		if entry.SteamID64 != steamID64 {
+			continue
+		}
+		current, err := v.getRecordWithKeysLocked(entry.ID, vaultKey, outerKey)
+		if err != nil {
+			return false
+		}
+		digest := sha256.Sum256(current)
+		wipe(current)
+		return subtle.ConstantTimeCompare(digest[:], expected[:]) == 1
+	}
+	return false
 }
 
 // stageRecordLocked seals one record and folds it into the pending keyring and

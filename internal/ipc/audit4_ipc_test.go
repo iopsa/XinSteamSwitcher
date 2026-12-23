@@ -61,7 +61,7 @@ func TestForwardToPathsRetriesDial(t *testing.T) {
 			return nil, errors.New("pipe not there yet")
 		}
 		client, server := net.Pipe()
-		go func() { _, _ = readEnvelope(server) }()
+		go handleConn(server, func(argv []string) bool { return true }, newRateLimiter())
 		return client, nil
 	}
 	if err := forwardToPaths([]string{"p"}, dial, []string{"-tray"}, 2*time.Second, time.Millisecond); err != nil {

@@ -5,6 +5,7 @@ package sessionrefresh
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -48,6 +49,7 @@ const (
 	CodeInvalidResponse Code = "invalid_token_response"
 	CodePersist         Code = "persist_failure"
 	CodeOffline         Code = "offline"
+	CodeRecordChanged   Code = "record_changed"
 )
 
 // Error deliberately omits wrapped transport, filesystem, and token details.
@@ -88,6 +90,8 @@ func (e *Error) Error() string {
 		return "refreshed Steam session could not be saved"
 	case CodeOffline:
 		return "Steam session refresh is unavailable offline"
+	case CodeRecordChanged:
+		return "Steam Guard account record changed during refresh"
 	default:
 		return "Steam session refresh failed"
 	}
@@ -116,6 +120,7 @@ var (
 	ErrInvalidResponse = &Error{Code: CodeInvalidResponse}
 	ErrPersist         = &Error{Code: CodePersist}
 	ErrOffline         = &Error{Code: CodeOffline}
+	ErrRecordChanged   = &Error{Code: CodeRecordChanged}
 )
 
 // TokenClient is the only Steam protocol operation needed by Refresher.
@@ -133,6 +138,9 @@ type UnlockedVault interface {
 	// batch must cost exactly one generation switch, because each one
 	// invalidates every capability outstanding against the vault.
 	PutRecords(updates []vault.RecordUpdate) error
+	// PutRecordsIfUnchanged skips updates whose record changed since the
+	// caller read it, returning the skipped SteamID64s.
+	PutRecordsIfUnchanged(updates []vault.RecordUpdate) ([]string, error)
 }
 
 var _ UnlockedVault = (*vault.Vault)(nil)
@@ -249,11 +257,23 @@ func (r *Refresher) refresh(ctx context.Context, steamID uint64) (Result, error)
 	if err := contextError(ctx.Err()); err != nil {
 		return Result{}, err
 	}
-	if _, putErr := r.vault.PutRecord(strconv.FormatUint(steamID, 10), canonical); putErr != nil {
+	// Compare-and-swap against the record this renewal was derived from:
+	// an import landing during the exchange replaced the record, and
+	// writing the derivation back would revert it to the old secrets
+	// with only the session renewed.
+	expected := sha256.Sum256(raw)
+	skipped, putErr := r.vault.PutRecordsIfUnchanged([]vault.RecordUpdate{{
+		SteamID64: strconv.FormatUint(steamID, 10), Plaintext: canonical,
+		ExpectedSHA256: &expected,
+	}})
+	if putErr != nil {
 		if errors.Is(putErr, vault.ErrLocked) || errors.Is(putErr, vault.ErrLeaseExpired) {
 			return Result{}, ErrVaultLocked
 		}
 		return Result{}, ErrPersist
+	}
+	if len(skipped) > 0 {
+		return Result{}, ErrRecordChanged
 	}
 	return Result{SteamID: steamID, RefreshTokenRenewed: renewed}, nil
 }
@@ -344,9 +364,11 @@ func (r *Refresher) RefreshBatch(ctx context.Context, steamIDs []uint64) ([]Resu
 			logDropped(log, entry.steamID, ErrCorruptRecord)
 			continue
 		}
+		expected := sha256.Sum256(entry.raw)
 		updates = append(updates, vault.RecordUpdate{
-			SteamID64: strconv.FormatUint(entry.steamID, 10),
-			Plaintext: canonical,
+			SteamID64:      strconv.FormatUint(entry.steamID, 10),
+			Plaintext:      canonical,
+			ExpectedSHA256: &expected,
 		})
 		results = append(results, Result{SteamID: entry.steamID, RefreshTokenRenewed: renewed})
 	}
@@ -355,11 +377,28 @@ func (r *Refresher) RefreshBatch(ctx context.Context, steamIDs []uint64) ([]Resu
 		if err := contextError(ctx.Err()); err != nil {
 			return nil, err
 		}
-		if putErr := r.vault.PutRecords(updates); putErr != nil {
+		skipped, putErr := r.vault.PutRecordsIfUnchanged(updates)
+		if putErr != nil {
 			if errors.Is(putErr, vault.ErrLocked) || errors.Is(putErr, vault.ErrLeaseExpired) {
 				return nil, ErrVaultLocked
 			}
 			return nil, ErrPersist
+		}
+		if len(skipped) > 0 {
+			// Records replaced mid-batch (an import) keep their newer
+			// form; the renewal derived from the old one is dropped.
+			dropped := make(map[string]struct{}, len(skipped))
+			for _, id := range skipped {
+				dropped[id] = struct{}{}
+				logDropped(log, mustParseSteamID(id), ErrRecordChanged)
+			}
+			kept := results[:0]
+			for _, result := range results {
+				if _, gone := dropped[strconv.FormatUint(result.SteamID, 10)]; !gone {
+					kept = append(kept, result)
+				}
+			}
+			results = kept
 		}
 	}
 	log.Info("Steam sessions refreshed in one vault generation",
@@ -443,6 +482,11 @@ func (r *Refresher) loadBatch(ctx context.Context, steamIDs []uint64, log *slog.
 // logDropped records why one account left the batch. The batch itself reports
 // only counts, so this is the sole place a per-account reason appears - as the
 // stable Code, never a token or a transport detail.
+func mustParseSteamID(id string) uint64 {
+	parsed, _ := strconv.ParseUint(id, 10, 64)
+	return parsed
+}
+
 func logDropped(log *slog.Logger, steamID uint64, err error) {
 	log.Debug("account dropped from Steam session batch", "steamId64", steamID, "code", failureCode(err))
 }

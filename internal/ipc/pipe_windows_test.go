@@ -33,7 +33,7 @@ func TestIsClosedPipeErr(t *testing.T) {
 }
 
 func TestStopIsIdempotent(t *testing.T) {
-	stop, err := StartGUIServer(func(argv []string) {})
+	stop, err := StartGUIServer(func(argv []string) bool { return true })
 	if err != nil {
 		// Pipe might be in use by another test; skip.
 		t.Skipf("StartGUIServer: %v", err)

@@ -139,6 +139,7 @@
   }
 
   function onDocPointerDown(ev: MouseEvent): void {
+    if (!get(contextMenu)) return;
     const t = ev.target as Node | null;
     const menu = document.querySelector(".ctx-menu-root");
     if (menu && t && menu.contains(t)) {
@@ -148,6 +149,10 @@
   }
 
   function onKey(ev: KeyboardEvent): void {
+    // Capture-phase and always mounted: without this guard Escape (and the
+    // quick-filter below) was swallowed app-wide even with no menu open, so
+    // modals, search, dropdowns, drags and selection never saw it.
+    if (!get(contextMenu)) return;
     if (ev.key === "Escape") {
       // Claimed: the same keypress must not also close a modal under the menu.
       ev.preventDefault();

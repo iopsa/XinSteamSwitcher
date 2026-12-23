@@ -92,6 +92,16 @@ function scheduleRemoval(id: string, ms: number): void {
         scheduleRemoval(id, 1000)
         return
       }
+      // Expiring under the user's focus/pointer drops focus to <body>
+      // (outside a modal trap) and yanks the text being read; wait in
+      // short hops until it is neither focused nor hovered.
+      if (typeof document !== "undefined") {
+        const el = document.querySelector(`[data-toast-id="${id}"]`)
+        if (el && (el.contains(document.activeElement) || el.matches(":hover"))) {
+          scheduleRemoval(id, 1000)
+          return
+        }
+      }
       timers.delete(id)
       popOneOccurrence(id)
     }, ms)

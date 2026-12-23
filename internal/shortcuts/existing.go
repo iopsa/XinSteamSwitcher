@@ -2,10 +2,28 @@ package shortcuts
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 
 	"XinSteamSwitcher/internal/winutil"
 )
+
+// shortcutTargetsOurExe reports whether the .lnk targets one of our
+// exe names or a target that no longer exists.
+func shortcutTargetsOurExe(path string) bool {
+	target, _, _, err := winutil.ReadLnkShortcut(path)
+	if err != nil || strings.TrimSpace(target) == "" {
+		_, statErr := os.Stat(path)
+		return os.IsNotExist(statErr)
+	}
+	base := filepath.Base(strings.ReplaceAll(target, "/", `\`))
+	if strings.EqualFold(base, "XinSteamSwitcher.exe") ||
+		strings.EqualFold(base, "TcNo-Acc-Switcher.exe") {
+		return true
+	}
+	_, statErr := os.Stat(target)
+	return os.IsNotExist(statErr)
+}
 
 // ShortcutResult reports where a shortcut ended up and whether it was already
 // there, so the UI can say it already exists rather than claiming to have made

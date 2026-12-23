@@ -396,6 +396,16 @@ func (s *Service) AuthorizeQRLogin(accountID, attempt, token string) error {
 	defer wipe(sharedSecret)
 
 	approvalErr := s.qrAttempts.Consume(qrattempt.ID(strings.TrimSpace(attempt)), binding, func(payload []byte) error {
+		// Revalidated at submission time, not only when the call began:
+		// an approval that passed its checks and then waited (on the
+		// service lock, or behind the info fetch below) must not sign a
+		// login in after an app lock or a capability revocation landed.
+		if current, authErr := s.authorizeQRBinding(accountID, token); authErr != nil || current.AccountID != binding.AccountID {
+			if authErr != nil {
+				return authErr
+			}
+			return capability.ErrInvalidCapability
+		}
 		challenge, parseErr := qr.ParseChallenge(string(payload))
 		if parseErr != nil {
 			return parseErr
@@ -408,6 +418,12 @@ func (s *Service) AuthorizeQRLogin(accountID, attempt, token string) error {
 		}, qrApprovalTimeout)
 		if requestErr != nil {
 			return requestErr
+		}
+		if current, authErr := s.authorizeQRBinding(accountID, token); authErr != nil || current.AccountID != binding.AccountID {
+			if authErr != nil {
+				return authErr
+			}
+			return capability.ErrInvalidCapability
 		}
 		signature, signErr := qr.SignChallenge(challenge, steamID, sharedSecret)
 		if signErr != nil {

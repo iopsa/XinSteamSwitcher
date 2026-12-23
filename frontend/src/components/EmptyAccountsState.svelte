@@ -56,7 +56,7 @@
   }
   .empty-accounts__content {
     display: flex; flex-direction: column; align-items: center;
-    text-align: center; padding: 20px 24px; margin: auto;
+    text-align: center; padding: 12px 24px; margin: auto; max-width: 100%; box-sizing: border-box;
   }
   .empty-accounts__ghosts { position: relative; width: min(220px, 62vw); height: min(132px, 24vh); margin-bottom: 18px; }
   .ghost {
@@ -77,7 +77,7 @@
   .ghost__line { width: 58%; height: 9px; border-radius: 999px; background: color-mix(in srgb, currentColor 15%, transparent); }
   .ghost__line--wide { width: 78%; }
   .ghost__badge {
-    position: absolute; top: -10px; right: -10px;
+    position: absolute; top: 6px; right: 6px;
     width: 30px; height: 30px; display: grid; place-items: center;
     border-radius: 50%; background: var(--accent, #fe771e); color: #111;
     font-size: 20px; font-weight: 800; line-height: 1;
@@ -91,5 +91,6 @@
     box-shadow: 0 12px 30px rgb(254 119 30 / .28);
   }
   button:hover:not(:disabled) { filter: brightness(1.06); }
+  button:focus-visible { outline: 2px solid var(--accent, #fe771e); outline-offset: 3px; }
   button:disabled { opacity: .55; cursor: default; }
 </style>

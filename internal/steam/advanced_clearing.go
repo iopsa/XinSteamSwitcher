@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"XinSteamSwitcher/internal/security"
+	"XinSteamSwitcher/internal/swapgate"
 	"XinSteamSwitcher/internal/winutil"
 )
 
@@ -97,6 +98,16 @@ func (s *SteamService) RunAdvancedClearingAction(action string) (AdvancedClearRe
 	if err := security.RequireUnlocked(); err != nil {
 		return AdvancedClearResult{}, err
 	}
+	// The swap gate too: LaunchPlatform bypasses s.mu, and a launch
+	// landing mid-clear restarted Steam over half-deleted login files.
+	// The launch watch is stopped for the same reason - it relaunched
+	// Steam into the middle of a clear that required it stopped.
+	releaseSwap, gateErr := swapgate.Begin()
+	if gateErr != nil {
+		return AdvancedClearResult{}, gateErr
+	}
+	defer releaseSwap()
+	stopSteamLaunchWatch()
 	action = strings.TrimSpace(strings.ToLower(action))
 	var lines []string
 	appendLine := func(s string) { lines = append(lines, s) }

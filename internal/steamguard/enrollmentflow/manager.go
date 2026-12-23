@@ -159,21 +159,24 @@ func (m *Manager) Start(ctx context.Context, request StartRequest) (Status, erro
 // The memory fake in tests does not, and keeps the pre-stash behaviour.
 type pendingStashVault interface {
 	PreparePendingStash(steamID64 string) (*vault.PendingStash, error)
-	RecoverPendingStashes() ([]vault.PendingStashRecord, error)
+	RecoverPendingStashes() ([]vault.PendingStashRecord, []vault.PendingStashFailure, error)
 	DiscardPendingStash(steamID64 string) error
 }
 
 // recoverStashLocked folds any stashed pending record for this account back
-// into the vault. A stash for an account that already has a record is left
-// alone: the vault record is the newer truth, and deleting the only other
-// copy on a guess is how secrets get lost.
+// into the vault. Failures are isolated per account: one corrupt stash
+// blocks only its own account's Start/Resume, never every other account's.
+// A stash whose account already holds a real record is discarded - the
+// vault record is the newer truth (the pending secret it superseded is
+// the same secret, now active), and leaving the copy behind kept a stale
+// secret on disk forever.
 func (m *Manager) recoverStashLocked(steamID uint64) error {
 	stashVault, ok := m.vault.(pendingStashVault)
 	if !ok {
 		return nil
 	}
-	records, err := stashVault.RecoverPendingStashes()
-	if err != nil && len(records) == 0 {
+	records, stashFailures, err := stashVault.RecoverPendingStashes()
+	if err != nil {
 		// A locked vault cannot unseal anything; the stash waits for the
 		// next unlock rather than failing the caller's own locked error.
 		if errors.Is(err, vault.ErrLocked) || errors.Is(err, vault.ErrLeaseExpired) {
@@ -182,8 +185,10 @@ func (m *Manager) recoverStashLocked(steamID uint64) error {
 		return err
 	}
 	var failures []error
-	if err != nil {
-		failures = append(failures, err)
+	for _, failure := range stashFailures {
+		if failure.SteamID64 == steamIDString(steamID) {
+			failures = append(failures, failure)
+		}
 	}
 	for _, record := range records {
 		if record.SteamID64 != steamIDString(steamID) {
@@ -198,6 +203,11 @@ func (m *Manager) recoverStashLocked(steamID uint64) error {
 		}
 		if slot.occupied && slot.kind != vaultrecord.KindLoginOnly {
 			wipe(record.Plaintext)
+			// Superseded by the vault record: discard the stale
+			// secret copy instead of leaving it beside the vault.
+			if discardErr := stashVault.DiscardPendingStash(record.SteamID64); discardErr != nil {
+				failures = append(failures, discardErr)
+			}
 			continue
 		}
 		// A login-only occupant is what this enrollment was replacing, so
@@ -210,6 +220,16 @@ func (m *Manager) recoverStashLocked(steamID uint64) error {
 		wipe(record.Plaintext)
 	}
 	return errors.Join(failures...)
+}
+
+// discardStash removes the account's emergency stash once the vault record
+// is the truth again (finalized, cancelled). Best effort: a leftover stash
+// is recovered-or-superseded on the next Start/Resume, so a failure here
+// must not fail the operation that just succeeded.
+func (m *Manager) discardStash(steamID uint64) {
+	if stashVault, ok := m.vault.(pendingStashVault); ok {
+		_ = stashVault.DiscardPendingStash(steamIDString(steamID))
+	}
 }
 
 func (m *Manager) Resume(steamID uint64) (Status, error) {
@@ -374,6 +394,7 @@ func (m *Manager) Finalize(ctx context.Context, request FinalizeRequest) (Status
 		// disk. Abandoning them would leave the account generating codes nobody
 		// holds, so check with Steam before giving up.
 		if committed, verifyErr := m.commitIfSteamAlreadyActivated(ctx, &record); committed {
+			m.discardStash(request.SteamID)
 			return Status{State: enrollmentapi.StateComplete}, nil
 		} else if verifyErr != nil {
 			return Status{}, errors.Join(err, verifyErr)
@@ -398,6 +419,7 @@ func (m *Manager) Finalize(ctx context.Context, request FinalizeRequest) (Status
 		if _, err := m.vault.PutRecord(steamIDString(request.SteamID), active); err != nil {
 			return Status{}, err
 		}
+		m.discardStash(request.SteamID)
 		return Status{State: enrollmentapi.StateComplete}, nil
 	}
 	record.State = result.State
@@ -468,7 +490,11 @@ func (m *Manager) Cancel(steamID uint64) error {
 		return ErrNoPendingEnrollment
 	}
 	record.destroy()
-	return m.vault.DeleteRecord(id)
+	if err := m.vault.DeleteRecord(id); err != nil {
+		return err
+	}
+	m.discardStash(steamID)
+	return nil
 }
 
 func (m *Manager) loadRecord(steamID uint64) (string, []byte, bool, error) {

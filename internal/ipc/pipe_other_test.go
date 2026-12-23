@@ -14,7 +14,7 @@ func TestUnixSocketForwarding(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	got := make(chan []string, 1)
-	stop, err := StartGUIServer(func(argv []string) { got <- argv })
+	stop, err := StartGUIServer(func(argv []string) bool { got <- argv; return true })
 	if err != nil {
 		t.Fatal(err)
 	}

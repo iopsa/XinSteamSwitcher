@@ -22,6 +22,7 @@ import (
 	"XinSteamSwitcher/internal/profileimage"
 	"XinSteamSwitcher/internal/security"
 	"XinSteamSwitcher/internal/steam/accountstore"
+	"XinSteamSwitcher/internal/swapgate"
 	"XinSteamSwitcher/internal/tray"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -998,6 +999,15 @@ func (s *SteamService) ForgetSteamAccount(steamID64 string) error {
 	if err := security.RequireUnlocked(); err != nil {
 		return err
 	}
+	// The swap gate as well as s.mu: LaunchPlatform reaches Steam
+	// without s.mu, so a launch could land between the Steam-stopped
+	// check below and the loginusers.vdf rewrite, resurrecting the row.
+	releaseSwap, gateErr := swapgate.Begin()
+	if gateErr != nil {
+		return gateErr
+	}
+	defer releaseSwap()
+	stopSteamLaunchWatch()
 	steamID64 = strings.TrimSpace(steamID64)
 	if steamID64 == "" {
 		return errors.New("empty steam id")

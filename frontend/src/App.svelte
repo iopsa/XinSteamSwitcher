@@ -30,8 +30,9 @@
   import { registerSvgRenderBridge } from "./lib/svgRenderBridge";
   import { runLegacyInstallPromptIfNeeded } from "./lib/legacyInstallPrompt";
   import { activeModal, openConfirm } from "./stores/modal";
-  import { contextMenu } from "./stores/contextMenu";
+  import { contextMenu, closeContextMenu } from "./stores/contextMenu";
   import {
+    closeSearchOverlay,
     openSearchOverlay,
     searchOverlayCtrl,
     searchOverlayPendingAppend,
@@ -94,6 +95,13 @@
     if (appBgLoaded && platformBgPending === 0) activeBg = next;
   }
   $: showActionBar = $route.page === "platform";
+
+  // Locking must not leave a context menu or the search overlay live over
+  // (or keyboard-reachable under) the lock screen.
+  $: if ($securityStatusLoaded && $securityStatus.appLocked) {
+    if (get(contextMenu)) closeContextMenu();
+    if (get(searchOverlayCtrl).open) closeSearchOverlay();
+  }
 
   // Content sitting straight on the wallpaper needs a text colour chosen for that
   // wallpaper, not for the theme. Re-derived whenever the background changes, and
@@ -532,10 +540,11 @@
       {/if}
     </div>
     <BackgroundDropZones />
-    <AppLockOverlay />
     <SecurityProgressOverlay />
     <AppModal />
     <Toast />
+    <!-- Last, and with the highest z-index: nothing renders over the lock. -->
+    <AppLockOverlay />
   </div>
 </div>
 

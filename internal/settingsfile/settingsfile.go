@@ -103,6 +103,36 @@ func Discover(exeDir string) (path string, ok bool) {
 	return fileInDir(exeDir)
 }
 
+// DiscoverAll returns every existing settings file in Discover's
+// priority order, de-duplicated. Recovery uses it to find a valid
+// canonical file behind a corrupt higher-priority one instead of
+// overwriting that valid file with defaults (audit5 High7).
+func DiscoverAll(exeDir string) []string {
+	exeDir = filepath.Clean(exeDir)
+	var dirs []string
+	if bootstrap, err := BootstrapDir(); err == nil {
+		dirs = append(dirs, bootstrap)
+	}
+	dirs = append(dirs, DefaultSearchDirs(exeDir)...)
+	dirs = append(dirs, exeDir)
+	seen := map[string]bool{}
+	var out []string
+	for _, dir := range dirs {
+		for _, name := range []string{FileName, LegacyFileName} {
+			p := filepath.Join(filepath.Clean(dir), name)
+			key := strings.ToLower(p)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			if st, err := os.Stat(p); err == nil && !st.IsDir() {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
 func fileInDir(dir string) (string, bool) {
 	for _, name := range []string{FileName, LegacyFileName} {
 		p := filepath.Join(filepath.Clean(dir), name)

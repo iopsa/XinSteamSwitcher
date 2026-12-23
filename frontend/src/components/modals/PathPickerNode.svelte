@@ -137,6 +137,10 @@
   }
 
   function handleDirCollapse(pNorm: string): void {
+    // Invalidating the in-flight load must also clear `loading`: the load's
+    // finally only clears it for the current seq, so collapsing mid-load
+    // wedged the spinner forever and re-expanding never retried.
+    loading = false;
     if (listAttempted && !loadError && children.length === 0) {
       onPick(pNorm, true);
       expanded = false;

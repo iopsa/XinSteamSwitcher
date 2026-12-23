@@ -18,3 +18,37 @@ func taskFilePathFor(systemRoot, taskName string) string {
 	parts := strings.Split(rel, `\`)
 	return filepath.Join(append([]string{systemRoot, "System32", "Tasks"}, parts...)...)
 }
+
+// startupTaskFolder is the Task Scheduler folder holding this app's logon tasks.
+const startupTaskFolder = `\XinSteamSwitcher`
+
+// startupTrayTaskName names the logon task by account SID, not username
+// (audit5 Medium): usernames collide across domains, change on rename,
+// and DOMAIN\user needed sanitising into a name another account could
+// also produce. The SID is stable and unique per account.
+func startupTrayTaskName(sid string) string {
+	sid = sanitizeTaskNameComponent(sid)
+	if sid == "" {
+		return startupTaskFolder + `\Start Tray`
+	}
+	return startupTaskFolder + `\Start Tray - ` + sid
+}
+
+// sanitizeTaskNameComponent strips the characters Task Scheduler rejects in a
+// task name; backslashes matter most, as they would split the name into folders.
+func sanitizeTaskNameComponent(s string) string {
+	s = strings.TrimSpace(s)
+	var b strings.Builder
+	for _, r := range s {
+		switch r {
+		case '\\', '/', ':', '*', '?', '"', '<', '>', '|':
+			b.WriteByte('_')
+		default:
+			if r < 0x20 {
+				continue
+			}
+			b.WriteRune(r)
+		}
+	}
+	return strings.TrimSpace(b.String())
+}

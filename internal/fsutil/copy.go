@@ -14,7 +14,18 @@ import (
 // on a shared folder exposed restored Steam config/userdata to every
 // local user. Its only caller is backup restore.
 func CopyDir(src, dst string) error {
-	return filepath.WalkDir(src, func(path string, de os.DirEntry, err error) error {
+	_, err := CopyDirReport(src, dst)
+	return err
+}
+
+// CopyDirReport is CopyDir that skips symlinks/junctions safely instead
+// of failing the whole copy: a symlinked folder at the destination, a
+// symlinked source entry, or a destination file that is a symlink is
+// left exactly as it is (never followed, never written through) and
+// reported in skipped so the caller can tell the user the result is
+// partial (audit5 Medium).
+func CopyDirReport(src, dst string) (skipped []string, err error) {
+	err = filepath.WalkDir(src, func(path string, de os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -25,9 +36,10 @@ func CopyDir(src, dst string) error {
 		t := filepath.Join(dst, rel)
 		if de.IsDir() {
 			// A symlinked directory at the destination would redirect
-			// the whole subtree outside dst.
+			// the whole subtree outside dst: skip the subtree.
 			if st, err := os.Lstat(t); err == nil && st.Mode()&os.ModeSymlink != 0 {
-				return &os.PathError{Op: "copydir", Path: t, Err: os.ErrInvalid}
+				skipped = append(skipped, t)
+				return filepath.SkipDir
 			}
 			if err := os.MkdirAll(t, 0o700); err != nil {
 				return err
@@ -36,7 +48,14 @@ func CopyDir(src, dst string) error {
 			return nil
 		}
 		if de.Type()&os.ModeSymlink != 0 {
-			return &os.PathError{Op: "copydir", Path: path, Err: os.ErrInvalid}
+			skipped = append(skipped, path)
+			return nil
+		}
+		// A destination symlink would be written through by the rename
+		// only if it replaced the link itself; refuse to touch it.
+		if st, err := os.Lstat(t); err == nil && st.Mode()&os.ModeSymlink != 0 {
+			skipped = append(skipped, t)
+			return nil
 		}
 		if err := os.MkdirAll(filepath.Dir(t), 0o700); err != nil {
 			return err
@@ -48,6 +67,7 @@ func CopyDir(src, dst string) error {
 		}
 		return nil
 	})
+	return skipped, err
 }
 
 func copyFileOne(src, dst string) error {

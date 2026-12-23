@@ -14,6 +14,7 @@ import (
 	"XinSteamSwitcher/internal/platform"
 	"XinSteamSwitcher/internal/security"
 	"XinSteamSwitcher/internal/steam/shortcutsvdf"
+	"XinSteamSwitcher/internal/swapgate"
 	"XinSteamSwitcher/internal/winutil"
 )
 
@@ -132,6 +133,13 @@ func (s *SteamService) SetAddToSteam(enabled bool) (SteamShortcutApplyResult, er
 		}
 		return nil
 	})
+	if err != nil {
+		// The entries now point one way and the saved preference the
+		// other. The memo recorded the applied direction as synced, so
+		// the background pass would skip every file and never reconcile
+		// them; forgetting it makes the next pass redo the work.
+		forgetSyncedSelfShortcuts()
+	}
 	return result, errors.Join(applyErr, err)
 }
 
@@ -153,11 +161,10 @@ func WaitSelfShortcutSync() { selfShortcutWG.Wait() }
 
 // selfShortcutSynced remembers which shortcut files this process has already
 // brought in line with the preference, so a repeat pass costs one directory
-// listing per Steam install instead of parsing every user's list.
-//
-// It does not record which way round that was: the only thing that flips the
-// preference mid-process is the toggle, and that runs a full pass, which clears
-// this first.
+// listing per Steam install instead of parsing every user's list. The value
+// is the direction that was applied: a memo that did not record it skipped
+// files synced the opposite way after a preference save failed or the
+// setting changed underneath the process.
 var selfShortcutSynced sync.Map
 
 // SyncSelfShortcutsInBackground brings every local Steam user's shortcut list in
@@ -197,7 +204,7 @@ func SyncSelfShortcutsInBackground() {
 		if err != nil || !app.AddToSteamManaged {
 			return
 		}
-		if _, _, err := applySelfShortcutLocked(app.AddToSteam, skipAlreadySynced); err != nil {
+		if _, _, err := applySelfShortcutLocked(app.AddToSteam, skipSyncedFor(app.AddToSteam)); err != nil {
 			steamLog().Warn("steam shortcut sync", slog.Any("err", err))
 		}
 	}()
@@ -206,6 +213,14 @@ func SyncSelfShortcutsInBackground() {
 func skipAlreadySynced(path string) bool {
 	_, done := selfShortcutSynced.Load(path)
 	return done
+}
+
+// skipSyncedFor skips only files already brought in line in this direction.
+func skipSyncedFor(enabled bool) func(path string) bool {
+	return func(path string) bool {
+		done, ok := selfShortcutSynced.Load(path)
+		return ok && done == enabled
+	}
 }
 
 // forgetSyncedSelfShortcuts drops what a full pass is about to redo. Every full
@@ -235,6 +250,13 @@ func applySelfShortcut(enabled bool, skip func(path string) bool) (users int, fl
 
 // applySelfShortcutLocked is applySelfShortcut with selfShortcutMu held.
 func applySelfShortcutLocked(enabled bool, skip func(path string) bool) (users int, flatpak bool, err error) {
+	// shortcuts.vdf is a Steam file like any other: writing it while a
+	// swap or launch is mid-flight raced Steam's own rewrite of it.
+	releaseSwap, gateErr := swapgate.Begin()
+	if gateErr != nil {
+		return 0, false, gateErr
+	}
+	defer releaseSwap()
 	var failures []error
 	if skip == nil {
 		forgetSyncedSelfShortcuts()
@@ -266,7 +288,7 @@ func applySelfShortcutLocked(enabled bool, skip func(path string) bool) (users i
 					continue
 				}
 			}
-			selfShortcutSynced.Store(path, struct{}{})
+			selfShortcutSynced.Store(path, enabled)
 			users++
 		}
 	}

@@ -149,9 +149,16 @@ func (c *confirmationIconCache) Ensure(ctx context.Context, rawURL string) strin
 	return "/img/" + confirmationIconDirName + "/" + name
 }
 
+// confirmationIconPruneGrace spares files written this recently. A detail
+// or item fetch can land an icon after the refresh built its keep list;
+// deleting it the moment it arrived left the open trade pointing at a
+// file that no longer existed. The next refresh prunes it if it is
+// still unreferenced.
+const confirmationIconPruneGrace = 2 * time.Minute
+
 // Prune deletes every cached icon that the given local URLs do not refer to. It
 // is called after each refresh, so an icon outlives its confirmation by one list
-// at most.
+// at most (plus the grace above for files still landing).
 func (c *confirmationIconCache) Prune(keep []string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -168,11 +175,15 @@ func (c *confirmationIconCache) Prune(keep []string) {
 	if err != nil {
 		return
 	}
+	cutoff := time.Now().Add(-confirmationIconPruneGrace)
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
 		}
 		if _, ok := wanted[entry.Name()]; ok {
+			continue
+		}
+		if info, err := entry.Info(); err == nil && info.ModTime().After(cutoff) {
 			continue
 		}
 		_ = os.Remove(filepath.Join(c.dir, entry.Name()))

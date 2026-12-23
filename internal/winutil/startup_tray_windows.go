@@ -62,8 +62,11 @@ func ClearLegacyRunEntries() {
 }
 
 // SetRunAtStartupTray registers or removes the current-user Run entry for tray startup.
-func SetRunAtStartupTray(exePath string, enabled bool) error {
+func SetRunAtStartupTray(exePath string, enabled, force bool) error {
 	ClearLegacyRunEntries()
+	if enabled && !force && RunEntryOwnedByOther(exePath) {
+		return nil
+	}
 	if !enabled {
 		return clearRunEntryIfOwned(runKeyStartupTray, func(cmd string) bool {
 			return commandOwnedByExe(cmd, exePath)
@@ -74,4 +77,21 @@ func SetRunAtStartupTray(exePath string, enabled bool) error {
 		return fmt.Errorf("empty executable path")
 	}
 	return RegistryWrite(runKeyStartupTray, cmd)
+}
+
+// RunEntryOwnedByOther reports whether a Run entry (ours or the Wails
+// identifier name) already points at a different existing copy, so an
+// every-launch sync does not steal autostart from that copy.
+func RunEntryOwnedByOther(exePath string) bool {
+	for _, name := range []string{RunValueNameStartupTray, "id.xinu.xinsteamswitcher"} {
+		v, _, err := RegistryRead(`HKCU\Software\Microsoft\Windows\CurrentVersion\Run:` + name)
+		if err != nil {
+			continue
+		}
+		cmd, _ := v.(string)
+		if cmd != "" && !commandOwnedByExe(cmd, exePath) {
+			return true
+		}
+	}
+	return false
 }

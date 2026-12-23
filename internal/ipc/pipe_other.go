@@ -5,7 +5,6 @@ package ipc
 import (
 	"errors"
 	"fmt"
-	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -61,7 +60,7 @@ func ForwardArgs(argv []string) error {
 // StartGUIServer listens for forwarded argv until the returned stop is
 // called. The caller holds the single-instance lock, so a socket file
 // left by a crashed instance is safe to replace.
-func StartGUIServer(handler func(argv []string)) (func(), error) {
+func StartGUIServer(handler func(argv []string) bool) (func(), error) {
 	path, err := socketPath()
 	if err != nil {
 		return nil, err
@@ -81,33 +80,9 @@ func StartGUIServer(handler func(argv []string)) (func(), error) {
 	stopCh := make(chan struct{})
 	go func() {
 		defer crashlog.Capture()
-		for {
-			c, err := l.Accept()
-			if err != nil {
-				select {
-				case <-stopCh:
-					return
-				default:
-				}
-				if errors.Is(err, net.ErrClosed) {
-					return
-				}
-				log.Printf("ipc accept: %v", err)
-				continue
-			}
-			go func(conn net.Conn) {
-				defer crashlog.Capture()
-				defer conn.Close()
-				argv, err := readEnvelope(conn)
-				if err != nil {
-					log.Printf("ipc read: %v", err)
-					return
-				}
-				if handler != nil {
-					handler(argv)
-				}
-			}(c)
-		}
+		serveListener(l, handler, stopCh, func(err error) bool {
+			return errors.Is(err, net.ErrClosed)
+		})
 	}()
 	var once sync.Once
 	stop := func() {

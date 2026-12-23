@@ -327,11 +327,11 @@ func cloneAppSettings(s AppSettings) AppSettings {
 // refusing to start over one bad edit, with the original preserved for
 // manual recovery. Returns the quarantine path.
 func QuarantineCorruptSettingsFile(path string) (string, error) {
-	dst := fmt.Sprintf("%s.corrupt-%s.bak", path, time.Now().Format("20060102-150405"))
+	dst := fmt.Sprintf("%s.corrupt-%s-%d.bak", path, time.Now().Format("20060102-150405"), time.Now().UnixNano()%1000000)
 	if err := os.Rename(path, dst); err != nil {
 		return "", err
 	}
-	log.Printf("settings file %q was corrupt and has been moved to %q; continuing with defaults", path, dst)
+	log.Printf("settings file %q was corrupt and has been moved to %q; recovery will use a valid settings file if one exists", path, dst)
 	return dst, nil
 }
 
@@ -361,6 +361,10 @@ func loadSettingsFromDiskAt(exeDir string) (AppSettings, string, error) {
 		// cannot write) must not stop the app starting: run on defaults
 		// in memory and leave the file alone. Saving later will surface
 		// the real error where the user can act on it.
+		if valid, validPath, ok := findValidSettings(exeDir, path); ok {
+			log.Printf("settings file %q could not be read (%v); using valid settings at %q", path, err, validPath)
+			return valid, validPath, nil
+		}
 		log.Printf("settings file %q could not be read, continuing with defaults: %v", path, err)
 		return defaultSettings(), path, nil
 	}
@@ -449,6 +453,9 @@ func loadSettingsReadOnly(exeDir string) (AppSettings, string) {
 	if err == nil {
 		return s, path
 	}
+	if valid, validPath, ok := findValidSettings(exeDir, path); ok {
+		return valid, validPath
+	}
 	recovered := defaultSettings()
 	if data, rErr := os.ReadFile(path); rErr == nil {
 		recovered.UserDataPath = salvageUserDataPath(data)
@@ -474,25 +481,78 @@ func salvageUserDataPath(data []byte) string {
 	return strings.TrimSpace(p)
 }
 
-// recoverCorruptSettings quarantines a corrupt settings file and continues
-// on defaults, but carries a salvaged custom user-data path across and
-// persists the recovered settings immediately: leaving defaults only in
-// memory would lose the salvaged path again on the next launch, because
-// the quarantined file is no longer where Discover looks.
+// findValidSettings returns the first parseable settings file other
+// than excludePath, in discovery priority order.
+func findValidSettings(exeDir, excludePath string) (AppSettings, string, bool) {
+	for _, candidate := range settingsfile.DiscoverAll(exeDir) {
+		if strings.EqualFold(filepath.Clean(candidate), filepath.Clean(excludePath)) {
+			continue
+		}
+		if s, err := readSettingsFile(candidate); err == nil {
+			return s, candidate, true
+		}
+	}
+	return AppSettings{}, "", false
+}
+
+// recoverCorruptSettings quarantines a corrupt settings file and
+// recovers without ever overwriting a valid canonical file (audit5
+// High7: a corrupt bootstrap file used to make defaults resolve to the
+// healthy portable/AppData location and persist over it). Order:
+//  1. a valid settings file elsewhere wins and is used as-is;
+//  2. only when nothing valid exists do defaults apply, carrying a
+//     salvaged custom user-data path, and they are persisted only to a
+//     location where no settings file currently sits.
 func recoverCorruptSettings(exeDir, path string, data []byte, parseErr error) (AppSettings, string, error) {
-	s := defaultSettings()
-	s.UserDataPath = salvageUserDataPath(data)
+	salvaged := salvageUserDataPath(data)
+	quarantined := true
 	if _, qErr := QuarantineCorruptSettingsFile(path); qErr != nil {
 		// The corrupt file sits somewhere this process cannot write
 		// (read-only portable folder, another user's AppData). Refusing
-		// to start over it strands the user with no way in; run on the
-		// recovered defaults for this session and leave the file for
-		// manual repair. Nothing is persisted over it.
-		log.Printf("settings file %q is corrupt (%v) and could not be moved aside (%v); continuing with recovered defaults", path, parseErr, qErr)
+		// to start over it strands the user with no way in; leave the
+		// file for manual repair and persist nothing over it. The save
+		// guard in saveSettingsAtomicLocked keeps a later save from
+		// destroying it either.
+		quarantined = false
+		log.Printf("settings file %q is corrupt (%v) and could not be moved aside (%v); continuing with recovered settings", path, parseErr, qErr)
+	}
+	if valid, validPath, ok := findValidSettings(exeDir, path); ok {
+		if salvaged != "" && !strings.EqualFold(filepath.Clean(salvaged), filepath.Clean(valid.UserDataPath)) {
+			// The corrupt file was the authoritative (bootstrap) one
+			// and named a custom data folder the valid fallback does
+			// not: keep that location, with the valid settings, and
+			// persist the merge only where nothing sits yet (the
+			// quarantined bootstrap slot), never over the valid file.
+			merged := valid
+			merged.UserDataPath = salvaged
+			if savePath, err := resolveSettingsSavePath(exeDir, merged); err == nil {
+				if _, statErr := os.Stat(savePath); os.IsNotExist(statErr) {
+					if encoded, mErr := json.MarshalIndent(merged, "", "  "); mErr == nil {
+						if wErr := atomicWriteBytes(savePath, encoded, 0o600); wErr == nil {
+							return merged, savePath, nil
+						}
+					}
+				}
+			}
+			return merged, validPath, nil
+		}
+		log.Printf("settings file %q was corrupt (%v); using valid settings at %q", path, parseErr, validPath)
+		return valid, validPath, nil
+	}
+	s := defaultSettings()
+	s.UserDataPath = salvaged
+	if !quarantined {
 		return s, path, nil
 	}
 	savePath, err := resolveSettingsSavePath(exeDir, s)
 	if err != nil {
+		return s, "", nil
+	}
+	if _, statErr := os.Stat(savePath); statErr == nil {
+		// Something sits at the canonical location and it is not valid
+		// (the valid case returned above): defaults must not persist
+		// over it. Run on them in memory only.
+		log.Printf("settings recovery: %q already exists and is not valid; not overwriting it with defaults", savePath)
 		return s, "", nil
 	}
 	encoded, err := json.MarshalIndent(s, "", "  ")
@@ -556,9 +616,8 @@ func mergeUnknownSettingsKeys(path string, data []byte) []byte {
 	}
 	var oldMap map[string]json.RawMessage
 	if err := json.Unmarshal(existing, &oldMap); err != nil {
-		if _, qErr := QuarantineCorruptSettingsFile(path); qErr != nil {
-			log.Printf("settings save: existing file %q is corrupt and could not be moved aside: %v", path, qErr)
-		}
+		// saveSettingsAtomicLocked quarantines a corrupt existing file
+		// (or refuses the save) before this runs.
 		return data
 	}
 	var newMap map[string]json.RawMessage
@@ -633,6 +692,20 @@ func saveSettingsAtomicLocked(exeDir string, s AppSettings) error {
 	path, err := resolveSettingsSavePath(exeDir, s)
 	if err != nil {
 		return err
+	}
+	// Never destroy a corrupt settings file by saving over it: move it
+	// aside first, and if it cannot be moved, refuse the save. A
+	// recovered-defaults snapshot saved over the only (corrupt but
+	// hand-repairable) copy was the High7 data-loss path.
+	if st, statErr := os.Stat(path); statErr == nil {
+		if st.IsDir() {
+			return fmt.Errorf("settings path %q is a folder", path)
+		}
+		if _, readErr := readSettingsFile(path); readErr != nil {
+			if _, qErr := QuarantineCorruptSettingsFile(path); qErr != nil {
+				return fmt.Errorf("existing settings at %q are unreadable (%v) and could not be moved aside, refusing to overwrite them: %w", path, readErr, qErr)
+			}
+		}
 	}
 	data, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {

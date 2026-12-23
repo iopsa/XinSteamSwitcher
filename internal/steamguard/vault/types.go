@@ -61,6 +61,7 @@ var (
 	ErrPasswordStillInUse      = errors.New("the password was not changed: it is also used by ways in that were not supplied, and changing only the rest would leave the old password working")
 	ErrSlotNotFound            = errors.New("enrolled Steam Guard factor not found")
 	ErrNoPasswordEnrolled      = errors.New("this Steam Guard vault has no password to change")
+	ErrRecordChanged           = errors.New("steam guard record changed since it was read")
 )
 
 // errFactorUnavailable marks a slot the supplied credentials cannot even

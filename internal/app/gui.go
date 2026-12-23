@@ -244,12 +244,12 @@ func RunGUI(params RunGUIParams) {
 		Assets: application.AssetOptions{
 			Handler: newCompositeAssetHandler(params.EmbeddedAssets),
 		},
-		SingleInstance: &application.SingleInstanceOptions{
-			UniqueID: "id.xinu.xinsteamswitcher",
-			OnSecondInstanceLaunch: func(data application.SecondInstanceData) {
-				forwardedCLI.Submit(argvWithoutExecutable(data.Args))
-			},
-		},
+		// No Wails SingleInstance: its second-instance argv channel is
+		// unauthenticated, so any same-session process could feed the
+		// GUI plaintext argv (swap/logout) and flood it, bypassing the
+		// authenticated IPC handshake entirely. The app's own
+		// singleton + internal/ipc forwarding already handle second
+		// launches (audit5 High5).
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
@@ -458,13 +458,6 @@ func RunGUI(params RunGUIParams) {
 	}
 }
 
-func argvWithoutExecutable(args []string) []string {
-	if len(args) == 0 {
-		return nil
-	}
-	return append([]string(nil), args[1:]...)
-}
-
 func handleForwardedCLI(app *application.App, disp *Dispatch, argv []string) {
 	if app == nil || disp == nil {
 		return
@@ -622,7 +615,7 @@ func syncProtocolRegistration() {
 		}
 		return
 	}
-	if err := winutil.RegisterProtocol(filepath.Clean(self)); err != nil {
+	if err := winutil.RegisterProtocolIfMissingOrOwned(filepath.Clean(self)); err != nil {
 		log.Printf("protocol sync: register: %v", err)
 	}
 }

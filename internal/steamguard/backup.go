@@ -90,7 +90,9 @@ func (s *Service) createVerifiedBackupAtWith(parent string, creds vault.Credenti
 		return "", errors.Join(ErrInvalidBackupDestination, err)
 	}
 
-	s.mu.Lock()
+	if err := s.lockAfterAppGate(); err != nil {
+		return "", err
+	}
 	defer s.mu.Unlock()
 	v, err := s.requireVaultLocked()
 	if err != nil {

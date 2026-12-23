@@ -21,6 +21,18 @@
     );
   }
 
+  /** Any control the keystroke could belong to: buttons (Space/Enter and
+   *  type-ahead), sliders, radios, links, menus, tree/grid rows... Stealing
+   *  a character from one of those to start a search breaks the control. */
+  function isInteractiveTarget(target: EventTarget | null): boolean {
+    const el = target as HTMLElement | null;
+    if (!el || !(el instanceof HTMLElement)) return false;
+    if (isTypingTarget(el)) return true;
+    return el.closest(
+      "button, a[href], select, input, textarea, [contenteditable], [role='button'], [role='menu'], [role='menuitem'], [role='treeitem'], [role='option'], [role='slider'], [role='switch'], [role='checkbox'], [role='radio'], [tabindex]:not([tabindex='-1'])",
+    ) !== null;
+  }
+
   function clear(): void {
     value = "";
     input?.focus();
@@ -31,6 +43,10 @@
     if (get(activeModal)) return;
 
     if (e.key === "Escape") {
+      // Escape belongs to whatever has focus: only claim it when the search
+      // box itself is focused. Focus in another control (an open dropdown,
+      // a slider, a toggle) keeps its own Escape.
+      if (document.activeElement !== input) return;
       if (!value) {
         e.preventDefault();
         dispatch("escape");
@@ -43,7 +59,7 @@
     }
 
     if (e.ctrlKey || e.altKey || e.metaKey) return;
-    if (isTypingTarget(e.target)) return;
+    if (isInteractiveTarget(e.target)) return;
     // Single-character keys only, so shortcuts and navigation keys pass through.
     // Space is excluded: as a first character it filters nothing, and it would
     // steal activation from whatever button has focus.
