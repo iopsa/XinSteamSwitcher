@@ -31,6 +31,9 @@ export const MODAL_FRAME_MIN_W_STEAM_GUARD = 460;
 export const MODAL_FRAME_MIN_H = 160;
 export const MODAL_FRAME_MIN_H_FOLDER = 400;
 export const MODAL_FRAME_MAX_W_RATIO = 0.8;
+/** About is a fixed-size card: it never resizes with content or by dragging an edge. */
+export const MODAL_FRAME_ABOUT_W = 440;
+export const MODAL_FRAME_ABOUT_H = 560;
 export const MODAL_FRAME_MAX_H_RATIO = 0.75;
 /** Hit zone thickness; half extends outside modalFG border for easier grabbing. */
 export const MODAL_RESIZE_HANDLE_PX = 16;
@@ -129,6 +132,23 @@ export function centerFrame(
   const left = bounds.pad + (availW - width) / 2;
   const top = bounds.pad + (availH - height) / 2;
   return clampRect({ left, top, width, height }, bounds, minSize);
+}
+
+/** Centred fixed-size frame, shrunk only when the window itself is smaller. */
+export function fixedFrame(
+  width: number,
+  height: number,
+  bounds: ModalBounds,
+): ModalFrameRect {
+  const { maxW, maxH } = availableFrameSize(bounds);
+  const w = Math.min(width, maxW);
+  const h = Math.min(height, maxH);
+  return {
+    left: bounds.pad + (maxW - w) / 2,
+    top: bounds.pad + (maxH - h) / 2,
+    width: w,
+    height: h,
+  };
 }
 
 function measureScrollContent(scroll: HTMLElement): { width: number; height: number } {

@@ -15,6 +15,9 @@
     MODAL_FRAME_MIN_W_FOLDER,
     MODAL_FRAME_MIN_W_STEAM_GUARD,
     MODAL_FRAME_MIN_H_FOLDER,
+    MODAL_FRAME_ABOUT_W,
+    MODAL_FRAME_ABOUT_H,
+    fixedFrame,
     MODAL_RESIZE_EDGES,
     MODAL_RESIZE_CURSOR,
     clampRect,
@@ -49,6 +52,7 @@
     return MODAL_FRAME_MIN_W;
   }
 
+  $: fixedSize = kind === "about";
   $: modalMinSize = {
     minW: minFrameWidth(kind),
     minH: kind === "folder" ? MODAL_FRAME_MIN_H_FOLDER : MODAL_FRAME_MIN_H,
@@ -87,6 +91,11 @@
 
   function initModalFrame(): void {
     if (!backdropEl || !modalFgEl) return;
+    if (fixedSize) {
+      modalFrame = fixedFrame(MODAL_FRAME_ABOUT_W, MODAL_FRAME_ABOUT_H, getModalBounds(backdropEl));
+      frameReady = true;
+      return;
+    }
     modalFrame = fitFrameToContent(
       modalFgEl,
       getModalBounds(backdropEl),
@@ -97,7 +106,7 @@
   }
 
   function refitModalFrame(): void {
-    if (!frameReady || !backdropEl || !modalFgEl || userAdjustedFrame) return;
+    if (fixedSize || !frameReady || !backdropEl || !modalFgEl || userAdjustedFrame) return;
     contentResizeObserver?.disconnect();
     const next = fitFrameToContent(
       modalFgEl,
@@ -146,7 +155,10 @@
 
   function reclampModalFrame(): void {
     if (!frameReady || !backdropEl) return;
-    modalFrame = clampRect(modalFrame, getModalBounds(backdropEl), modalMinSize);
+    // A fixed card keeps its size; a smaller window only shrinks/centres it.
+    modalFrame = fixedSize
+      ? fixedFrame(MODAL_FRAME_ABOUT_W, MODAL_FRAME_ABOUT_H, getModalBounds(backdropEl))
+      : clampRect(modalFrame, getModalBounds(backdropEl), modalMinSize);
   }
 
   // A body that switched page asks for a fresh fit: the new page holds different
@@ -175,7 +187,7 @@
     if (!frameReady || !headerEl || !backdropEl) return;
     startModalDrag(e, headerEl, modalFrame, {
       bounds: getModalBounds(backdropEl),
-      minSize: modalMinSize,
+      minSize: fixedSize ? { minW: modalFrame.width, minH: modalFrame.height } : modalMinSize,
       onUpdate: (rect) => {
         userAdjustedFrame = true;
         modalFrame = rect;
@@ -234,6 +246,7 @@
     class:modalFilePicker={kind === "folder"}
     class:modalSteamGuard={kind === "steamGuard"}
     class:modalShortBody={SHORT_BODY_KINDS.has(kind)}
+    class:modalAbout={fixedSize}
     bind:this={modalFgEl}
     use:modalFocus={{ onEscape: onCancel, initialFocus: preferredInitialFocus }}
     role="dialog"
@@ -245,7 +258,7 @@
     in:scale={{ start: 0.96, duration: motionEnabled() ? DUR.normal : 0, easing: cubicOut, delay: motionEnabled() ? 20 : 0 }}
     out:scale={{ start: 0.96, duration: motionEnabled() ? DUR.fast : 0, easing: cubicOut }}
   >
-    {#each MODAL_RESIZE_EDGES as edge (edge)}
+    {#each fixedSize ? [] : MODAL_RESIZE_EDGES as edge (edge)}
       <div
         class="modal-resize-handle modal-resize-{edge}"
         style:cursor={MODAL_RESIZE_CURSOR[edge]}
@@ -396,6 +409,14 @@
     display: flex;
     flex-direction: column;
     justify-content: safe center;
+  }
+
+  .modalFG.modalAbout:not(.modalFG--ready) {
+    width: min(440px, calc(100% - 2rem));
+    height: min(560px, calc(100% - 2rem));
+    min-width: 0;
+    max-width: none;
+    max-height: none;
   }
 
   .modalFG.modalFilePicker:not(.modalFG--ready) {

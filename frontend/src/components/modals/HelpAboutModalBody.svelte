@@ -30,18 +30,25 @@
 </div>
 
 <style lang="scss">
+  /* The About card is fixed-size (see ModalShell); everything inside scales
+     proportionally with the card width via container query units, so the logo
+     and name always fit the card — including when a small window shrinks it. */
   .about-info {
+    container-type: inline-size;
     display: flex;
     flex-direction: column;
     align-items: center;
+    justify-content: center;
     text-align: center;
-    padding: clamp(1rem, 4vw, 2.5rem) 1rem;
+    height: 100%;
+    box-sizing: border-box;
+    padding: 1.5rem 1rem;
     color: inherit;
   }
 
   .about-info__logo {
     display: block;
-    width: min(220px, 60vw);
+    width: min(200px, 56cqw);
     height: auto;
     aspect-ratio: 1;
     object-fit: contain;
@@ -50,22 +57,23 @@
   }
 
   .about-info__name {
-    margin: clamp(1rem, 3vw, 1.75rem) 0 0;
-    font-size: clamp(1.75rem, 6vw, 3rem);
+    margin: 1.5rem 0 0;
+    font-size: clamp(1.25rem, 9.5cqw, 2.25rem);
     font-weight: 700;
     line-height: 1.1;
-    overflow-wrap: anywhere;
+    white-space: nowrap;
   }
 
   .about-info__version {
     margin: 0.5rem 0 0;
-    font-size: clamp(1rem, 3vw, 1.25rem);
+    font-size: clamp(0.9rem, 4.5cqw, 1.15rem);
     color: var(--text-body-muted, inherit);
     opacity: 0.85;
+    white-space: nowrap;
   }
 
   .about-info__attribution {
-    margin: clamp(1.5rem, 5vw, 3rem) 0 0;
+    margin: 2.5rem 0 0;
     font-size: 0.75rem;
     color: var(--text-body-muted, inherit);
     opacity: 0.65;

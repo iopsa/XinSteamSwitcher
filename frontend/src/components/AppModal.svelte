@@ -8,6 +8,7 @@
   import PasswordSetupModalBody from "./modals/PasswordSetupModalBody.svelte";
   import TagExpiryModalBody from "./modals/TagExpiryModalBody.svelte";
   import FolderPickerModalBody from "./modals/FolderPickerModalBody.svelte";
+  import HelpAboutModalBody from "./modals/HelpAboutModalBody.svelte";
 
   // The largest component in the app and most sessions never open it, so it is
   // fetched on demand rather than parsed as part of the startup bundle.
@@ -57,7 +58,9 @@
     on:cancel={cancelActiveModal}
   >
     {#key shown.id}
-      {#if shown.kind === "alert" || shown.kind === "alertNoButton"}
+      {#if shown.kind === "about"}
+        <HelpAboutModalBody />
+      {:else if shown.kind === "alert" || shown.kind === "alertNoButton"}
         <AlertModalBody
           dismissLabel={shown.kind === "alert" ? (shown.dismissLabel ?? $t("Ok")) : undefined}
           html={shown.body}

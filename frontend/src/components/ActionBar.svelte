@@ -6,9 +6,8 @@
   import { tooltip } from "../lib/actions/tooltip";
   import { collapse, DUR } from "../lib/animation";
   import { t } from "../stores/i18n";
-  import { openAlertNoButton } from "../stores/modal";
-  import HelpAboutModalBody from "./modals/HelpAboutModalBody.svelte";
-  import { openContextMenu } from "../stores/contextMenu";
+  import { openAbout } from "../stores/modal";
+    import { openContextMenu } from "../stores/contextMenu";
   import type { MenuItemDef } from "../stores/contextMenu";
   import { buildFilterMenuItems } from "../lib/filterMenu";
   import { prefetchPage } from "../lib/pageLoaders";
@@ -58,10 +57,7 @@
   }
 
   function showHelpModal() {
-    void openAlertNoButton({
-      title: $t("Modal_Title_Info"),
-      bodyComponent: HelpAboutModalBody,
-    });
+    void openAbout({ title: $t("Modal_Title_Info") });
   }
 
   function openSteamGuardAccounts(): void {

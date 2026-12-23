@@ -25,6 +25,7 @@ export type TagExpiryResult = {
 type ActiveModal =
   | (ModalBase & { kind: "alert"; title: string; dismissLabel?: string } & ModalBodyOptions)
   | (ModalBase & { kind: "alertNoButton"; title: string } & ModalBodyOptions)
+  | (ModalBase & { kind: "about"; title: string })
   | (ModalBase & {
       kind: "confirm";
       title: string;
@@ -134,6 +135,13 @@ export function openAlertNoButton(
   return new Promise((resolve) => {
     resolver = () => resolve();
     activeModal.set({ id: bumpId(), kind: "alertNoButton", ...opts });
+  });
+}
+
+export function openAbout(opts: { title: string }): Promise<void> {
+  return new Promise((resolve) => {
+    resolver = () => resolve();
+    activeModal.set({ id: bumpId(), kind: "about", ...opts });
   });
 }
 
