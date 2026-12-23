@@ -1261,6 +1261,9 @@
                     />
                   </slot>
 
+                  <!-- Name strip under the full-bleed photo: username and
+                       display name centred, extra rows clip below. -->
+                  <div class="acc_strip">
                   <slot name="account-before-name" {acc} />
 
                   <h6
@@ -1314,6 +1317,7 @@
                   {/if}
 
                   <slot name="account-footer" {acc} />
+                  </div>
                 </label>
               </div>
               {/key}

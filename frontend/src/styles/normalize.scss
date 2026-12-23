@@ -948,16 +948,20 @@ html.input-modality-controller[data-controller-scheme="generic"] {
     color: CanvasText !important;
   }
 
+  /* The slim card has no border (full-bleed photo); its edge is an
+     inset outline, so forced colours draw that instead. */
+  label.acc {
+    outline: 1px solid CanvasText !important;
+    outline-offset: -1px;
+  }
+
   input.acc:checked + label.acc,
   input.acc:checked + label.acc.currentAcc,
   label.acc.currentAcc {
     background: Highlight !important;
-    border-color: Highlight !important;
+    outline: 2px solid Highlight !important;
+    outline-offset: -2px;
     color: HighlightText !important;
-  }
-
-  label.acc.currentAcc {
-    border-style: solid !important;
   }
 
   label.acc.acc--broken,

@@ -32,7 +32,7 @@
     position: relative;
     display: flex;
     /* Fills exactly the space the grid would take in the fixed window
-       instead of a 560px floor that clipped the button at 540px. It
+       instead of a fixed floor that clipped the button. It
        scrolls rather than clipping if a small screen squeezes it. */
     flex: 1 1 auto;
     min-height: 0;

@@ -331,8 +331,9 @@ func TestDesktopAutoZoomAllResolutions(t *testing.T) {
 func TestFixedMainWindowSizePerResolution(t *testing.T) {
 	// Automatic zoom for the screen, capped to the work area (which
 	// excludes the taskbar) exactly as planInterfaceScale derives it.
-	// Compact size C: 55% of the former size, floored at 621x351 where
-	// 55% would shrink past readability.
+	// Compact size C: 55% of the former size, floored at 621x429 where
+	// 55% would shrink past readability. The 429px floor height still
+	// fits the 440px-tall 480p work areas below.
 	for _, tc := range []struct {
 		name       string
 		screenW    int
@@ -341,12 +342,12 @@ func TestFixedMainWindowSizePerResolution(t *testing.T) {
 		wantWidth  int
 		wantHeight int
 	}{
-		{"640x480", 640, 480, application.Rect{Width: 640, Height: 440}, 621, 351},
-		{"854x480", 854, 480, application.Rect{Width: 854, Height: 440}, 621, 351},
-		{"1280x720", 1280, 720, application.Rect{Width: 1280, Height: 680}, 621, 351},
-		{"1920x1080", 1920, 1080, application.Rect{Width: 1920, Height: 1040}, 621, 351},
-		{"2560x1440", 2560, 1440, application.Rect{Width: 2560, Height: 1400}, 709, 401},
-		{"3840x2160", 3840, 2160, application.Rect{Width: 3840, Height: 2120}, 1051, 594},
+		{"640x480", 640, 480, application.Rect{Width: 640, Height: 440}, 621, 429},
+		{"854x480", 854, 480, application.Rect{Width: 854, Height: 440}, 621, 429},
+		{"1280x720", 1280, 720, application.Rect{Width: 1280, Height: 680}, 621, 429},
+		{"1920x1080", 1920, 1080, application.Rect{Width: 1920, Height: 1040}, 621, 429},
+		{"2560x1440", 2560, 1440, application.Rect{Width: 2560, Height: 1400}, 709, 490},
+		{"3840x2160", 3840, 2160, application.Rect{Width: 3840, Height: 2120}, 1051, 726},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			zoom := capZoomToWorkArea(desktopAutoZoom(tc.screenW, tc.screenH), tc.workArea)
@@ -363,7 +364,7 @@ func TestFixedMainWindowSizePerResolution(t *testing.T) {
 
 // A manual scale too large for the screen is capped to the largest zoom
 // whose fixed window fits the work area, so the CSS viewport stays
-// 955x540 instead of shrinking under the layout.
+// 955x660 instead of shrinking under the layout.
 func TestManualScaleCappedToWorkArea(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -374,7 +375,7 @@ func TestManualScaleCappedToWorkArea(t *testing.T) {
 		{"200% on 1280x720", 2, application.Rect{Width: 1280, Height: 680}, 680.0 / mainWindowHeight},
 		{"200% on 1920x1080", 2, application.Rect{Width: 1920, Height: 1040}, 1040.0 / mainWindowHeight},
 		{"150% fits 1920x1080", 1.5, application.Rect{Width: 1920, Height: 1040}, 1.5},
-		{"75% on 640x480", 0.75, application.Rect{Width: 640, Height: 440}, 640.0 / mainWindowWidth},
+		{"75% on 640x480", 0.75, application.Rect{Width: 640, Height: 440}, 440.0 / mainWindowHeight},
 		{"unknown work area", 2, application.Rect{}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -411,7 +412,7 @@ func TestApplyScaleClampsAndCentresPosition(t *testing.T) {
 	workArea := application.Rect{X: 1920, Y: 0, Width: 1920, Height: 1040}
 	win := &scaleStartupWindow{
 		screen: testScreen("right", workArea),
-		bounds: application.Rect{X: 3300, Y: 700, Width: 955, Height: 540},
+		bounds: application.Rect{X: 3300, Y: 700, Width: 955, Height: 660},
 	}
 	applier := newTestApplier(win, func() float64 { return 1 }, false, true)
 	applier.attach()
@@ -425,12 +426,12 @@ func TestApplyScaleClampsAndCentresPosition(t *testing.T) {
 
 	win2 := &scaleStartupWindow{
 		screen: testScreen("right", workArea),
-		bounds: application.Rect{X: 1920, Y: 0, Width: 955, Height: 540},
+		bounds: application.Rect{X: 1920, Y: 0, Width: 955, Height: 660},
 	}
 	applier2 := newTestApplier(win2, func() float64 { return 1 }, true, true)
 	applier2.attach()
 	win2.emit(events.Common.WindowRuntimeReady)
-	want := centeredRect(application.Rect{Width: 955, Height: 540}, workArea)
+	want := centeredRect(application.Rect{Width: 955, Height: 660}, workArea)
 	if win2.bounds != want {
 		t.Fatalf("centred initial bounds = %+v, want %+v", win2.bounds, want)
 	}
@@ -517,7 +518,7 @@ func TestMoveToAnotherMonitorSettlesThenApplies(t *testing.T) {
 	small := application.Rect{X: 2560, Y: 0, Width: 1280, Height: 680}
 	win := &scaleStartupWindow{
 		screen: testScreen("big", big),
-		bounds: application.Rect{X: 800, Y: 400, Width: 955, Height: 540},
+		bounds: application.Rect{X: 800, Y: 400, Width: 955, Height: 660},
 	}
 	scale := 0.0
 	applier := newTestApplier(win, func() float64 { return scale }, true, true)
@@ -530,8 +531,8 @@ func TestMoveToAnotherMonitorSettlesThenApplies(t *testing.T) {
 	if want := 1.35 * desktopAutoWindowScale; bigZoom != want {
 		t.Fatalf("automatic zoom on big screen = %v, want %v (compact size C)", bigZoom, want)
 	}
-	if win.bounds.Width != 709 || win.bounds.Height != 401 {
-		t.Fatalf("compact size on 2K = %dx%d, want 709x401", win.bounds.Width, win.bounds.Height)
+	if win.bounds.Width != 709 || win.bounds.Height != 490 {
+		t.Fatalf("compact size on 2K = %dx%d, want 709x490", win.bounds.Width, win.bounds.Height)
 	}
 	callsAfterReady := win.setBoundsCalls
 

@@ -139,12 +139,14 @@
   position: relative;
   // Fixed five columns: 20 accounts are four rows, scrolled vertically
   // inside the grid while the action bar stays put. Cards stay fluid -
-  // they fill their column up to the 175px tile cap (955px grid), and
-  // shrink with the window below that; the automatic interface zoom
-  // keeps the physical size proportional at every resolution.
-  // Tight card C: avatar 70% of the column and a 0.94 height factor, so
-  // the grey tile hugs avatar + names with little empty space while two
-  // rows still fit the 540px window with room to spare. Guarded by
+  // they scale with their 175px column (955px grid), and shrink with the
+  // window below that; the automatic interface zoom keeps the physical
+  // size proportional at every resolution.
+  // Slim card C, full-bleed: the card is 148x240 at the design width,
+  // centred in its 175px column, with the avatar photo filling the top
+  // 148x178 edge to edge and the name/username in the strip below. Two
+  // rows fit the 660px window exactly (title 32 + frame 7 + tag bar
+  // 28.2 + grid 524 + action bar ~65), the rest scroll. Guarded by
   // windowLayout.test.ts.
   grid-template-columns: repeat(5, minmax(0, 1fr));
   container-type: inline-size;
@@ -185,7 +187,8 @@
   .input-modality-controller &:focus label.acc {
     --custom-focus-ring-color: var(--focus-ring-color, var(--whiteSecondary, var(--accent)));
     --custom-focus-ring-offset-color: var(--focus-ring-offset-color, var(--mainContentBackground, var(--code-background, #111)));
-    border-color: var(--custom-focus-ring-color) !important;
+    outline: 2px solid var(--custom-focus-ring-color) !important;
+    outline-offset: -2px;
     box-shadow:
       0 0 0 2px var(--custom-focus-ring-offset-color),
       0 0 0 5px var(--custom-focus-ring-color) !important;
@@ -228,10 +231,18 @@
   min-width: 0;
 }
 
+// Drag placeholder and loading skeleton follow the slim card shape:
+// same 148/175 column width, centred, same aspect and height cap.
 .placeHolderAcc {
-  width: 100%;
-  min-height: min(calc((100cqw - 80px) / 5 * 0.94), calc((100dvh - 180px) / 2));
+  // (+0.2em: the grid item's transparent 0.1em border is not part of
+  // the column the 148/175 share is taken from.)
+  width: calc((100% + 0.2em) * 148 / 175);
+  justify-self: center;
+  aspect-ratio: 148 / 240;
+  max-height: calc((100dvh - 180px) / 2);
+  box-sizing: border-box;
   border: 2px dashed var(--accent-border-strong);
+  border-radius: var(--radius-card);
   background: var(--code-background);
 }
 
@@ -240,15 +251,17 @@
 }
 
 .acc_list_item--skeleton {
-  width: 100%;
-  min-height: min(calc((100cqw - 80px) / 5 * 0.94), calc((100dvh - 180px) / 2));
-  padding: 0.35rem 0.25rem 0.5rem;
+  width: calc(100% * 148 / 175);
+  justify-self: center;
+  aspect-ratio: 148 / 240;
+  max-height: calc((100dvh - 180px) / 2);
+  padding: 0;
   border: 0.1em solid var(--accent-border-strong);
   background: var(--code-background);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.45rem;
+  overflow: hidden;
   cursor: default;
   box-sizing: border-box;
 }
@@ -267,17 +280,24 @@
 }
 
 .acc_skeleton_avatar {
-  width: 70%;
-  aspect-ratio: 1;
-  border-radius: var(--radius-card);
+  width: 100%;
+  aspect-ratio: 148 / 178;
+  flex: 0 1 auto;
+  min-height: 0;
+  border-radius: 0;
 }
 
 .acc_skeleton_lines {
   width: 100%;
+  flex: 1 1 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 0.25rem;
+  padding: 0 0.6em;
+  box-sizing: border-box;
 }
 
 .acc_skeleton_line {
@@ -311,7 +331,8 @@
 }
 
 .accountHover > label.acc {
-  border: 0.1em solid var(--accent-border-strong);
+  outline: 0.1em solid var(--accent-border-strong);
+  outline-offset: -0.1em;
   /* Seperate because added by sortable */
   background: var(--code-background);
 }
@@ -335,7 +356,8 @@ input.acc {
 .input-modality-controller input.acc:focus + label.acc {
   --custom-focus-ring-color: var(--focus-ring-color, var(--whiteSecondary, var(--accent)));
   --custom-focus-ring-offset-color: var(--focus-ring-offset-color, var(--mainContentBackground, var(--code-background, #111)));
-  border-color: var(--custom-focus-ring-color) !important;
+  outline: 2px solid var(--custom-focus-ring-color) !important;
+  outline-offset: -2px;
   box-shadow:
     0 0 0 2px var(--custom-focus-ring-offset-color),
     0 0 0 5px var(--custom-focus-ring-color) !important;
@@ -360,27 +382,38 @@ label.acc {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
-  width: 100%;
+  // Slim card C: 148 wide centred in the 175px column, 240 tall. The
+  // width is a share of the column (not a cqw formula) so the card is
+  // exactly 148x240 at the 955px design width whatever the grid's
+  // scrollbar does to the container size.
+  width: calc(100% * 148 / 175);
   min-width: 0;
   max-width: none;
-  min-height: min(calc((100cqw - 80px) / 5 * 0.94), calc((100dvh - 180px) / 2));
+  aspect-ratio: 148 / 240;
+  // The dvh cap keeps two rows inside a shorter-than-design window
+  // (Game Mode, a tiny clamped desktop): the photo shrinks, the name
+  // strip keeps its minimum. At the 660px design height the cap is
+  // exactly the 240px card. Extra rows (tags/note/stats/last-used)
+  // clip inside the strip instead of growing the card (the full text
+  // stays in the a11y description/tooltips).
+  max-height: calc((100dvh - 180px) / 2);
   box-sizing: border-box;
-  // The budget height is a cap, not just a floor: tags/note/stats/last-used
-  // rows used to grow the card past it, so two rows only fit when every
-  // card was at minimum content. Extra rows clip inside the card (the full
-  // text stays in the a11y description/tooltips) instead of pushing the
-  // second row under the action bar.
-  height: min(calc((100cqw - 80px) / 5 * 0.94), calc((100dvh - 180px) / 2));
-  max-height: min(calc((100cqw - 80px) / 5 * 0.94), calc((100dvh - 180px) / 2));
   overflow: hidden;
   display: flex;
   flex-direction: column;
   align-items: center;
-  margin: -2px;
-  padding: 0.35em;
-  border-width: 2px;
-  border-style: solid;
-  border-color: transparent;
+  align-self: flex-start;
+  // Positioned so the live-session dot and the broken badge anchor to
+  // the card itself (now narrower than its column), and the profile
+  // drop overlay covers exactly the card.
+  position: relative;
+  // Negative block margin cancels the item border vertically too, so
+  // the row is exactly the 240px card.
+  margin: -0.1em auto;
+  padding: 0;
+  // No border: it would inset the full-bleed photo. Selection and
+  // hover draw an inset outline over the photo edge instead.
+  border: none;
   border-radius: var(--radius-card);
   color: var(--whiteSecondary);
   // Unselected tiles are plain grey with no outline, in either theme: the
@@ -392,7 +425,7 @@ label.acc {
   transition:
     transform var(--dur-fast) var(--ease-out),
     box-shadow var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out),
+    outline-color var(--dur-fast) var(--ease-out),
     background-color var(--dur-fast) var(--ease-out);
   line-height: 1em;
 
@@ -414,28 +447,34 @@ label.acc {
     opacity: 0.72;
   }
 
+  // Full-bleed photo: the square Steam avatar fills the card's top
+  // 148x178 (5:6) edge to edge, centre-cropped by object-fit. The
+  // card's overflow + radius clip the top corners; the bottom edge of
+  // the photo meets the name strip square. Shrinkable (min-height 0)
+  // so a dvh-capped short card gives the strip its minimum first.
   > img {
     -webkit-user-drag: none;
-    display: inline-block;
-    width: 70%;
-    aspect-ratio: 1;
+    display: block;
+    width: 100%;
+    aspect-ratio: 148 / 178;
     height: auto;
     flex: 0 1 auto;
     min-height: 0;
     object-fit: cover;
-    margin-bottom: 0.5em;
-    border-radius: var(--radius-card);
-    border: 2px solid transparent;
+    object-position: center;
+    margin: 0;
+    border-radius: 0;
+    border: none;
   }
 
   .steam-acc-avatar-wrap {
     position: relative;
-    display: inline-block;
-    width: 70%;
-    aspect-ratio: 1;
+    display: block;
+    width: 100%;
+    aspect-ratio: 148 / 178;
     flex: 0 1 auto;
     min-height: 0;
-    margin-bottom: 0.45em;
+    margin: 0;
     vertical-align: top;
   }
 
@@ -446,11 +485,16 @@ label.acc {
     width: 100%;
     height: 100%;
     margin: 0;
-    border-radius: var(--radius-card);
-    border: 2px solid transparent;
+    border-radius: 0;
+    border: none;
     object-fit: cover;
+    object-position: center;
   }
 
+  // The frame artwork is square and used to overflow the square avatar
+  // (scale 1.22). On the full-bleed 5:6 photo there is no outside to
+  // overflow into, so the whole frame sits inside the photo instead:
+  // flush with the photo's left/right edges, inset top and bottom.
   .steam-acc-avatar-frame {
     position: absolute;
     inset: 0;
@@ -461,7 +505,6 @@ label.acc {
     margin: 0;
     border: none !important;
     box-sizing: border-box;
-    transform: scale(1.22);
   }
 
   // Bottom-right corner of the avatar, above the frame's z-order so a framed
@@ -469,8 +512,8 @@ label.acc {
   // it legible over a light or busy profile picture.
   .steam-acc-avatar-guard {
     position: absolute;
-    right: 0.35em;
-    bottom: 0.35em;
+    right: 0.5em;
+    bottom: 0.5em;
     z-index: 2;
     display: block;
     width: 1.1em;
@@ -493,11 +536,29 @@ label.acc {
     fill: var(--role-warning, #c9992a);
   }
 
+  // Name strip under the photo: username + display name centred in the
+  // remaining 62px at design size. Extra rows flow below them and clip
+  // at the strip's bottom edge (safe centre falls back to start-aligned
+  // once the content overflows, so the name itself never clips).
+  .acc_strip {
+    flex: 1 1 0;
+    min-height: 2.75em;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: safe center;
+    overflow: hidden;
+    padding: 0.3em 0.6em;
+    box-sizing: border-box;
+  }
+
   h6 {
     max-width: 100%;
     margin: 0;
     overflow: hidden;
-    font-size: 1em;
+    font-size: 1.15em;
+    line-height: 1.25;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -507,15 +568,25 @@ label.acc {
     margin: 0 auto;
     overflow: hidden;
     color: var(--text-muted-gray);
-    font-size: 0.75em;
+    font-size: 0.8em;
+    line-height: 1.3;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
+  // Broken-data badge overlays the photo's top edge on a dark plate,
+  // instead of taking a row above the photo and pushing it down.
   .acc_broken_badge {
+    position: absolute;
+    top: 0.5em;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 2;
     display: block;
-    max-width: 100%;
-    margin: 0 auto 0.35rem;
+    max-width: calc(100% - 1em);
+    padding: 0.15em 0.6em;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.72);
     overflow: hidden;
     color: var(--red);
     font-size: 0.72em;
@@ -543,8 +614,8 @@ label.acc .acc_name--limited,
 // status dot already says it is live.
 input.acc:checked + label.acc,
 input.acc:checked + label.acc.currentAcc {
-  border-color: var(--shortcut-active-border, var(--accent));
-  border-style: solid;
+  outline: 2px solid var(--shortcut-active-border, var(--accent));
+  outline-offset: -2px;
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 

@@ -340,7 +340,7 @@ func planInterfaceScale(win application.Window, scale float64) interfaceScalePla
 	}
 	// A manual scale larger than the screen can present is capped to the
 	// largest zoom whose fixed window still fits the work area, so the CSS
-	// viewport stays the 955x540 the layout is built for instead of
+	// viewport stays the 955x660 the layout is built for instead of
 	// shrinking under it and overflowing the pill and grid.
 	zoom = capZoomToWorkArea(zoom, workArea)
 	fixedWidth, fixedHeight := fixedMainWindowSize(zoom, workArea)
@@ -367,7 +367,7 @@ func (a *interfaceScaleApplier) applyLocked(scale float64, reason scaleApplyReas
 		a.win.SetMinSize(plan.width, plan.height)
 		a.win.SetZoom(plan.zoom)
 	} else {
-		// Fixed size, adaptive to the screen: the 955x540 CSS layout scaled
+		// Fixed size, adaptive to the screen: the 955x660 CSS layout scaled
 		// by the interface zoom, clamped to the work area so a 480p desktop
 		// gets a window that fits instead of hanging off the taskbar.
 		// Min = max = size plus DisableResize keeps it paten; moving to
@@ -475,17 +475,19 @@ func mainWindowZoom(scale float64, gameMode bool, screenWidth, screenHeight int)
 const (
 	// desktopAutoWindowScale is the compact fixed-window size the user
 	// picked (preview C): 55% of the former automatic size at every
-	// resolution, so 2K presents 709x401 instead of 1289x729 and 4K
-	// 1051x594 instead of 1910x1080. The 955x540 CSS layout, five-column
+	// resolution, so 2K presents 709x490 instead of 1289x891 and 4K
+	// 1051x726 instead of 1910x1320. The 955x660 CSS layout, five-column
 	// grid and action-bar pill scale together under the zoom, so their
 	// proportions never change. A manual interface scale still overrides
 	// this outright for anyone who wants the window larger.
 	desktopAutoWindowScale = 0.55
 	// desktopAutoZoomFloor keeps the compact size readable where 55%
 	// would shrink it past use: at 1080p and below the raw factor lands
-	// at 525x297 or smaller (394x223 at 480p), with account names and
-	// the pill under 9px. The floor presents 621x351 there instead,
-	// which still fits an 854x480 work area and a 640x480 one.
+	// at 525x363 or smaller (394x272 at 480p), with account names and
+	// the pill under 9px. The floor presents 621x429 there instead,
+	// which still fits an 854x480 work area (854x440) and a 640x480
+	// one (640x440): the taller slim-card window clears the taskbar
+	// by 11px at the floor zoom.
 	desktopAutoZoomFloor = 0.65
 )
 
@@ -504,7 +506,7 @@ func desktopAutoZoom(screenWidth, screenHeight int) float64 {
 	zoom = math.Max(0.75, math.Min(2, zoom))
 	zoom = math.Round(zoom*20) / 20
 	// Rounded to 4 decimals so 1.35*0.55 presents as exactly 0.7425
-	// (709x401 at 2K) instead of a binary-float tail.
+	// (709x490 at 2K) instead of a binary-float tail.
 	zoom = math.Round(zoom*desktopAutoWindowScale*10000) / 10000
 	return math.Max(desktopAutoZoomFloor, zoom)
 }
