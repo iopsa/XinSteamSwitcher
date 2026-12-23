@@ -13,7 +13,31 @@ import (
 	"time"
 
 	"XinSteamSwitcher/internal/fsutil"
+	"XinSteamSwitcher/internal/winutil"
 )
+
+var (
+	// ErrBackupRestoreBusy reports a backup/restore already in flight.
+	ErrBackupRestoreBusy = errors.New("a backup or restore is already in progress")
+	// ErrBackupEmpty reports a backup with nothing to archive, or an
+	// archive with nothing to restore. Either used to report success.
+	ErrBackupEmpty = errors.New("backup contains no files")
+	// ErrSteamRunningForRestore reports Steam owning the files a restore
+	// would overwrite.
+	ErrSteamRunningForRestore = errors.New("Steam is running; close Steam before restoring a backup")
+)
+
+// steamRunningForRestore is a seam for tests.
+var steamRunningForRestore = func(exeNames []string) (bool, error) {
+	return winutil.ProcessImageRunning(exeNames)
+}
+
+func (p *PlatformService) tryBackupLock() (func(), error) {
+	if !p.backupMu.TryLock() {
+		return nil, ErrBackupRestoreBusy
+	}
+	return p.backupMu.Unlock, nil
+}
 
 type BackupResult struct {
 	ArchivePath  string `json:"archivePath"`
@@ -48,6 +72,11 @@ func (p *PlatformService) HasPlatformBackupFolders(platformKey string) (bool, er
 
 func (p *PlatformService) BackupPlatform(platformKey string, everything bool) (BackupResult, error) {
 	platformKey = SteamPlatformName
+	unlock, err := p.tryBackupLock()
+	if err != nil {
+		return BackupResult{}, err
+	}
+	defer unlock()
 	p.mu.Lock()
 	d, err := p.loadDescriptorUnlocked(platformKey)
 	if err != nil {
@@ -78,9 +107,10 @@ func (p *PlatformService) BackupPlatform(platformKey string, everything bool) (B
 	if err := os.MkdirAll(backupDir, 0o755); err != nil {
 		return BackupResult{}, err
 	}
+	now := time.Now()
 	archive := filepath.Join(
 		backupDir,
-		fmt.Sprintf("Backup_%s_%s.zip", safeBackupPlatformName(platformKey), time.Now().Format("2006-01-02_15-04-05")),
+		fmt.Sprintf("Backup_%s_%s_%d.zip", safeBackupPlatformName(platformKey), now.Format("2006-01-02_15-04-05"), now.UnixNano()),
 	)
 	files, bytesWritten, err := writeBackupArchive(archive, mappings, d.Extras.BackupFileTypesInclude, d.Extras.BackupFileTypesIgnore, everything)
 	if err != nil {
@@ -131,6 +161,11 @@ func (p *PlatformService) LatestPlatformBackupArchive(platformKey string) (strin
 
 func (p *PlatformService) RestoreLatestPlatformBackup(platformKey string) (BackupResult, error) {
 	platformKey = SteamPlatformName
+	unlock, err := p.tryBackupLock()
+	if err != nil {
+		return BackupResult{}, err
+	}
+	defer unlock()
 	p.mu.Lock()
 	d, err := p.loadDescriptorUnlocked(platformKey)
 	if err != nil {
@@ -169,9 +204,19 @@ func (p *PlatformService) RestoreLatestPlatformBackup(platformKey string) (Backu
 	}
 	defer func() { _ = os.RemoveAll(restoreRoot) }()
 
+	// Steam owns config/userdata while it runs and rewrites them on exit,
+	// so a restore underneath it is silently undone (or half-applied).
+	// Refuse before touching anything; checked again just before the
+	// overwrite, since extraction and the safety backup take a while.
+	if err := requireSteamStoppedForRestore(d); err != nil {
+		return BackupResult{}, err
+	}
 	files, bytesWritten, err := extractZipSafely(archive, restoreRoot)
 	if err != nil {
 		return BackupResult{}, err
+	}
+	if files == 0 || countMappedRestoreFiles(restoreRoot, mappings) == 0 {
+		return BackupResult{}, fmt.Errorf("%w: %s", ErrBackupEmpty, archive)
 	}
 	// Safety backup of the current config/userdata before anything is
 	// overwritten. Everything, not just the backup file types: a restore
@@ -183,11 +228,19 @@ func (p *PlatformService) RestoreLatestPlatformBackup(platformKey string) (Backu
 		fmt.Sprintf("SafetyBackup_%s_%s_%d.zip", safeBackupPlatformName(platformKey),
 			time.Now().Format("2006-01-02_15-04-05"), time.Now().UnixNano()),
 	)
-	if _, _, err := writeBackupArchive(safetyArchive, mappings, nil, nil, true); err != nil {
+	if _, _, err := writeSafetyBackupArchive(safetyArchive, mappings); err != nil {
 		return BackupResult{}, fmt.Errorf("safety backup before restore failed, nothing was overwritten: %w", err)
 	}
-	if err := restoreExtractedBackup(restoreRoot, mappings); err != nil {
+	if err := requireSteamStoppedForRestore(d); err != nil {
 		return BackupResult{}, err
+	}
+	if err := restoreExtractedBackup(restoreRoot, mappings, d.Extras.BackupFileTypesInclude, d.Extras.BackupFileTypesIgnore, false); err != nil {
+		// A half-applied restore is worse than none: put the pre-restore
+		// state back from the safety archive before reporting failure.
+		if rbErr := rollbackRestore(safetyArchive, backupDir, mappings); rbErr != nil {
+			return BackupResult{}, fmt.Errorf("restore failed (%w) and rolling back from %s also failed: %v", err, safetyArchive, rbErr)
+		}
+		return BackupResult{}, fmt.Errorf("restore failed and was rolled back from %s: %w", safetyArchive, err)
 	}
 
 	return BackupResult{
@@ -286,8 +339,27 @@ func normalizeExtensionSet(exts []string) map[string]struct{} {
 	return out
 }
 
+// writeBackupArchive archives every mapping. A configured source that is
+// missing, or a result with no files, is an error and leaves no archive
+// behind: an empty zip used to become the latest restore candidate and
+// "restore" nothing successfully.
 func writeBackupArchive(archivePath string, mappings []backupMapping, include, ignore []string, everything bool) (int, int64, error) {
-	f, err := os.Create(archivePath)
+	return writeBackupArchiveMode(archivePath, mappings, include, ignore, everything, false)
+}
+
+// writeSafetyBackupArchive is the pre-restore snapshot. Sources that do not
+// exist yet (a fresh install) and an empty result are legitimate there:
+// rollback reads absence as "remove what the restore created".
+func writeSafetyBackupArchive(archivePath string, mappings []backupMapping) (int, int64, error) {
+	return writeBackupArchiveMode(archivePath, mappings, nil, nil, true, true)
+}
+
+func writeBackupArchiveMode(archivePath string, mappings []backupMapping, include, ignore []string, everything, allowMissing bool) (int, int64, error) {
+	// Written beside the destination under a name latestBackupZip never
+	// matches, then renamed: a concurrent reader cannot pick a partial
+	// archive, and a failed backup leaves the previous latest untouched.
+	tmpPath := fmt.Sprintf("%s.tmp-%d", archivePath, time.Now().UnixNano())
+	f, err := os.Create(tmpPath)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -295,7 +367,7 @@ func writeBackupArchive(archivePath string, mappings []backupMapping, include, i
 	defer func() {
 		_ = f.Close()
 		if !complete {
-			_ = os.Remove(archivePath)
+			_ = os.Remove(tmpPath)
 		}
 	}()
 
@@ -312,10 +384,13 @@ func writeBackupArchive(archivePath string, mappings []backupMapping, include, i
 	for _, m := range mappings {
 		st, err := os.Stat(m.sourcePath)
 		if err != nil {
-			if os.IsNotExist(err) {
+			if os.IsNotExist(err) && allowMissing {
 				continue
 			}
 			_ = zw.Close()
+			if os.IsNotExist(err) {
+				return 0, 0, fmt.Errorf("backup source does not exist: %s", m.sourcePath)
+			}
 			return 0, 0, err
 		}
 
@@ -365,11 +440,86 @@ func writeBackupArchive(archivePath string, mappings []backupMapping, include, i
 	if err := zw.Close(); err != nil {
 		return 0, 0, err
 	}
+	if files == 0 && !allowMissing {
+		return 0, 0, ErrBackupEmpty
+	}
 	if err := f.Sync(); err != nil {
+		return 0, 0, err
+	}
+	if err := f.Close(); err != nil {
+		return 0, 0, err
+	}
+	if err := os.Rename(tmpPath, archivePath); err != nil {
 		return 0, 0, err
 	}
 	complete = true
 	return files, bytesWritten, nil
+}
+
+func requireSteamStoppedForRestore(d Descriptor) error {
+	names := d.ExesToEnd
+	if len(names) == 0 {
+		names = []string{"steam.exe", "steam", "steam_osx"}
+	}
+	running, err := steamRunningForRestore(names)
+	if err != nil {
+		return fmt.Errorf("cannot tell whether Steam is running, refusing to restore: %w", err)
+	}
+	if running {
+		return ErrSteamRunningForRestore
+	}
+	return nil
+}
+
+// countMappedRestoreFiles counts extracted files that land inside a mapping;
+// an archive of unrelated entries restores nothing and must not succeed.
+func countMappedRestoreFiles(restoreRoot string, mappings []backupMapping) int {
+	count := 0
+	for _, m := range mappings {
+		from := filepath.Join(restoreRoot, filepath.FromSlash(m.archiveRel))
+		st, err := os.Stat(from)
+		if err != nil {
+			continue
+		}
+		if !st.IsDir() {
+			count++
+			continue
+		}
+		_ = filepath.WalkDir(from, func(_ string, de os.DirEntry, err error) error {
+			if err == nil && !de.IsDir() {
+				count++
+			}
+			return nil
+		})
+	}
+	return count
+}
+
+// rollbackRestore re-applies the safety archive with full-mirror semantics:
+// files the failed restore created go away, files it overwrote or pruned
+// come back. A mapping absent from the safety archive did not exist before
+// the restore, so its target is removed.
+func rollbackRestore(safetyArchive, backupDir string, mappings []backupMapping) error {
+	root, err := os.MkdirTemp(backupDir, "rollback-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(root) }()
+	if _, _, err := extractZipSafely(safetyArchive, root); err != nil {
+		return err
+	}
+	for _, m := range mappings {
+		from := filepath.Join(root, filepath.FromSlash(m.archiveRel))
+		if _, err := os.Stat(from); os.IsNotExist(err) {
+			if err := ValidateDeleteTargetPath(m.sourcePath); err != nil {
+				return err
+			}
+			if err := os.RemoveAll(m.sourcePath); err != nil {
+				return err
+			}
+		}
+	}
+	return restoreExtractedBackup(root, mappings, nil, nil, true)
 }
 
 func newDeflateBestWriter(w io.Writer) (io.WriteCloser, error) {
@@ -427,6 +577,11 @@ func latestBackupZip(backupDir, safePlatform string) (string, error) {
 		if err != nil {
 			continue
 		}
+		// An empty or unreadable archive is not a restore candidate: it
+		// would shadow the last good backup and restore nothing.
+		if !zipHasFiles(filepath.Join(backupDir, name)) {
+			continue
+		}
 		if newest == "" || fi.ModTime().After(newestTime) {
 			newestTime = fi.ModTime()
 			newest = filepath.Join(backupDir, name)
@@ -436,6 +591,20 @@ func latestBackupZip(backupDir, safePlatform string) (string, error) {
 		return "", errors.New("no backup archive found")
 	}
 	return newest, nil
+}
+
+func zipHasFiles(zipPath string) bool {
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return false
+	}
+	defer zr.Close()
+	for _, f := range zr.File {
+		if !f.FileInfo().IsDir() {
+			return true
+		}
+	}
+	return false
 }
 
 func extractZipSafely(zipPath, destDir string) (int, int64, error) {
@@ -497,7 +666,17 @@ func safeJoinZipPath(baseDir, archiveName string) (string, error) {
 	return targetClean, nil
 }
 
-func restoreExtractedBackup(restoreRoot string, mappings []backupMapping) error {
+// restoreExtractedBackup applies an extracted archive to the mapping
+// targets. Directory mappings mirror within the backup's file types: a
+// target file of a backed-up type that the archive does not hold is stale
+// (an account the backup predates) and is removed, while files outside the
+// backup's scope are left alone. everything mirrors every file, which is
+// what rollback from the safety archive needs. A mapping absent from the
+// archive is skipped, never pruned.
+func restoreExtractedBackup(restoreRoot string, mappings []backupMapping, include, ignore []string, everything bool) error {
+	includeSet := normalizeExtensionSet(include)
+	ignoreSet := normalizeExtensionSet(ignore)
+	applied := 0
 	for _, m := range mappings {
 		from := filepath.Join(restoreRoot, filepath.FromSlash(m.archiveRel))
 		st, err := os.Stat(from)
@@ -510,24 +689,76 @@ func restoreExtractedBackup(restoreRoot string, mappings []backupMapping) error 
 		if err := ValidateDeleteTargetPath(m.sourcePath); err != nil {
 			return err
 		}
-		if st.IsDir() {
-			if err := fsutil.CopyDir(from, m.sourcePath); err != nil {
+		if !st.IsDir() {
+			data, err := os.ReadFile(from)
+			if err != nil {
 				return err
 			}
+			if err := os.MkdirAll(filepath.Dir(m.sourcePath), 0o755); err != nil {
+				return err
+			}
+			if err := fsutil.WriteFileAtomic(m.sourcePath, data, 0o644); err != nil {
+				return err
+			}
+			applied++
 			continue
 		}
-		in, err := os.Open(from)
+		extracted := map[string]struct{}{}
+		err = filepath.WalkDir(from, func(path string, de os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if de.IsDir() {
+				return nil
+			}
+			rel, err := filepath.Rel(from, path)
+			if err != nil {
+				return err
+			}
+			extracted[filepath.Clean(rel)] = struct{}{}
+			return nil
+		})
 		if err != nil {
 			return err
 		}
-		data, err := io.ReadAll(in)
-		_ = in.Close()
+		if err := fsutil.CopyDir(from, m.sourcePath); err != nil {
+			return err
+		}
+		applied += len(extracted)
+		if _, err := os.Stat(m.sourcePath); err != nil {
+			continue
+		}
+		var stale []string
+		err = filepath.WalkDir(m.sourcePath, func(path string, de os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if de.IsDir() {
+				return nil
+			}
+			rel, err := filepath.Rel(m.sourcePath, path)
+			if err != nil {
+				return err
+			}
+			if _, ok := extracted[filepath.Clean(rel)]; ok {
+				return nil
+			}
+			if shouldIncludeBackupFile(path, includeSet, ignoreSet, everything) {
+				stale = append(stale, path)
+			}
+			return nil
+		})
 		if err != nil {
 			return err
 		}
-		if err := fsutil.WriteFileAtomic(m.sourcePath, data, 0o644); err != nil {
-			return err
+		for _, path := range stale {
+			if err := os.Remove(path); err != nil {
+				return err
+			}
 		}
+	}
+	if applied == 0 {
+		return ErrBackupEmpty
 	}
 	return nil
 }

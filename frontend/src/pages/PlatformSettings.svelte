@@ -269,7 +269,8 @@
   }
 
   async function onBackup(everything: boolean): Promise<void> {
-    if (backingUp) return;
+    // Backup and restore share the same config/userdata; never run both.
+    if (backingUp || restoringBackup) return;
     backingUp = true;
     try {
       await Wails.BackupPlatform(name, everything);
@@ -300,7 +301,7 @@
   }
 
   async function onRestoreLatestBackup(): Promise<void> {
-    if (restoringBackup) return;
+    if (backingUp || restoringBackup) return;
     restoringBackup = true;
     try {
       // Name the exact archive and get confirmation first: restoring

@@ -22,6 +22,11 @@ var (
 // collected, so the caller only asks for the passwords the folder actually needs.
 type RestoreSourceInfo struct {
 	HasOuterLayer bool `json:"hasOuterLayer"`
+	// PasswordUsed is false for a backup no slot opens with a password
+	// (security key, keyfile or backup key only): prompting for one would
+	// strand the restore on a password that does not exist.
+	PasswordUsed bool       `json:"passwordUsed"`
+	WaysIn       [][]string `json:"waysIn,omitempty"`
 }
 
 // InspectRestoreBackup reports what the folder needs to be restored. It only
@@ -36,7 +41,15 @@ func (s *Service) InspectRestoreBackup(source string) (RestoreSourceInfo, error)
 	if err != nil {
 		return RestoreSourceInfo{}, err
 	}
-	return RestoreSourceInfo{HasOuterLayer: info.HasRecoveryWrapper}, nil
+	out := RestoreSourceInfo{HasOuterLayer: info.HasRecoveryWrapper, WaysIn: info.WaysIn}
+	for _, way := range info.WaysIn {
+		for _, kind := range way {
+			if kind == vault.FactorPassword {
+				out.PasswordUsed = true
+			}
+		}
+	}
+	return out, nil
 }
 
 // RestoreVerifiedBackup restores a self-contained encrypted Steam Guard folder
@@ -190,6 +203,16 @@ func (s *Service) restoreVerifiedBackupAtWith(source string, creds vault.Credent
 	if err != nil {
 		return "", err
 	}
+	// Registry and account-store side effects are collected, not applied:
+	// until the settings save below commits, a failure deletes the restored
+	// folder, and registry entries pointing at accounts no vault holds
+	// would outlive it.
+	type restoredAccount struct {
+		steamID64 string
+		state     registry.State
+		known     bool
+	}
+	restoredAccounts := make([]restoredAccount, 0, len(records))
 	for _, record := range records {
 		plaintext, getErr := restored.Get(record.ID)
 		if getErr != nil {
@@ -198,21 +221,16 @@ func (s *Service) restoreVerifiedBackupAtWith(source string, creds vault.Credent
 		}
 		// The state has to match what the record actually holds: marking
 		// everything "active" puts a lock icon on half-finished enrollments
-		// and on login-only accounts that have no code behind them.
-		state := registryStateForKind(vaultrecord.Sniff(plaintext))
+		// and on login-only accounts that have no code behind them. An
+		// unrecognised shape gets no registry entry at all rather than a
+		// guessed "active".
+		kind := vaultrecord.Sniff(plaintext)
 		wipe(plaintext)
-		if err := registry.Upsert(record.SteamID64, state); err != nil {
-			return "", err
-		}
-		// The switcher has never heard of these accounts. Seeding here rather
-		// than leaving it to the next account-list build is what gets them a
-		// name and an avatar right after the restore instead of on the next
-		// visit to the Steam page. The name is not available - the plaintext
-		// was wiped above - so the picker supplies it later.
-		s.rememberSteamAccount(record.SteamID64, "")
-	}
-	if len(records) > 0 {
-		s.signalSteamDataRefresh(true)
+		restoredAccounts = append(restoredAccounts, restoredAccount{
+			steamID64: record.SteamID64,
+			state:     registryStateForKind(kind),
+			known:     kind != vaultrecord.KindUnknown,
+		})
 	}
 	if err := restored.Lock(); err != nil {
 		return "", err
@@ -229,5 +247,20 @@ func (s *Service) restoreVerifiedBackupAtWith(source string, creds vault.Credent
 	}
 	s.vault = restored
 	committed = true
+	for _, account := range restoredAccounts {
+		if account.known {
+			if err := registry.Upsert(account.steamID64, account.state); err != nil {
+				// The vault is committed; the registry is a display hint
+				// rebuilt on later unlocks, so this must not turn a
+				// completed restore into a reported failure.
+				serviceLogger().Warn("Steam Guard restore registry update failed",
+					"steamId64", account.steamID64, "error", err)
+			}
+		}
+		s.rememberSteamAccount(account.steamID64, "")
+	}
+	if len(restoredAccounts) > 0 {
+		s.signalSteamDataRefresh(true)
+	}
 	return destination, nil
 }

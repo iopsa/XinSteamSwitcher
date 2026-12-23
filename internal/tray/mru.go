@@ -62,7 +62,7 @@ func loadUsersUnlocked() (map[string][]TrayUser, error) {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		recovered := steamOnlyTrayUsers(recoverMalformedTrayUsers(data))
 		if len(recovered) > 0 {
-			_ = saveUsers(recovered)
+			_ = saveUsersUnlocked(recovered)
 			return recovered, nil
 		}
 		return map[string][]TrayUser{}, nil
@@ -181,9 +181,11 @@ func matchingBracketIndex(s string, open int) int {
 	return -1
 }
 
-func saveUsers(m map[string][]TrayUser) error {
-	trayUsersMu.Lock()
-	defer trayUsersMu.Unlock()
+// saveUsersUnlocked writes the MRU file. Callers must hold trayUsersMu:
+// loadUsersUnlocked calls it while recovering a malformed file, and the
+// read-modify-write entry points hold the lock across load and save so a
+// concurrent writer cannot be overwritten by a stale snapshot.
+func saveUsersUnlocked(m map[string][]TrayUser) error {
 	p, err := trayUsersPath()
 	if err != nil {
 		return err
@@ -234,7 +236,9 @@ func SyncPlatformUsers(platformKey string, argNames map[string]string, maxAccoun
 		valid[arg] = strings.TrimSpace(name)
 	}
 
-	trayUsers, err := LoadUsers()
+	trayUsersMu.Lock()
+	defer trayUsersMu.Unlock()
+	trayUsers, err := loadUsersUnlocked()
 	if err != nil {
 		return err
 	}
@@ -244,7 +248,7 @@ func SyncPlatformUsers(platformKey string, argNames map[string]string, maxAccoun
 	}
 	if maxAccounts <= 0 {
 		trayUsers[platformKey] = []TrayUser{}
-		return saveUsers(trayUsers)
+		return saveUsersUnlocked(trayUsers)
 	}
 
 	filtered := make([]TrayUser, 0, len(list))
@@ -268,7 +272,7 @@ func SyncPlatformUsers(platformKey string, argNames map[string]string, maxAccoun
 		filtered = filtered[:len(filtered)-1]
 	}
 	trayUsers[platformKey] = filtered
-	return saveUsers(trayUsers)
+	return saveUsersUnlocked(trayUsers)
 }
 
 // PruneToMax trims the platform list to maxAccounts entries (<= 0 clears it)
@@ -278,7 +282,9 @@ func PruneToMax(platformKey string, maxAccounts int) error {
 	if !strings.EqualFold(strings.TrimSpace(platformKey), "Steam") {
 		return fmt.Errorf("unsupported platform %q: only Steam is supported", platformKey)
 	}
-	trayUsers, err := LoadUsers()
+	trayUsersMu.Lock()
+	defer trayUsersMu.Unlock()
+	trayUsers, err := loadUsersUnlocked()
 	if err != nil {
 		return err
 	}
@@ -288,13 +294,13 @@ func PruneToMax(platformKey string, maxAccounts int) error {
 			return nil
 		}
 		trayUsers["Steam"] = []TrayUser{}
-		return saveUsers(trayUsers)
+		return saveUsersUnlocked(trayUsers)
 	}
 	if len(list) <= maxAccounts {
 		return nil
 	}
 	trayUsers["Steam"] = list[:maxAccounts]
-	return saveUsers(trayUsers)
+	return saveUsersUnlocked(trayUsers)
 }
 
 // AddUser inserts or moves an account to the front of the platform list and
@@ -317,7 +323,9 @@ func AddUser(platformKey, arg, name string, maxAccounts int) error {
 	}
 	platformKey = "Steam"
 
-	trayUsers, err := LoadUsers()
+	trayUsersMu.Lock()
+	defer trayUsersMu.Unlock()
+	trayUsers, err := loadUsersUnlocked()
 	if err != nil {
 		return err
 	}
@@ -334,5 +342,5 @@ func AddUser(platformKey, arg, name string, maxAccounts int) error {
 		list = list[:len(list)-1]
 	}
 	trayUsers[platformKey] = list
-	return saveUsers(trayUsers)
+	return saveUsersUnlocked(trayUsers)
 }

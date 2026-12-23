@@ -31,7 +31,7 @@ import { passwordPolicyMessage, validateNewPassword } from "./passwordPolicy";
 import { escapeHtml } from "./html";
 import { getCapabilities } from "../stores/osCapabilities";
 import type { SteamBrowserSite } from "./steam/steamBrowserSites";
-import { extraFactorsNeeded } from "./steamGuardFactors";
+import { extraFactorsNeeded, passwordIsUsed } from "./steamGuardFactors";
 import { publishSteamGuardActionAccounts } from "../stores/steamGuardAction";
 import { requestPlatformAccountsRefresh } from "../stores/platformPage";
 import {
@@ -820,18 +820,36 @@ async function collectExtraVaultFactors(): Promise<{ keyfilePath: string; backup
   return none;
 }
 
+/**
+ * Whether the live vault has a password way in at all. A key-only vault
+ * (security key, keyfile or backup key) has no password to prompt for, and
+ * treating the empty prompt as a cancel made backup/restore impossible.
+ * Unknown factors keep the password prompt: failing on a wrong password is
+ * recoverable, skipping a needed one is not.
+ */
+async function liveVaultPasswordUsed(): Promise<boolean> {
+  try {
+    return passwordIsUsed(await SteamGuardService.ListVaultFactors());
+  } catch {
+    return true;
+  }
+}
+
 // Returns false when the user cancels any prompt or the folder picker, so
 // callers must not report a backup that was never created.
 async function runVerifiedBackup(): Promise<boolean> {
   const status = await SteamGuardService.GetSettingsStatus();
-  let steamGuardPassword = await openPrompt({
-    title: tr("SteamGuard_Backup_VerifyTitle"),
-    body: tr("SteamGuard_Backup_VerifyBody"),
-    inputType: "password",
-    positiveLabel: tr("SteamGuard_Backup_ChooseLocation"),
-    negativeLabel: tr("SteamGuard_Cancel"),
-  });
-  if (!steamGuardPassword) return false;
+  let steamGuardPassword = "";
+  if (await liveVaultPasswordUsed()) {
+    steamGuardPassword = await openPrompt({
+      title: tr("SteamGuard_Backup_VerifyTitle"),
+      body: tr("SteamGuard_Backup_VerifyBody"),
+      inputType: "password",
+      positiveLabel: tr("SteamGuard_Backup_ChooseLocation"),
+      negativeLabel: tr("SteamGuard_Cancel"),
+    }) ?? "";
+    if (!steamGuardPassword) return false;
+  }
 
   let appPassword = "";
   if (usesSavedDataEncryption(status)) {
@@ -943,19 +961,43 @@ async function runRestore(): Promise<void> {
 	// Carried across retries: once the keyfile has been picked, a later password
 	// typo should not ask for the file again.
 	let keyfilePath = "";
+	let backupKey = "";
+	// A backup no slot opens with a password must not prompt for one: the
+	// empty answer read as a cancel and the restore could never start.
+	// Security-key-only needs nothing typed (the backend asks the device);
+	// keyfile and backup-key ways in are collected up front instead.
+	const passwordUsed = chosen.info.passwordUsed !== false;
+	if (!passwordUsed) {
+		const waysIn = chosen.info.waysIn ?? [];
+		const keyOnly = waysIn.some((way) => way.length > 0 && way.every((kind) => kind === "securitykey"));
+		if (!keyOnly && waysIn.some((way) => way.includes("keyfile"))) {
+			keyfilePath = await SteamGuardService.PickVaultKeyfile();
+			if (!keyfilePath) return;
+		} else if (!keyOnly && waysIn.some((way) => way.includes("recovery"))) {
+			backupKey = (await openPrompt({
+				title: tr("SteamGuard_Factor_BackupKey"),
+				body: tr("SteamGuard_Factors_BackupKeyPromptBody"),
+				positiveLabel: tr("SteamGuard_Continue"),
+				negativeLabel: tr("SteamGuard_Cancel"),
+			}) ?? "").trim();
+			if (!backupKey) return;
+		}
+	}
 	for (;;) {
 		let steamGuardPassword = "";
 		let backupAppPassword = "";
 		let currentAppPassword = "";
 		try {
-			steamGuardPassword = await openPrompt({
-				title: tr("SteamGuard_Restore_PasswordTitle"),
-				body: retry + tr("SteamGuard_Restore_PasswordBody"),
-				inputType: "password",
-				positiveLabel: tr("SteamGuard_Continue"),
-				negativeLabel: tr("SteamGuard_Cancel"),
-			}) ?? "";
-			if (!steamGuardPassword) return;
+			if (passwordUsed) {
+				steamGuardPassword = await openPrompt({
+					title: tr("SteamGuard_Restore_PasswordTitle"),
+					body: retry + tr("SteamGuard_Restore_PasswordBody"),
+					inputType: "password",
+					positiveLabel: tr("SteamGuard_Continue"),
+					negativeLabel: tr("SteamGuard_Cancel"),
+				}) ?? "";
+				if (!steamGuardPassword) return;
+			}
 			// Only a backup written with saved-data encryption carries an outer
 			// layer, so only those are asked for its password.
 			if (chosen.info.hasOuterLayer) {
@@ -981,7 +1023,7 @@ async function runRestore(): Promise<void> {
 			}
 			const path = await SteamGuardService.RestoreVerifiedBackupWithFactors(
 				chosen.source, steamGuardPassword, backupAppPassword, currentAppPassword,
-				keyfilePath, "",
+				keyfilePath, backupKey,
 			);
 			if (path) {
 				await openAlert({
@@ -1000,7 +1042,7 @@ async function runRestore(): Promise<void> {
 				retry = `<p class="modal-warning">${tr("SteamGuard_Restore_KeyfileChosen")}</p>`;
 				continue;
 			}
-			if (!isWrongPasswordError(error)) throw error;
+			if (!passwordUsed || !isWrongPasswordError(error)) throw error;
 			retry = `<p class="modal-warning">${tr("SteamGuard_Restore_PasswordRetry")}</p>`;
 		} finally {
 			steamGuardPassword = "";
@@ -1057,6 +1099,7 @@ async function runRestoreMerge(): Promise<void> {
 		// a file dialog per attempt.
 		const extra = await collectExtraVaultFactors();
 		if (!extra) return;
+		const passwordUsed = await liveVaultPasswordUsed();
 		const planMerge = () => SteamGuardService.PlanRestoreMergeWithFactors(
 			chosen.source, password, backupPassword, backupAppPassword,
 			extra.keyfilePath, extra.backupKey,
@@ -1066,14 +1109,16 @@ async function runRestoreMerge(): Promise<void> {
 		let plan: SteamGuardModels.RestoreMergePlan | null = null;
 		let retry = "";
 		while (plan === null) {
-			password = await openPrompt({
-				title: tr("SteamGuard_Restore_PasswordTitle"),
-				body: retry + tr("SteamGuard_RestoreMerge_PasswordBody"),
-				inputType: "password",
-				positiveLabel: tr("SteamGuard_Continue"),
-				negativeLabel: tr("SteamGuard_Cancel"),
-			}) ?? "";
-			if (!password) return;
+			if (passwordUsed) {
+				password = await openPrompt({
+					title: tr("SteamGuard_Restore_PasswordTitle"),
+					body: retry + tr("SteamGuard_RestoreMerge_PasswordBody"),
+					inputType: "password",
+					positiveLabel: tr("SteamGuard_Continue"),
+					negativeLabel: tr("SteamGuard_Cancel"),
+				}) ?? "";
+				if (!password) return;
+			}
 			// Planning stages the backup before it authenticates, so from here
 			// the stage exists and must be discarded on every exit.
 			staged = true;
@@ -1094,7 +1139,7 @@ async function runRestoreMerge(): Promise<void> {
 					plan = await planMerge();
 				}
 			} catch (error) {
-				if (!isWrongPasswordError(error)) throw error;
+				if (!passwordUsed || !isWrongPasswordError(error)) throw error;
 				plan = null;
 				retry = `<p class="modal-warning">${tr("SteamGuard_Restore_PasswordRetry")}</p>`;
 			}
@@ -1114,6 +1159,12 @@ async function runRestoreMerge(): Promise<void> {
 			});
 			return;
 		}
+		if ((plan.skipped ?? 0) > 0) {
+			await openAlert({
+				title: tr("SteamGuard_RestoreMerge_ChooseTitle"),
+				body: tr("SteamGuard_RestoreMerge_SkippedBody", { skipped: plan.skipped ?? 0 }),
+			});
+		}
 		const selected = await new Promise<string[] | null>((resolve) => {
 			void openAlertNoButton({
 				title: tr("SteamGuard_RestoreMerge_ChooseTitle"),
@@ -1129,7 +1180,11 @@ async function runRestoreMerge(): Promise<void> {
 		staged = false;
 		await openAlert({
 			title: tr("SteamGuard_RestoreMerge_DoneTitle"),
-			body: `${tr("SteamGuard_RestoreMerge_DoneBody", { added: result.added, replaced: result.replaced })}` +
+			body: `${(result.failed ?? 0) > 0
+				? tr("SteamGuard_RestoreMerge_PartialBody", {
+					added: result.added, replaced: result.replaced, failed: result.failed ?? 0,
+				})
+				: tr("SteamGuard_RestoreMerge_DoneBody", { added: result.added, replaced: result.replaced })}` +
 				`<br><code>${escapeHtml(result.safetyBackupPath)}</code>`,
 		});
 	} finally {

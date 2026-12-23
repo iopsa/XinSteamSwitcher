@@ -14,25 +14,6 @@ import (
 	"XinSteamSwitcher/internal/stats"
 )
 
-// persistPrunedTags writes back an ids file whose expired tags have just been
-// pruned in memory.
-//
-// This runs on read paths — building the account list and the tag map — where
-// the caller's pruned copy is already correct and persisting is only
-// housekeeping. A failed write must therefore not fail the read: ids.json is
-// written through an atomic rename that Windows file scanners are known to
-// interrupt here, and a transient lock on it should never leave the user
-// staring at an empty account list. The expired tags simply get pruned again on
-// the next read.
-func persistPrunedTags(platformKey string, f idsFile) {
-	if err := writeIdsFile(platformKey, f); err != nil {
-		slog.Warn("tag expiry prune could not be persisted; continuing with pruned data",
-			"platform", platformKey, "err", err)
-		return
-	}
-	_ = stats.SyncPlatformTagCounts(platformKey, len(f.Tags), countTaggedAccounts(f))
-}
-
 const maxTagNameLen = 64
 
 // AccountTagDTO is a resolved tag on an account row (matches TagDefinitionDTO shape).
@@ -41,6 +22,9 @@ type AccountTagDTO struct {
 	Name      string `json:"name"`
 	Color     string `json:"color"`
 	ExpiresAt string `json:"expiresAt,omitempty"`
+	// Managed marks an app-managed (CS2 sweep) tag by identity, not by
+	// name: a user tag that happens to share the name stays editable.
+	Managed bool `json:"managed,omitempty"`
 }
 
 // TagDefinitionDTO is one row in the global tag list for a platform.
@@ -49,12 +33,17 @@ type TagDefinitionDTO struct {
 	Name      string `json:"name"`
 	Color     string `json:"color"`
 	ExpiresAt string `json:"expiresAt,omitempty"`
+	Managed   bool   `json:"managed,omitempty"`
 }
 
 type tagFileEntry struct {
 	Name      string `json:"name"`
 	Color     string `json:"color"`
 	ExpiresAt string `json:"expiresAt,omitempty"`
+	// Managed distinguishes an app-created definition from a user tag with
+	// the same name. Without it the CS2 sweep adopted (and removed) a user
+	// tag named e.g. "CS2 Cooldown" as its own.
+	Managed bool `json:"managed,omitempty"`
 }
 
 func normalizeTagMaps(f *idsFile) {
@@ -204,6 +193,7 @@ func resolveTagsForAccount(f idsFile, uniqueID string) []AccountTagDTO {
 			Name:      strings.TrimSpace(def.Name),
 			Color:     strings.TrimSpace(def.Color),
 			ExpiresAt: effectiveAccountTagExpiry(f, uniqueID, tid),
+			Managed:   isSweepManagedDef(def),
 		})
 	}
 	return out
@@ -234,6 +224,7 @@ func listTagDefinitionsSorted(f idsFile) []TagDefinitionDTO {
 			Name:      strings.TrimSpace(p.t.Name),
 			Color:     strings.TrimSpace(p.t.Color),
 			ExpiresAt: strings.TrimSpace(p.t.ExpiresAt),
+			Managed:   isSweepManagedDef(p.t),
 		})
 	}
 	return out
@@ -285,6 +276,53 @@ var managedTagColors = map[string]string{
 
 const managedTagFallbackColor = "#c94f4f"
 
+// SpecialTagCS2DropClaimed is applied by the user through ApplySpecialTag.
+// Its name is reserved for new user tags so the special definition and a
+// user tag cannot collide, but it stays user-removable.
+const SpecialTagCS2DropClaimed = "CS2 Drop Claimed"
+
+// isSweepManagedDef reports whether a definition is one of the CS2 sweep's
+// own. Identity is the Managed flag; a pre-flag definition is recognised
+// by the sweep's fixed colour for its name, which a user tag sharing the
+// name would not normally carry.
+func isSweepManagedDef(def tagFileEntry) bool {
+	color, ok := managedTagColors[strings.TrimSpace(def.Name)]
+	if !ok {
+		return false
+	}
+	return def.Managed || strings.EqualFold(strings.TrimSpace(def.Color), color)
+}
+
+// reservedTagName reports a name new user tags may not take.
+func reservedTagName(name string) bool {
+	name = strings.TrimSpace(name)
+	if strings.EqualFold(name, SpecialTagCS2DropClaimed) {
+		return true
+	}
+	for managed := range managedTagColors {
+		if strings.EqualFold(name, managed) {
+			return true
+		}
+	}
+	return false
+}
+
+// findManagedTagID finds the app-managed definition for name, never a user
+// tag that merely shares it.
+func findManagedTagID(f *idsFile, name string) string {
+	for id, def := range f.Tags {
+		if strings.EqualFold(strings.TrimSpace(def.Name), name) && def.Managed {
+			return id
+		}
+	}
+	for id, def := range f.Tags {
+		if strings.EqualFold(strings.TrimSpace(def.Name), name) && isSweepManagedDef(def) {
+			return id
+		}
+	}
+	return ""
+}
+
 func managedTagColorFor(name string) string {
 	if color, ok := managedTagColors[strings.TrimSpace(name)]; ok {
 		return color
@@ -304,13 +342,7 @@ func ClearManagedTag(platformKey, name string) error {
 		return nil
 	}
 	return withIdsFile(platformKey, func(f *idsFile) (bool, error) {
-		tagID := ""
-		for id, def := range f.Tags {
-			if strings.EqualFold(strings.TrimSpace(def.Name), name) {
-				tagID = id
-				break
-			}
-		}
+		tagID := findManagedTagID(f, name)
 		if tagID == "" {
 			return false, nil
 		}
@@ -377,12 +409,11 @@ func SetManagedTag(platformKey, uniqueID, name string, on bool, expiresAt string
 
 	var tagCount, tagged int
 	if err := withIdsFile(platformKey, func(f *idsFile) (bool, error) {
-		tagID := ""
-		for id, def := range f.Tags {
-			if strings.EqualFold(strings.TrimSpace(def.Name), name) {
-				tagID = id
-				break
-			}
+		tagID := findManagedTagID(f, name)
+		if tagID != "" && !f.Tags[tagID].Managed {
+			def := f.Tags[tagID]
+			def.Managed = true
+			f.Tags[tagID] = def
 		}
 
 		if !on {
@@ -415,7 +446,7 @@ func SetManagedTag(platformKey, uniqueID, name string, on bool, expiresAt string
 				return false, err
 			}
 			// Definition ExpiresAt stays empty on purpose - see the doc comment.
-			f.Tags[tagID] = tagFileEntry{Name: name, Color: managedTagColorFor(name)}
+			f.Tags[tagID] = tagFileEntry{Name: name, Color: managedTagColorFor(name), Managed: true}
 		}
 		if !containsTagID(f.AccountTags[uniqueID], tagID) {
 			f.AccountTags[uniqueID] = append(f.AccountTags[uniqueID], tagID)
@@ -664,13 +695,25 @@ func nextCS2DropReset(now time.Time) time.Time {
 
 // BuildAccountTagMap returns resolved tag DTOs per unique account id (platform cache key).
 func BuildAccountTagMap(platformKey string) (map[string][]AccountTagDTO, error) {
+	// The expiry prune is a read-modify-write like any other: running it
+	// outside idsFileMu let a stale snapshot overwrite a tag edit (or a
+	// CS2 sweep update) that landed between the read and the write.
+	idsFileMu.Lock()
+	defer idsFileMu.Unlock()
 	f, err := readIdsFile(platformKey)
 	if err != nil {
 		return nil, err
 	}
 	normalizeTagMaps(&f)
 	if pruneExpiredTagsInFile(&f, time.Now().UTC()) {
-		persistPrunedTags(platformKey, f)
+		if err := writeIdsFile(platformKey, f); err != nil {
+			// Housekeeping only: the pruned copy is already correct, and
+			// a transient write failure must not empty the account list.
+			slog.Warn("tag expiry prune could not be persisted; continuing with pruned data",
+				"platform", platformKey, "err", err)
+		} else {
+			_ = stats.SyncPlatformTagCounts(platformKey, len(f.Tags), countTaggedAccounts(f))
+		}
 	}
 	m := make(map[string][]AccountTagDTO)
 	for uid := range f.AccountTags {

@@ -62,12 +62,18 @@ func Directory(root, legacy, name string) (string, error) {
 	if choiceErr == nil && bytes.Equal(choice, markerComplete) {
 		resolved[target] = true
 	}
-	if resolved[target] {
+	if resolved[target] && !legacyVaultStranded(source, target) {
 		if err := ValidatePath(target); err != nil {
 			return "", err
 		}
 		return target, nil
 	}
+	// A witness or an earlier resolution in this process is not proof the
+	// legacy data was carried over: both were also written when the target
+	// merely existed (a registrations.json created before the legacy vault
+	// was noticed), which stranded the old vault permanently. When the
+	// legacy folder holds a vault and the target does not, fall through
+	// and merge the missing files in below.
 	for _, path := range []string{source, target} {
 		if err := ValidatePath(path); err != nil {
 			return "", err
@@ -84,7 +90,7 @@ func Directory(root, legacy, name string) (string, error) {
 	if !old.IsDir() {
 		return "", errors.New("legacy authenticator path is not a directory")
 	}
-	done, err := prepareMigrationTarget(target, witness)
+	done, err := prepareMigrationTarget(source, target, witness)
 	if err != nil {
 		return "", err
 	}
@@ -92,10 +98,13 @@ func Directory(root, legacy, name string) (string, error) {
 		resolved[target] = true
 		return target, nil
 	}
+	// Decided before the started marker lands: the marker is what tells a
+	// resumed copy apart from a merge into a live target folder.
+	keepExisting := mergeMissingOnly(source, target)
 	if err := writeMarker(filepath.Join(target, started), markerCopying); err != nil {
 		return "", err
 	}
-	manifest, err := copyTree(source, target)
+	manifest, err := copyTree(source, target, keepExisting)
 	if err != nil {
 		return "", err
 	}
@@ -115,7 +124,31 @@ func Directory(root, legacy, name string) (string, error) {
 // prepareMigrationTarget readies target for a copy from the legacy folder,
 // creating it when absent. done reports that an earlier run already finished,
 // in which case the witness is updated to say so.
-func prepareMigrationTarget(target, witness string) (done bool, err error) {
+// legacyVaultStranded reports a legacy vault (an "active" generation
+// pointer) whose target has no vault of its own.
+func legacyVaultStranded(source, target string) bool {
+	if _, err := os.Stat(filepath.Join(source, "active")); err != nil {
+		return false
+	}
+	if _, err := os.Stat(target); err != nil {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(target, "active"))
+	return os.IsNotExist(err)
+}
+
+// mergeMissingOnly reports whether the copy must keep files the target
+// already has: merging a stranded legacy vault into a target that already
+// holds newer non-vault files must not overwrite them, while resuming an
+// interrupted copy must replace partial files.
+func mergeMissingOnly(source, target string) bool {
+	if _, err := os.Stat(filepath.Join(target, started)); err == nil {
+		return false
+	}
+	return legacyVaultStranded(source, target)
+}
+
+func prepareMigrationTarget(source, target, witness string) (done bool, err error) {
 	entries, err := os.ReadDir(target)
 	if os.IsNotExist(err) {
 		return false, securefile.CreateDirectoryNew(target)
@@ -128,11 +161,11 @@ func prepareMigrationTarget(target, witness string) (done bool, err error) {
 			return false, err
 		}
 	}
-	if ready, err := os.ReadFile(filepath.Join(target, completed)); err == nil && bytes.Equal(ready, markerComplete) {
+	if ready, err := os.ReadFile(filepath.Join(target, completed)); err == nil && bytes.Equal(ready, markerComplete) && !legacyVaultStranded(source, target) {
 		return true, writeMarker(witness, markerComplete)
 	}
 	marker, markErr := os.ReadFile(filepath.Join(target, started))
-	if os.IsNotExist(markErr) && len(entries) > 0 {
+	if os.IsNotExist(markErr) && len(entries) > 0 && !legacyVaultStranded(source, target) {
 		return true, writeMarker(witness, markerComplete)
 	}
 	if markErr != nil && !os.IsNotExist(markErr) {
@@ -147,7 +180,7 @@ func prepareMigrationTarget(target, witness string) (done bool, err error) {
 // copyTree copies source into target and returns each copied file's SHA-256 by
 // relative path. Only regular files are allowed, at most 100,000 of them and
 // 8 GiB in total.
-func copyTree(source, target string) (map[string][32]byte, error) {
+func copyTree(source, target string, keepExisting bool) (map[string][32]byte, error) {
 	manifest := map[string][32]byte{}
 	var total int64
 	err := filepath.WalkDir(source, func(path string, entry fs.DirEntry, walkErr error) error {
@@ -184,6 +217,11 @@ func copyTree(source, target string) (map[string][32]byte, error) {
 		}
 		if !info.Mode().IsRegular() || len(manifest) >= 100000 || info.Size() < 0 || total+info.Size() > 8<<30 {
 			return errors.New("authenticator migration exceeds supported file types or size")
+		}
+		if keepExisting {
+			if _, err := os.Stat(destination); err == nil {
+				return nil
+			}
 		}
 		total += info.Size()
 		digest, err := copyFile(path, destination, info)

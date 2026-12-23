@@ -129,15 +129,6 @@ func readIDs(platformKey string) (map[string]string, error) {
 	return f.IDs, nil
 }
 
-func writeIDs(platformKey string, m map[string]string) error {
-	f, err := readIdsFile(platformKey)
-	if err != nil {
-		return err
-	}
-	f.IDs = m
-	return writeIdsFile(platformKey, f)
-}
-
 func writeOrder(platformKey string, order []string) error {
 	p, err := orderPath(platformKey)
 	if err != nil {

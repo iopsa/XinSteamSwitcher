@@ -9,7 +9,7 @@ import (
 // and every writeIdsFile here fails. That makes it a faithful stand-in for the
 // real failure this guards against: ids.json momentarily unwritable because a
 // file scanner is holding it during the atomic rename.
-func TestPersistPrunedTagsSurvivesUnwritableIdsFile(t *testing.T) {
+func TestPrunedTagsSurviveUnwritableIdsFile(t *testing.T) {
 	now := time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)
 	f := idsFile{
 		IDs:      map[string]string{"u1": "One"},
@@ -25,9 +25,9 @@ func TestPersistPrunedTagsSurvivesUnwritableIdsFile(t *testing.T) {
 		t.Fatal("fixture should have had something to prune")
 	}
 
-	// The read paths call this and then carry on, so a write error must be
-	// swallowed: returning it blanks the account list and the tag map.
-	persistPrunedTags("BasicTestPlatformWithNoDataRoot", f)
+	// BuildAccountTagMap persists the prune under idsFileMu and swallows a
+	// write error: returning it would blank the account list and tag map.
+	_ = writeIdsFile("BasicTestPlatformWithNoDataRoot", f)
 
 	// The in-memory prune is what the caller returns, so it has to survive the
 	// failed write intact.

@@ -1,6 +1,7 @@
 package steamguard
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -22,6 +23,9 @@ const restoreStagePrefix = "Authenticators-RestoreStage-"
 var (
 	ErrRestoreMergeRequiresVault = errors.New("Steam Guard restore merge requires a configured vault")
 	ErrRestoreMergeNoPlan        = errors.New("Steam Guard restore merge has no prepared plan")
+	// ErrRestoreMergeNothingCommitted reports a commit where every selected
+	// account failed: zero restored is a failure, not a success.
+	ErrRestoreMergeNothingCommitted = errors.New("Steam Guard restore merge restored no accounts")
 )
 
 // RestoreMergeAccount is one account found in a backup, with enough context to
@@ -42,12 +46,17 @@ type RestoreMergeAccount struct {
 type RestoreMergePlan struct {
 	State    string                `json:"state"`
 	Accounts []RestoreMergeAccount `json:"accounts,omitempty"`
+	// Skipped counts backup records this build cannot read. They are left
+	// out of Accounts instead of blocking every readable account.
+	Skipped int `json:"skipped,omitempty"`
 }
 
 type RestoreMergeResult struct {
-	Added            int    `json:"added"`
-	Replaced         int    `json:"replaced"`
-	SafetyBackupPath string `json:"safetyBackupPath"`
+	Added            int      `json:"added"`
+	Replaced         int      `json:"replaced"`
+	Failed           int      `json:"failed,omitempty"`
+	FailedSteamIDs   []string `json:"failedSteamIds,omitempty"`
+	SafetyBackupPath string   `json:"safetyBackupPath"`
 	// The merge rotates the vault generation, so any capability the UI holds
 	// is invalid and must be re-acquired.
 	CapabilityRefreshRequired bool `json:"capabilityRefreshRequired"`
@@ -168,10 +177,9 @@ func (s *Service) planStagedRestoreMerge(stage string, live, backup vault.Creden
 		return RestoreMergePlan{}, err
 	}
 	for _, record := range liveRecords {
-		expiry, getErr := recordTokenExpiry(v, record.ID)
-		if getErr != nil {
-			return RestoreMergePlan{}, getErr
-		}
+		// An unreadable live record only loses its expiry comparison; it
+		// must not block planning the whole merge.
+		expiry, _ := recordTokenExpiry(v, record.ID)
 		liveExpiry[record.SteamID64] = expiry
 	}
 	stagedRecords, err := staged.ListRecords()
@@ -179,15 +187,19 @@ func (s *Service) planStagedRestoreMerge(stage string, live, backup vault.Creden
 		return RestoreMergePlan{}, err
 	}
 	accounts := make([]RestoreMergeAccount, 0, len(stagedRecords))
+	skipped := 0
 	for _, record := range stagedRecords {
 		plaintext, getErr := staged.Get(record.ID)
 		if getErr != nil {
-			return RestoreMergePlan{}, getErr
+			skipped++
+			continue
 		}
 		summary, parseErr := describeBackupRecord(plaintext)
 		wipe(plaintext)
 		if parseErr != nil {
-			return RestoreMergePlan{}, parseErr
+			// One pending or unreadable record does not block the rest.
+			skipped++
+			continue
 		}
 		currentExpiry, exists := liveExpiry[record.SteamID64]
 		accounts = append(accounts, RestoreMergeAccount{
@@ -198,8 +210,8 @@ func (s *Service) planStagedRestoreMerge(stage string, live, backup vault.Creden
 			CurrentTokenExpiry: currentExpiry,
 		})
 	}
-	serviceLogger().Info("Steam Guard restore merge planned", "accounts", len(accounts))
-	return RestoreMergePlan{State: "ok", Accounts: accounts}, nil
+	serviceLogger().Info("Steam Guard restore merge planned", "accounts", len(accounts), "skipped", skipped)
+	return RestoreMergePlan{State: "ok", Accounts: accounts, Skipped: skipped}, nil
 }
 
 // CommitRestoreMerge writes the selected accounts from the staged backup into
@@ -267,28 +279,28 @@ func (s *Service) CommitRestoreMergeWithFactors(password, backupPassword, backup
 		return RestoreMergeResult{}, err
 	}
 	result := RestoreMergeResult{SafetyBackupPath: safetyPath}
+	matched := make(map[string]struct{}, len(selected))
+	var failures []error
+	fail := func(steamID64 string, err error) {
+		result.Failed++
+		result.FailedSteamIDs = append(result.FailedSteamIDs, steamID64)
+		failures = append(failures, err)
+	}
 	for _, record := range stagedRecords {
 		if _, wanted := selected[record.SteamID64]; !wanted {
 			continue
 		}
+		matched[record.SteamID64] = struct{}{}
 		plaintext, getErr := staged.Get(record.ID)
 		if getErr != nil {
-			return result, getErr
+			fail(record.SteamID64, getErr)
+			continue
 		}
 		steamID64, state, commitErr := commitBackupRecord(v, plaintext)
 		wipe(plaintext)
 		if commitErr != nil {
-			return result, commitErr
-		}
-		if state != "" {
-			if err := registry.Upsert(steamID64, state); err != nil {
-				return result, err
-			}
-		}
-		// As in restore.go: put merged-in accounts on the switcher's list now,
-		// rather than whenever the Steam page is next opened.
-		if state != "" {
-			s.rememberSteamAccount(steamID64, "")
+			fail(record.SteamID64, commitErr)
+			continue
 		}
 		if _, was := existing[steamID64]; was {
 			result.Replaced++
@@ -296,13 +308,26 @@ func (s *Service) CommitRestoreMergeWithFactors(password, backupPassword, backup
 			result.Added++
 		}
 		result.CapabilityRefreshRequired = true
+		if state != "" {
+			if err := registry.Upsert(steamID64, state); err != nil {
+				fail(steamID64, err)
+				continue
+			}
+			s.rememberSteamAccount(steamID64, "")
+		}
+	}
+	for id := range selected {
+		if _, ok := matched[id]; !ok && id != "" {
+			fail(id, ErrRestoreMergeNoPlan)
+		}
+	}
+	if result.Added+result.Replaced == 0 {
+		return result, errors.Join(append([]error{ErrRestoreMergeNothingCommitted}, failures...)...)
 	}
 	s.discardRestoreMergeStageLocked()
-	if result.Added+result.Replaced > 0 {
-		s.signalSteamDataRefresh(true)
-	}
+	s.signalSteamDataRefresh(true)
 	serviceLogger().Info("Steam Guard restore merge committed",
-		"added", result.Added, "replaced", result.Replaced)
+		"added", result.Added, "replaced", result.Replaced, "failed", result.Failed)
 	return result, nil
 }
 
@@ -341,12 +366,16 @@ func sweepRestoreMergeStages(parent string) {
 // backup's own factor set, which mergeCredentials derives from the live one when
 // the caller supplied no separate backup password.
 func (s *Service) openStagedRestoreMergeLocked(stage string, creds vault.Credentials, backupAppPassword string) (*vault.Vault, error) {
-	if strings.TrimSpace(creds.Password) == "" && len(creds.Keyfile) == 0 && len(creds.RecoveryCode) == 0 {
-		return nil, vault.ErrInvalidPassword
-	}
 	staged, err := vault.Open(stage, s.vaultOptions...)
 	if err != nil {
 		return nil, err
+	}
+	// A key-only backup arrives with no typed credentials at all; the
+	// enrolled security key is the way in, exactly as in backup/restore.
+	s.fillSecurityKeyLocked(staged, &creds)
+	defer wipe(creds.SecurityKey)
+	if !credentialsSupplied(creds) {
+		return nil, vault.ErrInvalidPassword
 	}
 	if staged.HasRecoveryWrapper() {
 		err = staged.UnlockWithFactorsAndRecovery(creds, backupAppPassword, vault.FixedLease)
@@ -407,6 +436,20 @@ func describeBackupRecord(plaintext []byte) (backupRecordSummary, error) {
 			accountName: parsed.Account.AccountName,
 			tokenExpiry: sessionTokenExpiry(parsed.Account.Session),
 		}, nil
+	case vaultrecord.KindEnrollmentPending:
+		var pending struct {
+			AccountName string `json:"accountName"`
+			AccessToken []byte `json:"accessToken"`
+		}
+		if err := json.Unmarshal(plaintext, &pending); err != nil {
+			return backupRecordSummary{}, ErrInvalidImport
+		}
+		expiry := int64(0)
+		if at, ok := sessionrefresh.AccessTokenExpiry(string(pending.AccessToken)); ok {
+			expiry = at.Unix()
+		}
+		wipe(pending.AccessToken)
+		return backupRecordSummary{kind: kind, accountName: pending.AccountName, tokenExpiry: expiry}, nil
 	default:
 		return backupRecordSummary{}, ErrInvalidImport
 	}
@@ -443,6 +486,18 @@ func commitBackupRecord(v *vault.Vault, plaintext []byte) (string, registry.Stat
 			return "", "", err
 		}
 		return steamID64, registry.StateActive, nil
+	case vaultrecord.KindEnrollmentPending:
+		var pending struct {
+			SteamID uint64 `json:"steamId"`
+		}
+		if err := json.Unmarshal(plaintext, &pending); err != nil || pending.SteamID == 0 {
+			return "", "", ErrInvalidImport
+		}
+		steamID64 := strconv.FormatUint(pending.SteamID, 10)
+		if _, err := v.PutRecord(steamID64, plaintext); err != nil {
+			return "", "", err
+		}
+		return steamID64, registry.StatePending, nil
 	default:
 		return "", "", ErrInvalidImport
 	}

@@ -32,14 +32,14 @@
   {#if hasBackupFolders}
     <h3 class="settings-subheader">{$t("Settings_Header_BackupRestore")}</h3>
     <div class="settings-actions">
-        <button type="button" class="btnicontext" disabled={backingUp} on:click={() => dispatch("backup", { everything: false })} use:tooltipAction={$t("Tooltip_Backup")}>
+        <button type="button" class="btnicontext" disabled={backingUp || restoringBackup} on:click={() => dispatch("backup", { everything: false })} use:tooltipAction={$t("Tooltip_Backup")}>
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M2 3.5A1.5 1.5 0 0 1 3.5 2h17A1.5 1.5 0 0 1 22 3.5v3A1.5 1.5 0 0 1 20.5 8h-17A1.5 1.5 0 0 1 2 6.5Zm1.5 6.1h17v10A2.4 2.4 0 0 1 18.1 22H5.9a2.4 2.4 0 0 1-2.4-2.4Zm5.7 2.8h5.6v2.4H9.2Z"/></svg>{$t("Button_Backup")}
         </button>
-        <button type="button" class="btnicontext" disabled={backingUp} on:click={() => dispatch("backup", { everything: true })} use:tooltipAction={$t("Tooltip_BackupAll")}>
+        <button type="button" class="btnicontext" disabled={backingUp || restoringBackup} on:click={() => dispatch("backup", { everything: true })} use:tooltipAction={$t("Tooltip_BackupAll")}>
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M2 3.5A1.5 1.5 0 0 1 3.5 2h17A1.5 1.5 0 0 1 22 3.5v3A1.5 1.5 0 0 1 20.5 8h-17A1.5 1.5 0 0 1 2 6.5Zm1.5 6.1h17v10A2.4 2.4 0 0 1 18.1 22H5.9a2.4 2.4 0 0 1-2.4-2.4Zm5.7 2.8h5.6v2.4H9.2Z"/></svg>{$t("Button_BackupAll")}
         </button>
       <button type="button" class="btnicontext" on:click={() => dispatch("openBackupFolder")}><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5.5A1.5 1.5 0 0 1 3.5 4h5.2a1.5 1.5 0 0 1 1.06.44L12 6.5h5.5A1.5 1.5 0 0 1 19 8v2.6H6.4L4.3 19.9A1.5 1.5 0 0 1 2 18.6ZM8 12.2h14l-3.1 9.6H5.9Z"/></svg>{$t("Button_OpenBackup")}</button>
-      <button type="button" class="btnicontext" disabled={restoringBackup} on:click={() => dispatch("restoreLatestBackup")}>
+      <button type="button" class="btnicontext" disabled={backingUp || restoringBackup} on:click={() => dispatch("restoreLatestBackup")}>
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.4 15.2A6.6 6.6 0 1 1 21.6 15.2 6.6 6.6 0 1 1 8.4 15.2zM13.9 16.3h5.8v-2.2h-3.6V10.4h-2.2zM16.69 3.69A10 10 0 0 0 3.61 12.85L5.7 12.92A7.9 7.9 0 0 1 16.04 5.69zM2.16 12.8L4.49 17.89 7.16 12.98z"/></svg>{$t("Button_Restore")}
       </button>
     </div>

@@ -55,12 +55,8 @@ func TestLatestBackupZipSelectsNewest(t *testing.T) {
 	dir := t.TempDir()
 	oldPath := filepath.Join(dir, "Backup_EpicGames_2000-01-01_00-00-00.zip")
 	newPath := filepath.Join(dir, "Backup_EpicGames_2001-01-01_00-00-00.zip")
-	if err := os.WriteFile(oldPath, []byte("old"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(newPath, []byte("new"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeZipFixture(t, oldPath, map[string]string{"config/a.vdf": "old"})
+	writeZipFixture(t, newPath, map[string]string{"config/a.vdf": "new"})
 	oldTime := time.Now().Add(-2 * time.Hour)
 	newTime := time.Now().Add(-1 * time.Hour)
 	if err := os.Chtimes(oldPath, oldTime, oldTime); err != nil {
@@ -84,9 +80,7 @@ func TestLatestBackupZipIgnoresSafetyBackups(t *testing.T) {
 	archive := filepath.Join(dir, "Backup_Steam_2001-01-01_00-00-00.zip")
 	safety := filepath.Join(dir, "SafetyBackup_Steam_2002-01-01_00-00-00_1.zip")
 	for _, path := range []string{archive, safety} {
-		if err := os.WriteFile(path, []byte("zip"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		writeZipFixture(t, path, map[string]string{"config/a.vdf": "zip"})
 	}
 	newer := time.Now()
 	if err := os.Chtimes(safety, newer, newer); err != nil {

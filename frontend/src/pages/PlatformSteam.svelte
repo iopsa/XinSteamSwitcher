@@ -236,7 +236,7 @@
             ...account,
             cs2CooldownExpiresAt: p.cs2CooldownExpiresAt ?? "",
             cs2CooldownPermanent: p.cs2CooldownPermanent === true,
-            tags: p.tags ?? [],
+            tags: Array.isArray(p.tags) ? p.tags : account.tags ?? [],
           } as SteamAccountRow;
         },
       },

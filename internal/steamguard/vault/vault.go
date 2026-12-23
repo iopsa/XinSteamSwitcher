@@ -154,6 +154,10 @@ type FolderInfo struct {
 	// HasRecoveryWrapper reports that the outer layer is wrapped with a
 	// recovery password, which must be supplied to read the folder.
 	HasRecoveryWrapper bool
+	// WaysIn lists the factor kinds each slot requires, so a caller can
+	// ask only for what this folder can actually be opened with. A
+	// security-key-only backup has no password to prompt for.
+	WaysIn [][]string
 }
 
 // Inspect reports what a vault folder needs before it can be unlocked. Unlike
@@ -191,7 +195,15 @@ func Inspect(root string) (FolderInfo, error) {
 	if err := validateHeader(h); err != nil {
 		return FolderInfo{}, err
 	}
-	return FolderInfo{HasRecoveryWrapper: h.Recovery != nil}, nil
+	folderInfo := FolderInfo{HasRecoveryWrapper: h.Recovery != nil}
+	for _, slot := range h.Slots {
+		kinds := make([]string, 0, len(slot.Factors))
+		for _, factor := range slot.Factors {
+			kinds = append(kinds, factor.Type)
+		}
+		folderInfo.WaysIn = append(folderInfo.WaysIn, kinds)
+	}
+	return folderInfo, nil
 }
 
 func validateHeader(h header) error {
