@@ -49,7 +49,7 @@ func ReadBytes(raw []byte) (kv steamvdf.KeyValue, err error) {
 	}()
 	kv, err = steamvdf.ReadBytes(raw)
 	if err != nil {
-		return steamvdf.KeyValue{}, err
+		return steamvdf.KeyValue{}, fmt.Errorf("malformed VDF: %w", err)
 	}
 	if !steamvdf.IsBinary(raw) {
 		unescapeTree(&kv)
