@@ -179,6 +179,13 @@
       requestAnimationFrame(() => {
         if (!backdropEl) return;
         initModalFrame();
+        // The shell outlives individual modals in a stack: when a dialog is
+        // preempted or revealed, focus was on an element of the other body
+        // (now unmounted, so <body>) and the trap had nothing to hold.
+        const active = document.activeElement;
+        if (!modalFgEl?.contains(active)) {
+          (preferredInitialFocus() ?? modalFgEl)?.focus({ preventScroll: true });
+        }
       }),
     );
   }

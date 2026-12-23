@@ -60,13 +60,25 @@ describe("fixed window layout budget", () => {
     expect(actionbar).toMatch(/\.actionbar__actions \{[^}]*min-width: 0/);
   });
 
-  it("blurs only past two rows, with a matching scroll spacer and no solid band", () => {
-    const conditions = acclist.match(/:has\(> \.acc_list:not\(\.acc_list--skeleton\) > :nth-child\(11\)\)/g);
-    expect(conditions?.length).toBeGreaterThanOrEqual(2);
+  it("blurs from real scroll state, with a matching spacer and no solid band", () => {
+    // Measured scroll geometry (scrollBlur.ts), not an account-count guess.
+    expect(acclist).toContain(".steam-acclist.acc--more-below::after");
+    expect(acclist).toContain(".steam-acclist.acc--scrollable .acc_list.reorder-pointer-grid");
+    expect(acclist).not.toContain(":nth-child(11)");
     expect(acclist).toContain("padding-bottom: calc(16px + var(--acc-footer-blur))");
     expect(acclist).toContain("height: var(--acc-footer-blur)");
     expect(acclist).not.toMatch(/var\(--xss-bg\) 100%/);
     expect(emptyState).not.toContain("min-height: min(560px");
+  });
+
+  it("card min-height has no floor that breaks the two-row budget", () => {
+    // A 135px floor outgrew the budget on narrow/short windows where the
+    // cqw term shrinks; the dvh cap keeps two rows inside the window.
+    expect(acclist).not.toContain("max(135px");
+    const caps = acclist.match(/min-height: min\(calc\(\(100cqw - 80px\) \/ 5 \* 1\.08\), calc\(\(100dvh - 180px\) \/ 2\)\)/g);
+    expect(caps?.length).toBe(3);
+    const twoRowsAt540 = 16 + Math.min(((900 - 80) / 5) * 1.08, (540 - 180) / 2) * 2 + 12 + 16;
+    expect(twoRowsAt540).toBeLessThanOrEqual(540 - 32 - 7 - 32 - 65);
   });
 
   it("drops toasts below the modal header zone while a modal is open", () => {

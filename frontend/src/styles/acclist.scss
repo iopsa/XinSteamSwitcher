@@ -11,8 +11,9 @@
 // below this box in the layout, so it stays sharp and untouched. Pointer
 // events pass through, so cards stay clickable through the fade.
 //
-// Only while more than two rows exist (11+ accounts): with two rows or
-// fewer everything fits sharp with no scroll, and the empty/skeleton
+// Only while the grid really scrolls and cards remain below the fold
+// (measured in PlatformAccountsBase, see scrollBlur.ts): a grid that fits
+// stays sharp however many accounts it holds, and the empty/skeleton
 // states never sit under a blur or a solid band over the wallpaper. The
 // gradient never reaches solid --xss-bg for the same reason: over a
 // wallpaper it would paint a flat stripe, so the fade is backdrop blur
@@ -23,7 +24,7 @@
   --acc-footer-blur: 112px;
 }
 
-.steam-acclist:has(> .acc_list:not(.acc_list--skeleton) > :nth-child(11))::after {
+.steam-acclist.acc--more-below::after {
   content: "";
   position: absolute;
   left: 0;
@@ -50,8 +51,7 @@
   scroll-padding-bottom: calc(var(--acc-footer-blur) + 16px);
 }
 
-.steam-acclist:has(> .acc_list:not(.acc_list--skeleton) > :nth-child(11))
-  .acc_list.reorder-pointer-grid {
+.steam-acclist.acc--scrollable .acc_list.reorder-pointer-grid {
   padding-bottom: calc(16px + var(--acc-footer-blur));
 }
 
@@ -228,7 +228,7 @@
 
 .placeHolderAcc {
   width: 100%;
-  min-height: max(135px, calc((100cqw - 80px) / 5 * 1.08));
+  min-height: min(calc((100cqw - 80px) / 5 * 1.08), calc((100dvh - 180px) / 2));
   border: 2px dashed var(--accent-border-strong);
   background: var(--code-background);
 }
@@ -239,7 +239,7 @@
 
 .acc_list_item--skeleton {
   width: 100%;
-  min-height: max(135px, calc((100cqw - 80px) / 5 * 1.08));
+  min-height: min(calc((100cqw - 80px) / 5 * 1.08), calc((100dvh - 180px) / 2));
   padding: 0.35rem 0.25rem 0.5rem;
   border: 0.1em solid var(--accent-border-strong);
   background: var(--code-background);
@@ -361,7 +361,7 @@ label.acc {
   width: 100%;
   min-width: 0;
   max-width: none;
-  min-height: max(135px, calc((100cqw - 80px) / 5 * 1.08));
+  min-height: min(calc((100cqw - 80px) / 5 * 1.08), calc((100dvh - 180px) / 2));
   box-sizing: border-box;
   // Stretched by .acc_list_item_inner to the row's height; a percentage here
   // would resolve against a wrapper that has none.

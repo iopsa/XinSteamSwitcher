@@ -136,6 +136,7 @@
     (event.currentTarget as HTMLElement).style.zIndex = "1";
   }
 
+  let pageLoadAttempt = 0;
   let restoreRepairPromptOpen = false;
   let restoreRepairPromptDismissed = false;
 
@@ -280,6 +281,11 @@
       return;
     }
     if (e.key.length !== 1) {
+      return;
+    }
+    // Space activates the focused button/radio and scrolls; it is never a
+    // useful first search character, so type-to-search must not claim it.
+    if (e.key === " ") {
       return;
     }
     const so = get(searchOverlayCtrl);
@@ -490,10 +496,11 @@
           on:introstart={onPageEnter}
           on:outrostart={onPageLeave}
         >
-          {#await loadPageModule($route) then { default: Page }}
+          {#key pageLoadAttempt}
+          {#await loadPageModule($route)}
+            <p class="page-load-status" role="status">{$t("Button_Loading")}</p>
+          {:then { default: Page }}
             {#if $route.page === "settings"}
-              <Page />
-            {:else if $route.page === "preview-css"}
               <Page />
             {:else if $route.page === "platform"}
               <Page name={$route.platformName} />
@@ -508,7 +515,15 @@
             {:else if $route.page === "steam-browser"}
               <Page />
             {/if}
+          {:catch}
+            <div class="page-load-error" role="alert">
+              <p>{$t("Page_LoadFailed")}</p>
+              <button type="button" class="btnicontext" on:click={() => (pageLoadAttempt += 1)}>
+                {$t("Button_Retry")}
+              </button>
+            </div>
           {/await}
+          {/key}
         </main>
       {/key}
       </div>
@@ -599,6 +614,18 @@
     min-height: 0;
   }
 
+  .page-load-status {
+    margin: auto;
+    opacity: 0.75;
+  }
+  .page-load-error {
+    margin: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.75rem;
+    text-align: center;
+  }
   .page-content {
     position: absolute;
     inset: 0;

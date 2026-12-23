@@ -6,7 +6,6 @@
  */
 export type Route =
   | { page: "settings" }
-  | { page: "preview-css" }
   | { page: "platform"; platformName: string }
   | { page: "platform-settings"; platformName: string }
   | { page: "steam-advanced-clearing" }
@@ -20,8 +19,6 @@ export function serializeRoute(r: Route): string {
   switch (r.page) {
     case "settings":
       return "#/settings";
-    case "preview-css":
-      return "#/preview-css";
     case "platform":
       return "#/platform/Steam";
     case "platform-settings":
@@ -45,8 +42,9 @@ const ROUTE_PARSERS: Record<string, RouteParser> = {
   "":                  () => STEAM_ROUTE,
   home:                () => STEAM_ROUTE,
   settings:            () => ({ page: "settings" }),
-  "preview-css":       () => ({ page: "preview-css" }),
-  test:                () => ({ page: "preview-css" }),
+  // The CSS preview page is no longer shipped; old hashes land on Steam.
+  "preview-css":       () => STEAM_ROUTE,
+  test:                () => STEAM_ROUTE,
   "manage-platforms":   () => STEAM_ROUTE,
   platform:             () => STEAM_ROUTE,
   "platform-settings":  () => ({ page: "platform-settings", platformName: "Steam" }),
@@ -81,7 +79,6 @@ export function validateRoute(r: Route): Route {
     case "platform-settings":
       return { page: "platform-settings", platformName: "Steam" };
     case "settings":
-    case "preview-css":
     case "steam-advanced-clearing":
     case "steam-confirmations":
     case "steam-server-picker":

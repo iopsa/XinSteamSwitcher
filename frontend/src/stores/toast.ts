@@ -10,6 +10,15 @@ const defaultToastDurationMs = 5000
  */
 export const MAX_VISIBLE_TOASTS = 3
 
+/**
+ * Queued toasts are bounded too: a burst (a failing background sweep, a
+ * script spamming window.notification) otherwise queued without limit and
+ * then replayed for minutes after the fact. Oldest queued goes first, except
+ * that an incoming error/warning evicts the oldest info/success instead of
+ * an older error.
+ */
+export const MAX_PENDING_TOASTS = 6
+
 export type ToastInput = {
   type: string
   title?: string
@@ -30,6 +39,26 @@ const store = writable<ToastItem[]>([])
 
 let visible: ToastItem[] = []
 let pending: ToastItem[] = []
+
+/**
+ * Startup hold: the backend can emit its startup toast before the Toast
+ * component mounts, and a toast pushed then would also burn its display
+ * timer behind the boot sequence. While held, pushes queue (timers start on
+ * promotion, as with any queued toast); the component releases the hold when
+ * it mounts. Default is released so tests and late pushes behave normally.
+ */
+let heldForStartup = false
+
+export function holdToastsUntilReady(): void {
+  heldForStartup = true
+}
+
+export function markToastsReady(): void {
+  if (!heldForStartup) return
+  heldForStartup = false
+  promotePending()
+  publish()
+}
 
 const timers = new Map<string, ReturnType<typeof setTimeout>>()
 
@@ -152,11 +181,26 @@ export function pushToast(input: ToastInput): string {
     count: 1,
     durationMs,
   }
-  if (visible.length < MAX_VISIBLE_TOASTS) {
+  if (!heldForStartup && visible.length < MAX_VISIBLE_TOASTS) {
     visible = [...visible, item]
     scheduleRemoval(item.id, durationMs)
     publish()
   } else {
+    if (pending.length >= MAX_PENDING_TOASTS) {
+      // Evict the oldest info/success; errors are only evicted by a newer
+      // error/warning when nothing lesser is queued. An info toast arriving
+      // at a queue full of errors is dropped instead.
+      const evictIdx = pending.findIndex(
+        (t) => t.type !== "error" && t.type !== "warning",
+      )
+      if (evictIdx >= 0) {
+        pending = pending.filter((_, i) => i !== evictIdx)
+      } else if (item.type === "error" || item.type === "warning") {
+        pending = pending.slice(1)
+      } else {
+        return item.id
+      }
+    }
     pending = [...pending, item]
   }
   return item.id

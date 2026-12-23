@@ -25,6 +25,10 @@ describe("steamAccountVisualKey", () => {
     // Anything the tile draws has to be in the key: applyAccountPatch bails
     // when it is unchanged, so a missing field silently never repaints.
     ["Steam Guard lock preference", { showSteamGuardLock: true }],
+    ["Steam Guard stored badge", { hasSteamGuard: true }],
+    ["Steam Guard pending badge", { steamGuardPending: true }],
+    ["Steam Guard login-only badge", { steamGuardLoginOnly: true }],
+    ["avatar frame still", { avatarFrameStillUrl: "frame-still.png" }],
     ["CS2 cooldown", { cs2CooldownExpiresAt: "2026-08-14T09:30:00Z" }],
     ["permanent CS2 cooldown", { cs2CooldownPermanent: true }],
     ["CS2 cooldown preference", { showCs2Cooldown: true }],

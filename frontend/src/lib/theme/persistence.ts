@@ -169,8 +169,9 @@ async function persistAccentState(accentKey: string, customColor: string): Promi
 
 async function applyTheme(id: string): Promise<void> {
   const requestId = ++activeThemeRequestId;
-  removeThemeOverlay();
-  removeAccentOverlay();
+  // The old overlay stays until the new CSS is in hand: stripping it first
+  // left the window unthemed (and the accent gone) for the whole load, and
+  // permanently if the chunk failed.
 
   const key = styleLoaderPathForId(id);
   if (!key) {
@@ -190,6 +191,7 @@ async function applyTheme(id: string): Promise<void> {
   }
 
   removeThemeOverlay();
+  removeAccentOverlay();
   const style = document.createElement("style");
   style.id = "xss-theme-overlay";
   style.setAttribute("data-xss-theme-overlay", "");
@@ -217,10 +219,29 @@ export async function initTheme(): Promise<void> {
 }
 
 /**
+ * Theme and accent writes are serialised in click order. Each one reads the
+ * current theme/accent stores, so two rapid slider flips (or an accent pick
+ * landing mid-flip) used to interleave: the second flip read the pre-flip
+ * theme and picked the same target again, and an accent validated against
+ * the old theme was then applied to the new one.
+ */
+let themeOpQueue: Promise<unknown> = Promise.resolve();
+
+function enqueueThemeOp<T>(op: () => Promise<T>): Promise<T> {
+  const run = themeOpQueue.then(op, op);
+  themeOpQueue = run.catch(() => {});
+  return run;
+}
+
+/**
  * Applies the theme locally even when persisting it fails, then rethrows the
  * first save failure so the picker can surface it.
  */
-export async function setUserTheme(id: string): Promise<void> {
+export function setUserTheme(id: string): Promise<void> {
+  return enqueueThemeOp(() => setUserThemeNow(id));
+}
+
+async function setUserThemeNow(id: string): Promise<void> {
   const next = normalizeStoredThemeId(id).id;
   const previous = get(currentThemeId);
   const persist = next === DEFAULT_THEME_ID ? "" : next;
@@ -285,7 +306,11 @@ export function carryAccentAcrossTheme(
   return { accentKey: "", customColor: validCustomColor };
 }
 
-export async function setUserThemeAccentPreset(accentKey: string): Promise<void> {
+export function setUserThemeAccentPreset(accentKey: string): Promise<void> {
+  return enqueueThemeOp(() => setUserThemeAccentPresetNow(accentKey));
+}
+
+async function setUserThemeAccentPresetNow(accentKey: string): Promise<void> {
   const theme = getThemeOptionById(get(currentThemeId));
   const validAccentKey = validateAccentKey(theme, accentKey);
   const customColor = normalizeHexColor(get(currentThemeCustomAccentColor)) ?? "";
@@ -305,7 +330,24 @@ export async function setUserThemeAccentPreset(accentKey: string): Promise<void>
   }
 }
 
-export async function setUserThemeAccentCustom(color: string): Promise<void> {
+let pendingCustomAccent: string | null = null;
+let customAccentQueued = false;
+
+export function setUserThemeAccentCustom(color: string): Promise<void> {
+  // The colour picker fires continuously while dragging; queueing every
+  // intermediate colour would replay the whole drag through the backend.
+  pendingCustomAccent = color;
+  if (customAccentQueued) return themeOpQueue.then(() => {});
+  customAccentQueued = true;
+  return enqueueThemeOp(async () => {
+    customAccentQueued = false;
+    const latest = pendingCustomAccent ?? color;
+    pendingCustomAccent = null;
+    await setUserThemeAccentCustomNow(latest);
+  });
+}
+
+async function setUserThemeAccentCustomNow(color: string): Promise<void> {
   const theme = getThemeOptionById(get(currentThemeId));
   const normalized =
     normalizeHexColor(color) ?? resolveThemeAccent(theme.id).color ?? theme.defaultAccentColor;

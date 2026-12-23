@@ -2,7 +2,7 @@
   import { get } from "svelte/store";
   import { route } from "../stores/nav";
   import { actionBarStatus } from "../stores/fileDrop";
-  import { platformActionBusy, triggerPlatformAction } from "../stores/platformPage";
+  import { platformActionBusy, selectedAccount, triggerPlatformAction } from "../stores/platformPage";
   import { tooltip } from "../lib/actions/tooltip";
   import { collapse, DUR } from "../lib/animation";
   import { t } from "../stores/i18n";
@@ -20,8 +20,8 @@
       prefetchPage({ page: "platform-settings", platformName: cur.platformName });
     } else {
       prefetchPage({ page: "settings" });
-      void import("../components/ThemeSettings.svelte");
-      void import("../components/SystemSettings.svelte");
+      void import("../components/ThemeSettings.svelte").catch(() => {});
+      void import("../components/SystemSettings.svelte").catch(() => {});
     }
   }
 
@@ -47,7 +47,7 @@
   data-busy={$platformActionBusy.busy}
   transition:collapse={{ duration: DUR.fast }}
 >
-<span class="actionbar__status">{$actionBarStatus}</span>
+<span class="actionbar__status" role="status" aria-live="polite">{$actionBarStatus}</span>
   <div class="actionbar__actions">
     {#if isPlatformPage}
       <button class="btnicontext actionbar__add" type="button" aria-label={$t("Button_AddNew")} use:tooltip={$t("Tooltip_AddNew")} disabled={isActionBusy} on:click={() => triggerPlatformAction("addNew")}
@@ -62,7 +62,7 @@
         type="button"
         aria-label={$t("Button_Login")}
         use:tooltip={$t("Tooltip_Login")}
-        disabled={isActionBusy}
+        disabled={isActionBusy || !$selectedAccount.uniqueId}
         on:click={() => triggerPlatformAction("login")}
         >{$t("Button_Login")}<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" aria-hidden="true">
           <path d="M217.9 105.9L340.7 228.7c7.2 7.2 11.3 17 11.3 27.3s-4.1 20.1-11.3 27.3L217.9 406.1c-6.4 6.4-15 9.9-24 9.9c-18.7 0-33.9-15.2-33.9-33.9V160c0-18.7 15.2-33.9 33.9-33.9c9 0 17.6 3.5 24 9.9z"/></svg>

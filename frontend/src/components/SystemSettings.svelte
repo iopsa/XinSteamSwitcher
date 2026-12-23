@@ -68,6 +68,8 @@
 
   let currentVersion = "";
   let userDataPath = "";
+  let settingsLoading = true;
+  let settingsLoadFailed = false;
 
   const userDataMoveLoading = writable(false);
   const offlineLoading = writable(false);
@@ -326,11 +328,25 @@
   }
 
   async function hydrateSettings(): Promise<void> {
+    settingsLoading = true;
     try {
       applySettingsSnapshot(await PlatformService.ReadSettings());
+      settingsLoadFailed = false;
     } catch {
+      settingsLoadFailed = true;
       await initSettingsIndividually();
+    } finally {
+      settingsLoading = false;
     }
+  }
+
+  async function retrySettingsLoad(): Promise<void> {
+    await hydrateSettings();
+    if (showSecurity) void refreshSecurity();
+    if (showBehavior) void refreshSteamShortcut();
+    void PlatformService.GetUserDataLocation()
+      .then((v) => { userDataPath = v || ""; })
+      .catch(() => { userDataPath = ""; });
   }
 
   /* `setUserOfflineMode` only writes the store once the backend call succeeds, so
@@ -550,6 +566,17 @@
     stopCommandPaletteHotkeyCapture();
   });
 </script>
+
+{#if settingsLoading}
+  <p class="settings-note" role="status" aria-busy="true">{$t("Settings_Loading")}</p>
+{:else if settingsLoadFailed}
+  <div class="settings-note settings-load-error" role="alert">
+    <span>{$t("Settings_LoadFailed")}</span>
+    <button type="button" class="btnicontext" on:click={() => void retrySettingsLoad()}>
+      {$t("Button_Retry")}
+    </button>
+  </div>
+{/if}
 
 {#if showBehavior}
 <SettingsGroup title={$t("Settings_Header_GeneralSettings")}>
@@ -827,6 +854,13 @@
 {/if}
 
 <style lang="scss">
+  .settings-load-error {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+
   .hotkey-button {
     position: relative;
     min-width: 7rem;

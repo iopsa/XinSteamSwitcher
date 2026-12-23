@@ -1,6 +1,5 @@
 <script lang="ts">
   import { get } from "svelte/store";
-  import { route } from "../stores/nav";
   import { t } from "../stores/i18n";
   import { appBgInfo, platformBgInfo } from "../stores/backgroundImage";
   import { openFolderPicker } from "../stores/modal";
@@ -57,17 +56,7 @@
 
 <SettingsGroup title={$t("Settings_Header_Theme")}>
   <div class="theme-controls">
-    <ThemePickerControls>
-      <button
-        slot="after-controls"
-        type="button"
-        class="btnicontext"
-        on:click={() => route.set({ page: "preview-css" })}
-      >
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M12 5C6 5 2 9.6 1 12 2 14.4 6 19 12 19 18 19 22 14.4 23 12 22 9.6 18 5 12 5ZM12 8.6A3.4 3.4 0 1 1 12 15.4 3.4 3.4 0 1 1 12 8.6Z"/></svg>
-        {$t("PreviewCss")}
-      </button>
-    </ThemePickerControls>
+    <ThemePickerControls />
   </div>
 
   <div class="settings-grid">

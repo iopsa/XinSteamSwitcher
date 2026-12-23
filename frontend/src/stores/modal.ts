@@ -82,8 +82,32 @@ type ActiveModal =
       controller: SteamGuardModalController;
     });
 
-let resolver: ((value: unknown) => void) | null = null;
+type ModalEntry = {
+  modal: ActiveModal;
+  resolve: (value: unknown) => void;
+  busy: boolean;
+};
+
+/**
+ * A stack, not one slot. Opening a dialog from inside another (a confirm over
+ * the stats report, a prompt over Steam Guard) used to overwrite the single
+ * resolver, leaving the first opener's promise pending forever and its flow
+ * stranded. The new dialog goes on top; dismissing it reveals the one below,
+ * whose promise then settles normally when it closes.
+ */
+const modalStack: ModalEntry[] = [];
 let nextModalId = 0;
+
+function publishTopModal(): void {
+  const top = modalStack[modalStack.length - 1];
+  activeModal.set(top ? top.modal : null);
+  modalBusy.set(top ? top.busy : false);
+}
+
+function openModal(modal: ActiveModal, resolve: (value: unknown) => void): void {
+  modalStack.push({ modal, resolve, busy: false });
+  publishTopModal();
+}
 
 function bumpId(): number {
   nextModalId += 1;
@@ -101,18 +125,18 @@ export const activeModal = writable<ActiveModal | null>(null);
 export const modalBusy = writable(false);
 
 export function setModalBusy(busy: boolean): void {
+  const top = modalStack[modalStack.length - 1];
+  if (top) top.busy = busy;
   modalBusy.set(busy);
 }
 
 export function dismissModal(result?: unknown): void {
-  const r = resolver;
-  resolver = null;
-  // Cleared with the modal that raised it. A body that leaks the flag - an
-  // operation that throws past its reset - would otherwise leave every later
-  // modal refusing Escape.
-  modalBusy.set(false);
-  activeModal.set(null);
-  r?.(result);
+  const entry = modalStack.pop();
+  // The busy flag belongs to the entry that raised it: revealing the modal
+  // below restores its own, and a leaked flag dies with its entry instead of
+  // leaving every later modal refusing Escape.
+  publishTopModal();
+  entry?.resolve(result);
 }
 
 export function openAlert(
@@ -122,8 +146,7 @@ export function openAlert(
   } & ModalBodyOptions,
 ): Promise<void> {
   return new Promise((resolve) => {
-    resolver = () => resolve();
-    activeModal.set({ id: bumpId(), kind: "alert", ...opts });
+    openModal({ id: bumpId(), kind: "alert", ...opts }, () => resolve());
   });
 }
 
@@ -133,15 +156,13 @@ export function openAlertNoButton(
   } & ModalBodyOptions,
 ): Promise<void> {
   return new Promise((resolve) => {
-    resolver = () => resolve();
-    activeModal.set({ id: bumpId(), kind: "alertNoButton", ...opts });
+    openModal({ id: bumpId(), kind: "alertNoButton", ...opts }, () => resolve());
   });
 }
 
 export function openAbout(opts: { title: string }): Promise<void> {
   return new Promise((resolve) => {
-    resolver = () => resolve();
-    activeModal.set({ id: bumpId(), kind: "about", ...opts });
+    openModal({ id: bumpId(), kind: "about", ...opts }, () => resolve());
   });
 }
 
@@ -154,8 +175,7 @@ export function openConfirm(
   } & ModalBodyOptions,
 ): Promise<boolean> {
   return new Promise((resolve) => {
-    resolver = resolve as (value: unknown) => void;
-    activeModal.set({
+    openModal({
       id: bumpId(),
       kind: "confirm",
       title: opts.title,
@@ -165,7 +185,7 @@ export function openConfirm(
       body: opts.body,
       bodyComponent: opts.bodyComponent,
       bodyProps: opts.bodyProps,
-    });
+    }, resolve as (value: unknown) => void);
   });
 }
 
@@ -180,8 +200,7 @@ export function openPrompt(
   } & ModalBodyOptions,
 ): Promise<string | null> {
   return new Promise((resolve) => {
-    resolver = (value) => resolve(typeof value === "string" ? value : null);
-    activeModal.set({
+    openModal({
       id: bumpId(),
       kind: "prompt",
       title: opts.title,
@@ -193,7 +212,7 @@ export function openPrompt(
       initialValue: opts.initialValue,
       positiveLabel: opts.positiveLabel,
       negativeLabel: opts.negativeLabel,
-    });
+    }, (value) => resolve(typeof value === "string" ? value : null));
   });
 }
 
@@ -209,8 +228,7 @@ export function openPromptWithCheckbox(
   } & ModalBodyOptions,
 ): Promise<PromptWithCheckboxResult | null> {
   return new Promise((resolve) => {
-    resolver = resolve as (value: unknown) => void;
-    activeModal.set({
+    openModal({
       id: bumpId(),
       kind: "prompt",
       title: opts.title,
@@ -224,7 +242,7 @@ export function openPromptWithCheckbox(
       checkboxLabel: opts.checkboxLabel,
       checkboxInitial: opts.checkboxInitial ?? false,
       returnCheckboxResult: true,
-    });
+    }, resolve as (value: unknown) => void);
   });
 }
 
@@ -234,14 +252,13 @@ export function openPasswordSetupModal(opts: {
   negativeLabel?: string;
 }): Promise<PasswordSetupResult | null> {
   return new Promise((resolve) => {
-    resolver = resolve as (value: unknown) => void;
-    activeModal.set({
+    openModal({
       id: bumpId(),
       kind: "passwordSetup",
       title: opts.title,
       positiveLabel: opts.positiveLabel,
       negativeLabel: opts.negativeLabel,
-    });
+    }, resolve as (value: unknown) => void);
   });
 }
 
@@ -255,8 +272,7 @@ export function openTagExpiryModal(opts: {
   negativeLabel?: string;
 }): Promise<TagExpiryResult | null> {
   return new Promise((resolve) => {
-    resolver = resolve as (value: unknown) => void;
-    activeModal.set({
+    openModal({
       id: bumpId(),
       kind: "tagExpiry",
       title: opts.title,
@@ -266,7 +282,7 @@ export function openTagExpiryModal(opts: {
       initialTime: opts.initialTime,
       positiveLabel: opts.positiveLabel,
       negativeLabel: opts.negativeLabel,
-    });
+    }, resolve as (value: unknown) => void);
   });
 }
 
@@ -289,8 +305,7 @@ export function openFolderPicker(
   } & ModalBodyOptions,
 ): Promise<string | null> {
   return new Promise((resolve) => {
-    resolver = resolve as (value: unknown) => void;
-    activeModal.set({
+    openModal({
       id: bumpId(),
       kind: "folder",
       title: opts.title,
@@ -304,7 +319,7 @@ export function openFolderPicker(
       soughtFilename: opts.soughtFilename,
       suggestedFolder: opts.suggestedFolder,
       showPortableButton: opts.showPortableButton,
-    });
+    }, resolve as (value: unknown) => void);
   });
 }
 
@@ -318,8 +333,7 @@ export type OpenSteamGuardModalOptions = {
 
 export function openSteamGuardModal(opts: OpenSteamGuardModalOptions): Promise<void> {
   return new Promise((resolve) => {
-    resolver = () => resolve();
-    activeModal.set({
+    openModal({
       id: bumpId(),
       kind: "steamGuard",
       title: opts.title ?? "Steam Guard",
@@ -327,7 +341,7 @@ export function openSteamGuardModal(opts: OpenSteamGuardModalOptions): Promise<v
       entry: opts.entry ?? "account",
       knownAccounts: opts.knownAccounts ?? [],
       controller: opts.controller,
-    });
+    }, () => resolve());
   });
 }
 
@@ -361,14 +375,16 @@ export function openSteamGuardQrLogin(
 }
 
 /**
- * Settles and closes the Steam Guard modal when it is the one open. There is one
- * slot and one resolver here, so a dialog opened from inside the live modal
- * replaces it and overwrites the resolver, leaving the opener's promise pending
- * for good. Flows that open their own dialogs close it deliberately first.
+ * Settles and closes the Steam Guard modal wherever it sits in the stack: a
+ * flow that is about to open its own dialogs closes it deliberately first,
+ * even if another dialog is currently on top of it.
  */
 export function dismissSteamGuardModal(): void {
-  if (get(activeModal)?.kind !== "steamGuard") return;
-  dismissModal();
+  const idx = modalStack.findIndex((entry) => entry.modal.kind === "steamGuard");
+  if (idx < 0) return;
+  const [entry] = modalStack.splice(idx, 1);
+  publishTopModal();
+  entry.resolve(undefined);
 }
 
 export function cancelActiveModal(): void {

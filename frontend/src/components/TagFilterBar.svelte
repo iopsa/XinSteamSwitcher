@@ -12,6 +12,7 @@
   type="button"
   class="tag-filter-bar"
   class:tag-filter-bar--disabled={disabled}
+  aria-haspopup="menu"
   on:click={disabled ? undefined : onClick}
   disabled={disabled}
   transition:collapse={{ duration: DUR.normal }}

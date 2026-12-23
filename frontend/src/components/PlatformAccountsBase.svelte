@@ -57,6 +57,7 @@
   import { platformListSort, type PlatformSortKind } from "../stores/platformListSort";
   import { actionBarStatus, fileDropInterceptor, accountProfileImageDropActive } from "../stores/fileDrop";
   import { sanitizeHtml } from "../lib/sanitizeHtml";
+  import { scrollBlurState } from "../lib/scrollBlur";
   import type { GameStatMetricDTO, PlatformAccountAdapter } from "./PlatformAccountAdapter";
   import {
     commandRows,
@@ -132,9 +133,39 @@
   const tagExpiry: { timer: ReturnType<typeof setTimeout> | undefined } = { timer: undefined };
   let tagExpiryPruneRunning = false;
   let acclistEl: HTMLDivElement | undefined;
+  let gridScrollable = false;
+  let gridMoreBelow = false;
+  // Plain holder, not reactive state: the reactive block that schedules a
+  // measurement reads/writes this handle through a function, and Svelte 5
+  // would track that as a dependency and re-run the block forever.
+  const gridScroll: { frame: number | null } = { frame: null };
+  let gridResizeObserver: ResizeObserver | undefined;
+
+  function updateGridScrollState(): void {
+    gridScroll.frame = null;
+    const grid = acclistEl?.querySelector<HTMLElement>(".acc_list.reorder-pointer-grid");
+    if (!grid) {
+      gridScrollable = false;
+      gridMoreBelow = false;
+      return;
+    }
+    const paddingBottom = Number.parseFloat(getComputedStyle(grid).paddingBottom) || 16;
+    const state = scrollBlurState({
+      scrollTop: grid.scrollTop,
+      clientHeight: grid.clientHeight,
+      scrollHeight: grid.scrollHeight,
+      // Base grid padding is 16px; anything past it is the blur spacer.
+      extraPaddingBottom: paddingBottom - 16,
+    });
+    gridScrollable = state.scrollable;
+    gridMoreBelow = state.moreBelow;
+  }
+
+  function scheduleGridScrollState(): void {
+    if (gridScroll.frame !== null) return;
+    gridScroll.frame = requestAnimationFrame(updateGridScrollState);
+  }
   let overlayQuery = "";
-  let overlayQueryDebounceTimer: ReturnType<typeof setTimeout> | null = null;
-  let debouncedOverlayQuery = "";
   let avatarEpoch: Record<string, number> = currentPlatformAvatarEpochs(name);
   let rowVersions: Record<string, number> = {};
   let tagDefs: TagDefRow[] = [];
@@ -159,12 +190,6 @@
   $: appBarTitle.set(name || "XinSteamSwitcher");
   $: isActionBusy = isActionBusyValue;
 
-  $: {
-    const q = overlayQuery;
-    if (overlayQueryDebounceTimer) clearTimeout(overlayQueryDebounceTimer);
-    overlayQueryDebounceTimer = setTimeout(() => { debouncedOverlayQuery = q; }, 150);
-  }
-
   // Only write when the route is not already here. This used to set a brand-new
   // route object on every pass; the store flows back down through App as our
   // `name` prop, so under Svelte 5 that fed itself and spun the whole page's
@@ -178,9 +203,11 @@
   }
 
   $: commandMode = isCommandQuery(overlayQuery);
+  // Synchronous on purpose: debouncing the rows meant Enter inside the
+  // debounce window picked the previous query's account and swapped to it.
   $: searchPrimary = commandMode
     ? commandRows(overlayQuery, buildPlatformCommands(), get(t)("Search_Section_Command"))
-    : buildAccountRows(debouncedOverlayQuery, avatarEpoch);
+    : buildAccountRows(overlayQuery, avatarEpoch);
 
   $: selectedAccountStore.set({
     platformKey: name,
@@ -202,6 +229,13 @@
 
   $: reorderDisabled = tagFilterMode.kind !== "all";
 
+  $: {
+    void displayIds;
+    void accountsLoading;
+    void tagDefs;
+    scheduleGridScrollState();
+  }
+
   $: knownAccountCount = $platformAccountCounts[name];
   $: hasActiveTags = hasActiveAccountTags(accounts, adapter);
   $: {
@@ -222,7 +256,9 @@
       : 3;
 
   $: {
-    if (selectedId && displayIds.length > 0 && !displayIds.includes(selectedId)) {
+    // No length guard: an empty filter result is exactly when the hidden
+    // selection must go, or Login still swaps to an invisible account.
+    if (selectedId && !displayIds.includes(selectedId)) {
       selectedId = "";
       touchStatus();
     }
@@ -751,8 +787,10 @@
     } catch (e) {
       if (!accountLoadGuard.isCurrent(loadRequest)) return;
       accountsLoading = false;
+      // Surface the failure even when cached rows stay on screen: silently
+      // showing stale accounts reads as "this is current".
+      loadError = formatWailsError(e) || String(e);
       if (!cached || cached.accounts.length === 0) {
-        loadError = formatWailsError(e) || String(e);
         accounts = []; accountIds = []; selectedId = "";
         gameStatsByAccount = {};
         actionBarStatus.set("");
@@ -868,6 +906,9 @@
     }
     if (row.key.startsWith("a:")) {
       const id = row.key.slice(2);
+      // The pick is explicit, so lift a tag filter that hides it instead of
+      // letting the selection-clearing rule above eat it before the swap.
+      if (!displayIds.includes(id)) tagFilterMode = { kind: "all" };
       selectedId = id;
       touchStatus();
       await swapToLogin();
@@ -965,14 +1006,21 @@
     }
 
     fileDropInterceptor.set((paths: string[]) => fileDropIntercept(paths, createFileDropCtx()));
+
+    if (acclistEl && typeof ResizeObserver !== "undefined") {
+      gridResizeObserver = new ResizeObserver(scheduleGridScrollState);
+      gridResizeObserver.observe(acclistEl);
+    }
+    scheduleGridScrollState();
   });
 
   onDestroy(() => {
+    gridResizeObserver?.disconnect();
+    if (gridScroll.frame !== null) cancelAnimationFrame(gridScroll.frame);
     accountLoadGuard.invalidate();
     for (const t of refreshTimers) clearTimeout(t);
     refreshTimers = [];
     clearTagExpiryTimer();
-    if (overlayQueryDebounceTimer) clearTimeout(overlayQueryDebounceTimer);
     selectedAccountStore.set({ platformKey: "", uniqueId: "", displayName: "", accountLogin: "" });
     platformLiveSessionId.set({ platformKey: "", uniqueId: "" });
     platformAction.set(null);
@@ -1009,22 +1057,41 @@
       />
       <div class="platformTable">
       {#if loadError}
-        <p class="platform-accounts-hint">{loadError}</p>
+        <div class="platform-accounts-error" role="alert">
+          <span>{loadError}</span>
+          <button
+            type="button"
+            class="btnicontext"
+            disabled={accountsLoading}
+            aria-busy={accountsLoading}
+            on:click={() => void loadAccounts()}
+          >{accountsLoading ? $t("Button_Loading") : $t("Button_Retry")}</button>
+        </div>
       {/if}
       <!-- svelte-ignore a11y-click-events-have-key-events -->
       <!-- svelte-ignore a11y-no-static-element-interactions -->
       <div
         class="steam-acclist"
+        class:acc--scrollable={gridScrollable}
+        class:acc--more-below={gridMoreBelow}
         bind:this={acclistEl}
         on:click={onAccountsAreaClick}
+        on:scroll|capture={scheduleGridScrollState}
         on:dragleave={onAccListDragLeave}
         use:ctxMenuAction={{ items: backgroundMenu, paginate: false }}
       >
         {#if hasActiveTags}
           <TagFilterBar label={tagFilterBarLabel} onClick={onTagFilterBarClick} disabled={tagDefs.length === 0} />
         {/if}
-        {#if accountsLoading && displayIds.length === 0 && skeletonCount > 0}
-          <AccountListSkeleton count={skeletonCount} />
+        {#if accountsLoading && displayIds.length === 0}
+          <AccountListSkeleton count={Math.max(1, skeletonCount)} />
+        {:else if !accountsLoading && accounts.length > 0 && displayIds.length === 0}
+          <div class="platform-accounts-empty-filter" role="status">
+            <p>{$t("Tags_Filter_Empty")}</p>
+            <button type="button" class="btnicontext" on:click={() => (tagFilterMode = { kind: "all" })}>
+              {$t("Tags_Filter_Clear")}
+            </button>
+          </div>
         {:else if !accountsLoading && accounts.length === 0 && !loadError}
           <EmptyAccountsState
             disabled={isActionBusy}

@@ -43,6 +43,10 @@ describe("SearchOverlay keyboard resolution", () => {
     expect(resolveSearchOverlayKey("Enter", 3, 0, 0)).toEqual({ type: "noop" });
   });
 
+  it("does not pick on the Enter that confirms an IME composition", () => {
+    expect(resolveSearchOverlayKey("Enter", 3, 0, 3, true)).toEqual({ type: "noop" });
+  });
+
   it("closes on Escape and on Backspace from an empty query", () => {
     expect(resolveSearchOverlayKey("Escape", 3, 1, 3)).toEqual({ type: "close" });
     expect(resolveSearchOverlayKey("Backspace", 0, 1, 3)).toEqual({ type: "close" });
