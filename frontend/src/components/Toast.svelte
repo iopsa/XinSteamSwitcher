@@ -91,7 +91,7 @@
           easing: EASE.default,
         }}
         out:fly={{
-          x: motionEnabled() ? 28 : 0,
+          y: motionEnabled() ? -14 : 0,
           duration: motionEnabled() ? DUR.normal : 0,
           opacity: 0,
           easing: EASE.default,
