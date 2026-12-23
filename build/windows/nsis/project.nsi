@@ -73,8 +73,8 @@ ManifestDPIAware true
 ;--------------------------------
 ;Interface Configuration
 
-  !define MUI_ICON "img\icon.ico"
-  !define MUI_UNICON "img\icon.ico"
+  !define MUI_ICON "..\icon.ico"
+  !define MUI_UNICON "..\icon.ico"
   !define MUI_HEADERIMAGE
   !define MUI_HEADERIMAGE_BITMAP "img\HeaderImage.bmp"
   !define MUI_HEADERIMAGE_UNBITMAP "img\HeaderImage.bmp"

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="other/img/Banner.png" alt="XinSteamSwitcher (XSS)" width="720">
+  <img src="docs/assets/banner.png" alt="XinSteamSwitcher (XSS)" width="720">
 </p>
 
 <h1 align="center">XinSteamSwitcher (XSS)</h1>
