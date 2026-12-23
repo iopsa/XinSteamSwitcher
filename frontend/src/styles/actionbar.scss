@@ -3,12 +3,16 @@
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: 0.5em;
   align-self: center;
   width: fit-content;
   max-width: calc(100% - 2rem);
-  height: 3.5em;
-  min-height: 3.5em;
+  /* Adaptive pill: the whole bar scales with viewport width (on top of the
+     automatic interface zoom), so it stays proportional from 480p to 4K.
+     Everything inside is sized in em off this font-size. */
+  font-size: clamp(14px, 0.95vw, 22px);
+  height: 3.6em;
+  min-height: 3.6em;
   margin: 0.5em auto 14px;
   padding: 0.35em 0.6em;
   overflow: visible;
@@ -19,15 +23,26 @@
   color: var(--whiteSecondary);
 
   button {
-    height: 36px;
+    height: 2.5em;
+    font-size: inherit;
     /* The status text is the flexible element here; buttons keep their content
        width so a wider font (any Linux default) cannot wrap a label inside a
        fixed height. */
     flex-shrink: 0;
+
+    svg {
+      height: 1.15em;
+      width: auto;
+      margin-right: 0.15em;
+    }
   }
 
   button:not(.btnicontext) {
-    padding: 4.5px;
+    padding: 0.25em;
+
+    svg {
+      margin-right: 0;
+    }
   }
 }
 
@@ -40,7 +55,7 @@
   max-width: 22rem;
   min-width: 0;
   text-align: left;
-  font-size: 0.88rem;
+  font-size: 0.88em;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
