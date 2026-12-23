@@ -52,7 +52,6 @@
   export let listRole: "list" | "group" | undefined = "list";
   export let itemRole: "listitem" | "button" = "listitem";
   export let itemAriaLabel: ((id: string) => string) | undefined = undefined;
-  export let itemActivatesOnSpace = false;
   export let activeItem: string | undefined = undefined;
   export let selectOnArrow = false;
 
@@ -69,6 +68,7 @@
   let dragOverIndex: number | null = null;
 
   let pendingDrag: {
+    pointerId: number;
     fromIndex: number;
     id: string;
     startX: number;
@@ -290,6 +290,8 @@
 
   function onWindowPointerMove(e: PointerEvent): void {
     if (!pendingDrag && dragIndex === null) return;
+    // A second finger/pen must not steer (or end) the first pointer's drag.
+    if (pendingDrag && e.pointerId !== pendingDrag.pointerId) return;
 
     if (pendingDrag && dragIndex === null) {
       pendingDrag.lastX = e.clientX;
@@ -318,7 +320,8 @@
     }
   }
 
-  function onWindowPointerUp(_e: PointerEvent): void {
+  function onWindowPointerUp(e: PointerEvent): void {
+    if (pendingDrag && e.pointerId !== pendingDrag.pointerId) return;
     if (pendingDrag && dragIndex === null) {
       pendingDrag = null;
       return;
@@ -326,7 +329,8 @@
     endPointerDrag(true);
   }
 
-  function onWindowPointerCancel(_e: PointerEvent): void {
+  function onWindowPointerCancel(e: PointerEvent): void {
+    if (pendingDrag && e.pointerId !== pendingDrag.pointerId) return;
     endPointerDrag(false);
   }
 
@@ -352,11 +356,15 @@
       return;
     }
     if (e.button !== 0) return;
+    // One drag at a time: a second pointerdown used to overwrite the pending
+    // drag, orphaning the first pointer's long-press/move handling.
+    if (pendingDrag || dragIndex !== null) return;
     const from = itemsSnap.indexOf(id);
     if (from < 0) return;
     const el = e.currentTarget as HTMLElement;
     const r = el.getBoundingClientRect();
     pendingDrag = {
+      pointerId: e.pointerId,
       fromIndex: from,
       id,
       startX: e.clientX,
@@ -475,7 +483,13 @@
     if (moveCellFocus(e, id)) {
       return;
     }
-    if (e.key !== "Enter" && !(itemActivatesOnSpace && (e.key === " " || e.code === "Space"))) {
+    // Space is the other activation key for a focused cell; leaving it
+    // unhandled scrolled the grid instead. Repeat is not a new activation.
+    if (e.key !== "Enter" && e.key !== " " && e.code !== "Space") {
+      return;
+    }
+    if (e.repeat) {
+      e.preventDefault();
       return;
     }
     e.preventDefault();

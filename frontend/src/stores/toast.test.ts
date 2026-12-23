@@ -103,6 +103,28 @@ describe("toast stack limit", () => {
     expect(visibleMessages()).toEqual([]);
   });
 
+  it("treats toast types case-insensitively for merge and eviction", () => {
+    const id = pushToast({ type: "Error", message: "boom", duration: 60_000 });
+    expect(pushToast({ type: "error", message: "boom", duration: 60_000 })).toBe(id);
+    expect(get(toastStore)[0]?.count).toBe(2);
+    dismissToastById(id);
+    dismissToastById(id);
+
+    for (let i = 1; i <= MAX_VISIBLE_TOASTS; i++) {
+      pushToast({ type: "info", message: `v${i}`, duration: 60_000 });
+    }
+    pushToast({ type: "Warning", message: "keep-me", duration: 60_000 });
+    for (let i = 1; i <= MAX_PENDING_TOASTS + 3; i++) {
+      pushToast({ type: "info", message: `q${i}`, duration: 60_000 });
+    }
+    const seen: string[] = [];
+    for (let guard = 0; guard < 50 && get(toastStore).length > 0; guard++) {
+      seen.push(...visibleMessages());
+      dismissToastById(get(toastStore)[0].id);
+    }
+    expect(seen).toContain("keep-me");
+  });
+
   it("merged visible toasts decrement before they leave", () => {
     const id = pushToast({ type: "info", message: "twice", duration: 60_000 });
     pushToast({ type: "info", message: "twice", duration: 60_000 });

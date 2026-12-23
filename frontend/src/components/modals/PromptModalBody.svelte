@@ -68,6 +68,7 @@
     {html}
     {component}
     {componentProps}
+    {modalId}
   />
   <div class="modal-input-row">
     {#if inputType === "password"}

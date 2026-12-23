@@ -4,6 +4,7 @@ import { get } from "svelte/store";
 // useToggleSetting.ts pulls in toasts and i18n — mock them all
 vi.mock("./formatWailsError", () => ({
   formatWailsError: vi.fn(() => "error"),
+  formatToastWithError: vi.fn((prefix: string) => `${prefix}: error`),
 }));
 
 vi.mock("../stores/toast", () => ({
@@ -20,6 +21,7 @@ vi.mock("../stores/i18n", () => ({
 }));
 
 import { createToggle } from "./useToggleSetting";
+import { pushToast } from "../stores/toast";
 
 describe("createToggle", () => {
   it("keeps the new value once the save succeeds", async () => {
@@ -120,5 +122,61 @@ describe("createToggle", () => {
     expect(get(controller.hydrated)).toBe(true);
     await controller.toggle();
     expect(setter).toHaveBeenCalledWith(false);
+  });
+});
+
+describe("createToggle side-effect rollback", () => {
+  it("rolls back and re-reads backend truth when the side effect fails", async () => {
+    // Setter saved the flag (getter now reports true) but registration failed.
+    let backend = false;
+    const controller = createToggle(
+      async () => backend,
+      async (v) => { backend = v; throw new Error("register failed"); },
+      "label",
+      { verifyOnError: true },
+    );
+    await controller.init();
+    await controller.toggle();
+    // Adopted the backend truth rather than claiming the rolled-back state.
+    expect(get(controller.value)).toBe(true);
+    expect(vi.mocked(pushToast)).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "error" }),
+    );
+  });
+
+  it("stays rolled back when the backend also rolled back", async () => {
+    const controller = createToggle(
+      async () => false,
+      async () => { throw new Error("register failed"); },
+      "label",
+      { verifyOnError: true },
+    );
+    await controller.init();
+    await controller.toggle();
+    expect(get(controller.value)).toBe(false);
+  });
+
+  it("a stale init read does not overwrite a hydrate that landed first", async () => {
+    let release = (_v: boolean): void => {};
+    const slow = new Promise<boolean>((resolve) => { release = resolve; });
+    const controller = createToggle(() => slow, async () => {}, "label");
+    const init = controller.init();
+    controller.hydrate(true);
+    release(false);
+    await init;
+    expect(get(controller.value)).toBe(true);
+  });
+
+  it("a snapshot hydrate mid-toggle does not overwrite the rollback", async () => {
+    let reject = (_e: Error): void => {};
+    const pending = new Promise<void>((_resolve, rej) => { reject = rej; });
+    const controller = createToggle(async () => false, () => pending, "label");
+    await controller.init();
+    const toggling = controller.toggle();
+    expect(get(controller.value)).toBe(true);
+    controller.hydrate(true);
+    reject(new Error("nope"));
+    await toggling;
+    expect(get(controller.value)).toBe(false);
   });
 });

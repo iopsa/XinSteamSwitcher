@@ -128,6 +128,9 @@
     () => PlatformService.GetStartTrayWithWindows(),
     (v) => PlatformService.SetStartTrayWithWindows(v),
     get(t)("Settings_Tray_StartWindows"),
+    // Writes/removes the autostart entry, not just the flag: a failed write
+    // rolls the box back and re-reads the backend truth.
+    { verifyOnError: true },
   );
 
   const alwaysRunAsAdmin = createToggle(
@@ -225,23 +228,14 @@
     () => PlatformService.GetProtocolEnabled(),
     (v) => PlatformService.SetProtocolEnabled(v),
     get(t)("Settings_Protocol"),
+    {
+      // Registering/unregistering the handler can fail after the setting is
+      // saved: roll the toggle back, show the error, and re-read the backend
+      // so the box never claims ON for a handler that is not registered.
+      verifyOnError: true,
+      successMessage: (next) => get(t)(next ? "Toast_ProtocolEnabled" : "Toast_ProtocolDisabled"),
+    },
   );
-  protocol.toggle = async () => {
-    if (!get(protocol.hydrated) || get(protocol.loading)) return;
-    const prev = get(protocol.value);
-    const next = !prev;
-    protocol.loading.set(true);
-    protocol.value.set(next);
-    try {
-      await PlatformService.SetProtocolEnabled(next);
-      pushToast({ type: "success", message: next ? $t("Toast_ProtocolEnabled") : $t("Toast_ProtocolDisabled"), duration: 6000 });
-    } catch (e) {
-      protocol.value.set(prev);
-      pushToast({ type: "error", message: formatToastWithError($t("Toast_SaveFailed"), e), duration: 8000 });
-    } finally {
-      protocol.loading.set(false);
-    }
-  };
 
   const controllerSupport = createToggle(
     () => loadControllerSupportEnabled(),
@@ -567,9 +561,9 @@
   });
 </script>
 
-{#if settingsLoading}
+{#if showBehavior && settingsLoading}
   <p class="settings-note" role="status" aria-busy="true">{$t("Settings_Loading")}</p>
-{:else if settingsLoadFailed}
+{:else if showBehavior && settingsLoadFailed}
   <div class="settings-note settings-load-error" role="alert">
     <span>{$t("Settings_LoadFailed")}</span>
     <button type="button" class="btnicontext" on:click={() => void retrySettingsLoad()}>

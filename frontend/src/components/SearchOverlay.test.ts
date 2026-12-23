@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   resolveSearchOverlayActiveDescendant,
   resolveSearchOverlayKey,
+  resolveSearchSelectionIndex,
   searchOverlayOptionId,
 } from "./SearchOverlay.svelte";
 
@@ -59,5 +60,19 @@ describe("SearchOverlay keyboard resolution", () => {
     expect(resolveSearchOverlayActiveDescendant(-1, 3)).toBeUndefined();
     expect(resolveSearchOverlayActiveDescendant(3, 3)).toBeUndefined();
     expect(resolveSearchOverlayActiveDescendant(0, 0)).toBeUndefined();
+  });
+});
+
+describe("resolveSearchSelectionIndex", () => {
+  const rows = (...keys: string[]) => keys.map((key) => ({ key }));
+
+  it("follows the selected row when rows reorder under it", () => {
+    expect(resolveSearchSelectionIndex(rows("b", "a", "c"), "a", 0)).toBe(1);
+  });
+
+  it("keeps the clamped slot when the selected row vanishes", () => {
+    expect(resolveSearchSelectionIndex(rows("a", "c"), "b", 1)).toBe(1);
+    expect(resolveSearchSelectionIndex(rows("a"), "b", 5)).toBe(0);
+    expect(resolveSearchSelectionIndex([], "b", 2)).toBe(0);
   });
 });

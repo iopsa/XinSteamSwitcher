@@ -13,6 +13,7 @@
   export let html: string | undefined = undefined;
   export let component: Component<any> | undefined = undefined;
   export let componentProps: Record<string, unknown> | undefined = undefined;
+  export let modalId = 0;
   export let initialPath = "";
   export let dirsOnly = true;
   export let soughtFilename = "";
@@ -97,6 +98,7 @@
     {html}
     {component}
     {componentProps}
+    {modalId}
   />
   <div class="modal-input-row">
     <input

@@ -140,9 +140,12 @@
   // would track that as a dependency and re-run the block forever.
   const gridScroll: { frame: number | null } = { frame: null };
   let gridResizeObserver: ResizeObserver | undefined;
+  let gridMutationObserver: MutationObserver | undefined;
+  let observedGridEl: HTMLElement | undefined;
 
   function updateGridScrollState(): void {
     gridScroll.frame = null;
+    observeGridScrollSources();
     const grid = acclistEl?.querySelector<HTMLElement>(".acc_list.reorder-pointer-grid");
     if (!grid) {
       gridScrollable = false;
@@ -164,6 +167,26 @@
   function scheduleGridScrollState(): void {
     if (gridScroll.frame !== null) return;
     gridScroll.frame = requestAnimationFrame(updateGridScrollState);
+  }
+
+  /* Card content changes height without the list or outer box resizing
+     (note/tag/stats rows landing, avatar frames, interface scale): the blur
+     state went stale until the next scroll. Watch the grid's own size and
+     its subtree; the measurement is rAF-coalesced and only writes classes
+     on the outer element, which the mutation observer does not watch. */
+  function observeGridScrollSources(): void {
+    const grid = acclistEl?.querySelector<HTMLElement>(".acc_list.reorder-pointer-grid");
+    if (!grid || grid === observedGridEl) return;
+    observedGridEl = grid;
+    if (typeof ResizeObserver !== "undefined") {
+      gridResizeObserver ??= new ResizeObserver(scheduleGridScrollState);
+      gridResizeObserver.observe(grid);
+    }
+    if (typeof MutationObserver !== "undefined") {
+      gridMutationObserver?.disconnect();
+      gridMutationObserver = new MutationObserver(scheduleGridScrollState);
+      gridMutationObserver.observe(grid, { childList: true, subtree: true, characterData: true });
+    }
   }
   let overlayQuery = "";
   let avatarEpoch: Record<string, number> = currentPlatformAvatarEpochs(name);
@@ -1016,6 +1039,7 @@
 
   onDestroy(() => {
     gridResizeObserver?.disconnect();
+    gridMutationObserver?.disconnect();
     if (gridScroll.frame !== null) cancelAnimationFrame(gridScroll.frame);
     accountLoadGuard.invalidate();
     for (const t of refreshTimers) clearTimeout(t);

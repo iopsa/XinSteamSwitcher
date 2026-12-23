@@ -140,8 +140,13 @@ describe("modalFrame pointer sessions", () => {
     );
 
     windowTarget.dispatchEvent(pointerEvent("pointermove", { pointerId: 7, clientX: 130, clientY: 130 }));
+    // A second pointer neither steers nor ends the first pointer's drag.
+    windowTarget.dispatchEvent(pointerEvent("pointermove", { pointerId: 9, clientX: 300, clientY: 300 }));
+    windowTarget.dispatchEvent(pointerEvent("pointerup", { pointerId: 9, clientX: 300, clientY: 300 }));
+    windowTarget.dispatchEvent(pointerEvent("pointermove", { pointerId: 7, clientX: 140, clientY: 140 }));
 
-    expect(updates.at(-1)).toMatchObject({ left: 130, top: 170 });
+    expect(updates.at(-1)).toMatchObject({ left: 140, top: 180 });
+    windowTarget.dispatchEvent(pointerEvent("pointerup", { pointerId: 7, clientX: 140, clientY: 140 }));
   });
 
   it("resizes vertically from window-level pointer movement", () => {

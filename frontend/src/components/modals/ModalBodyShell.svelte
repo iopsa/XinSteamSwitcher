@@ -5,11 +5,13 @@
   export let html: string | undefined = undefined;
   export let component: Component<any> | undefined = undefined;
   export let componentProps: Record<string, unknown> | undefined = undefined;
+  /** Owning modal, handed to the body so it can dismiss itself by identity. */
+  export let modalId = 0;
 </script>
 
 {#if component}
   <div class="modal-html modal-text">
-    <svelte:component this={component} {...componentProps ?? {}} />
+    <svelte:component this={component} {...componentProps ?? {}} {modalId} />
   </div>
 {:else if html}
   <div class="modal-html modal-text">{@html sanitizeHtml(html, "inline")}</div>

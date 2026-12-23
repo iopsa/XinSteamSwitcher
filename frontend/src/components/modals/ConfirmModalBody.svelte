@@ -6,6 +6,7 @@
   export let html: string | undefined = undefined;
   export let component: Component<any> | undefined = undefined;
   export let componentProps: Record<string, unknown> | undefined = undefined;
+  export let modalId = 0;
   export let positiveLabel = "";
   export let negativeLabel: string | undefined = undefined;
   export let style: string = "";
@@ -26,6 +27,7 @@
     {html}
     {component}
     {componentProps}
+    {modalId}
   />
   <div class="modal-inline-actions settingsCol inputAndButton">
     <span class="modal-actions-spacer"></span>

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { activeModal, dismissModal, cancelActiveModal } from "../stores/modal";
+  import { activeModal, modalStackStore, dismissModal, cancelActiveModal } from "../stores/modal";
+  import { withLoadTimeout } from "../lib/loadTimeout";
   import { t } from "../stores/i18n";
   import ModalShell from "./modals/ModalShell.svelte";
   import AlertModalBody from "./modals/AlertModalBody.svelte";
@@ -24,12 +25,11 @@
     steamGuardBodyFailed = false;
     // A chunk that neither resolves nor rejects must not leave "Loading…"
     // on screen forever either: time it out into the same retry state.
-    const attempt = Promise.race([
+    const attempt = withLoadTimeout(
       import("./modals/SteamGuardModalBody.svelte"),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error("Steam Guard chunk timed out")), 15_000),
-      ),
-    ]);
+      15_000,
+      "Steam Guard chunk timed out",
+    );
     void attempt.then(
       (mod) => {
         SteamGuardModalBody = mod.default;
@@ -41,11 +41,11 @@
     );
   }
 
-  $: if (m?.kind === "steamGuard" && !steamGuardBodyRequested && !steamGuardBodyFailed && !SteamGuardModalBody) {
+  $: if ($modalStackStore.some((entry) => entry.kind === "steamGuard") && !steamGuardBodyRequested && !steamGuardBodyFailed && !SteamGuardModalBody) {
     loadSteamGuardBody();
   }
 
-  // What the open modal renders from. Only ever assigned a real modal, so the
+  // What the shell renders from. Only ever assigned a real modal, so the
   // markup below can dereference it freely.
   //
   // `m` alone is not safe to read inside the block: when a modal body changes
@@ -55,18 +55,20 @@
   // updating, not just this one. The page then looks frozen rather than broken.
   let shown: NonNullable<typeof m> | null = null;
   $: if (m) shown = m;
+  // Every stacked body stays mounted, covered ones hidden: unmounting the
+  // dialog underneath destroyed its state (typed prompt, folder path, Steam
+  // Guard screen), so revealing it restarted it from its initial props.
+  let shownStack: typeof $modalStackStore = [];
+  $: if ($modalStackStore.length > 0) shownStack = $modalStackStore;
 
-  $: modalTitle = (() => {
-    if (!shown) return "";
-    return shown.title;
-  })();
+  $: modalTitle = shown?.title ?? "";
 
-  function onResolveAlert(): void {
-    dismissModal();
+  function onResolveAlert(ownerId: number): void {
+    dismissModal(undefined, ownerId);
   }
 
-  function onResolve(e: CustomEvent<unknown>): void {
-    dismissModal(e.detail);
+  function onResolve(ownerId: number, e: CustomEvent<unknown>): void {
+    dismissModal(e.detail, ownerId);
   }
 </script>
 
@@ -77,79 +79,86 @@
     modalId={shown.id}
     on:cancel={cancelActiveModal}
   >
-    {#key shown.id}
-      {#if shown.kind === "about"}
+    {#each shownStack as entry (entry.id)}
+      {@const isTop = entry.id === shown.id}
+      <div class="modal-stack-body" hidden={!isTop} aria-hidden={!isTop} inert={!isTop}>
+
+      {#if entry.kind === "about"}
         <HelpAboutModalBody />
-      {:else if shown.kind === "alert" || shown.kind === "alertNoButton"}
+      {:else if entry.kind === "alert" || entry.kind === "alertNoButton"}
         <AlertModalBody
-          dismissLabel={shown.kind === "alert" ? (shown.dismissLabel ?? $t("Ok")) : undefined}
-          html={shown.body}
-          component={shown.bodyComponent}
-          componentProps={shown.bodyProps}
-          on:resolve={onResolveAlert}
+          dismissLabel={entry.kind === "alert" ? (entry.dismissLabel ?? $t("Ok")) : undefined}
+          html={entry.body}
+          component={entry.bodyComponent}
+          componentProps={entry.bodyProps}
+          modalId={entry.id}
+          on:resolve={() => onResolveAlert(entry.id)}
         />
-      {:else if shown.kind === "confirm"}
+      {:else if entry.kind === "confirm"}
         <ConfirmModalBody
-          html={shown.body}
-          component={shown.bodyComponent}
-          componentProps={shown.bodyProps}
-          positiveLabel={shown.positiveLabel ?? (shown.style === "yesno" ? $t("Yes") : $t("Ok"))}
-          negativeLabel={shown.negativeLabel ?? $t("No")}
-          style={shown.style}
-          on:resolve={onResolve}
+          html={entry.body}
+          component={entry.bodyComponent}
+          componentProps={entry.bodyProps}
+          modalId={entry.id}
+          positiveLabel={entry.positiveLabel ?? (entry.style === "yesno" ? $t("Yes") : $t("Ok"))}
+          negativeLabel={entry.negativeLabel ?? $t("No")}
+          style={entry.style}
+          on:resolve={(e) => onResolve(entry.id, e)}
         />
-      {:else if shown.kind === "prompt"}
+      {:else if entry.kind === "prompt"}
         <PromptModalBody
-          html={shown.body}
-          component={shown.bodyComponent}
-          componentProps={shown.bodyProps}
-          initialValue={shown.initialValue ?? ""}
-          positiveLabel={shown.positiveLabel ?? $t("Ok")}
-          multiline={shown.multiline ?? false}
-          inputType={shown.inputType}
-          checkboxLabel={shown.checkboxLabel}
-          checkboxInitial={shown.checkboxInitial ?? false}
-          returnCheckboxResult={shown.returnCheckboxResult ?? false}
-          modalId={shown.id}
-          on:resolve={onResolve}
+          html={entry.body}
+          component={entry.bodyComponent}
+          componentProps={entry.bodyProps}
+          modalId={entry.id}
+          initialValue={entry.initialValue ?? ""}
+          positiveLabel={entry.positiveLabel ?? $t("Ok")}
+          multiline={entry.multiline ?? false}
+          inputType={entry.inputType}
+          checkboxLabel={entry.checkboxLabel}
+          checkboxInitial={entry.checkboxInitial ?? false}
+          returnCheckboxResult={entry.returnCheckboxResult ?? false}
+          on:resolve={(e) => onResolve(entry.id, e)}
         />
-      {:else if shown.kind === "passwordSetup"}
+      {:else if entry.kind === "passwordSetup"}
         <PasswordSetupModalBody
-          positiveLabel={shown.positiveLabel ?? $t("Security_SetAppPassword")}
-          negativeLabel={shown.negativeLabel ?? $t("Button_Cancel")}
-          on:resolve={onResolve}
+          positiveLabel={entry.positiveLabel ?? $t("Security_SetAppPassword")}
+          negativeLabel={entry.negativeLabel ?? $t("Button_Cancel")}
+          on:resolve={(e) => onResolve(entry.id, e)}
         />
-      {:else if shown.kind === "tagExpiry"}
+      {:else if entry.kind === "tagExpiry"}
         <TagExpiryModalBody
-          tagName={shown.tagName}
-          initialScope={shown.initialScope ?? "account"}
-          initialDate={shown.initialDate ?? ""}
-          initialTime={shown.initialTime ?? ""}
-          positiveLabel={shown.positiveLabel ?? $t("Ok")}
-          negativeLabel={shown.negativeLabel ?? $t("Button_Cancel")}
-          on:resolve={onResolve}
+          tagName={entry.tagName}
+          initialScope={entry.initialScope ?? "account"}
+          initialDate={entry.initialDate ?? ""}
+          initialTime={entry.initialTime ?? ""}
+          positiveLabel={entry.positiveLabel ?? $t("Ok")}
+          negativeLabel={entry.negativeLabel ?? $t("Button_Cancel")}
+          on:resolve={(e) => onResolve(entry.id, e)}
         />
-      {:else if shown.kind === "folder"}
+      {:else if entry.kind === "folder"}
         <FolderPickerModalBody
-          html={shown.body}
-          component={shown.bodyComponent}
-          componentProps={shown.bodyProps}
-          initialPath={shown.initialPath ?? ""}
-          dirsOnly={shown.dirsOnly ?? true}
-          soughtFilename={shown.soughtFilename ?? ""}
-          suggestedFolder={shown.suggestedFolder ?? ""}
-          positiveLabel={shown.positiveLabel ?? (!(shown.dirsOnly ?? true) ? $t("Modal_Button_Select") : $t("Modal_SetUserdata_ChooseFolder"))}
-          showPortableButton={shown.showPortableButton ?? false}
-          on:resolve={onResolve}
+          html={entry.body}
+          component={entry.bodyComponent}
+          componentProps={entry.bodyProps}
+          modalId={entry.id}
+          initialPath={entry.initialPath ?? ""}
+          dirsOnly={entry.dirsOnly ?? true}
+          soughtFilename={entry.soughtFilename ?? ""}
+          suggestedFolder={entry.suggestedFolder ?? ""}
+          positiveLabel={entry.positiveLabel ?? (!(entry.dirsOnly ?? true) ? $t("Modal_Button_Select") : $t("Modal_SetUserdata_ChooseFolder"))}
+          showPortableButton={entry.showPortableButton ?? false}
+          on:resolve={(e) => onResolve(entry.id, e)}
         />
-      {:else if shown.kind === "steamGuard"}
+      {:else if entry.kind === "steamGuard"}
         {#if SteamGuardModalBody}
           <svelte:component
             this={SteamGuardModalBody}
-            account={shown.account}
-            entry={shown.entry}
-            knownAccounts={shown.knownAccounts}
-            controller={shown.controller}
+            account={entry.account}
+            entry={entry.entry}
+            knownAccounts={entry.knownAccounts}
+            controller={entry.controller}
+            modalId={entry.id}
           />
         {:else if steamGuardBodyFailed}
           <div class="modal-lazy-error" role="alert">
@@ -162,11 +171,15 @@
           <p class="modal-lazy-loading" role="status">{$t("SteamGuard_Loading")}</p>
         {/if}
       {/if}
-    {/key}
+      </div>
+    {/each}
   </ModalShell>
 {/if}
 
 <style lang="scss">
+  .modal-stack-body[hidden] {
+    display: none;
+  }
   // Only visible for the frame or two the Steam Guard chunk takes to arrive.
   .modal-lazy-loading {
     margin: 0;

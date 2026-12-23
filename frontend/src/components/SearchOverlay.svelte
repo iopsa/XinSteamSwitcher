@@ -54,6 +54,26 @@
     return `searchOverlay_option_${index}`;
   }
 
+  /**
+   * Where the selection lands after the rows change under it. The selected
+   * row is tracked by key, not slot: rows refresh/reorder without a query
+   * change (accounts loading, a category toggled), and keeping the index
+   * would let Enter pick whichever row slid into that slot. A vanished key
+   * keeps the clamped slot so the highlight does not jump to the top.
+   */
+  export function resolveSearchSelectionIndex(
+    rows: readonly { key: string }[],
+    selectedKey: string | null,
+    fallbackIndex: number,
+  ): number {
+    if (rows.length === 0) return 0;
+    if (selectedKey !== null) {
+      const idx = rows.findIndex((row) => row.key === selectedKey);
+      if (idx >= 0) return idx;
+    }
+    return Math.min(Math.max(fallbackIndex, 0), rows.length - 1);
+  }
+
   export function resolveSearchOverlayActiveDescendant(
     selectedIndex: number,
     resultCount: number,
@@ -88,6 +108,7 @@
   let inputEl: HTMLInputElement | null = null;
   let dialogEl: HTMLDivElement | null = null;
   let selectedIndex = 0;
+  let selectedKey: string | null = null;
   let appliedNonce = -1;
   let focusTimeout: ReturnType<typeof setTimeout> | null = null;
   let openerEl: HTMLElement | null = null;
@@ -103,6 +124,14 @@
   $: flatCategory = categoryRows;
   $: combined = [...flatPrimary, ...flatCategory];
   $: hasResults = combined.length > 0;
+  // Rows changed identity/order under an unchanged query: follow the
+  // selected row to its new slot instead of highlighting its replacement.
+  $: {
+    const resolved = resolveSearchSelectionIndex(combined, selectedKey, selectedIndex);
+    if (resolved !== selectedIndex) selectedIndex = resolved;
+    const key = combined[selectedIndex]?.key ?? null;
+    if (key !== selectedKey) selectedKey = key;
+  }
   $: selectedRow = combined[selectedIndex] ?? null;
   $: activeDescendantId = resolveSearchOverlayActiveDescendant(selectedIndex, combined.length);
   $: selectedSectionLabel =
@@ -119,7 +148,16 @@
           .join(", ");
 
   function restoreOpenerFocus(): void {
-    if (!openerEl || typeof openerEl.focus !== "function") {
+    // The opener may have been hidden or unmounted while the overlay was up
+    // (a settings panel switched away): focusing it would leave Space/Enter
+    // activating a control nobody can see.
+    if (
+      !openerEl ||
+      typeof openerEl.focus !== "function" ||
+      !openerEl.isConnected ||
+      openerEl.closest("[hidden], [aria-hidden='true']") ||
+      openerEl.getClientRects().length === 0
+    ) {
       openerEl = null;
       return;
     }
@@ -139,6 +177,7 @@
     query = initialQuery;
     lastQueryForSelection = initialQuery;
     selectedIndex = 0;
+    selectedKey = null;
     if (focusTimeout !== null) {
       clearTimeout(focusTimeout);
       focusTimeout = null;
@@ -157,6 +196,7 @@
   $: if (open && query !== lastQueryForSelection) {
     if (lastQueryForSelection !== null) {
       selectedIndex = 0;
+      selectedKey = null;
     }
     lastQueryForSelection = query;
   }
@@ -308,7 +348,7 @@
               class:searchOverlay_selected={combinedIndexFor(i, "p") === selectedIndex}
               on:mousedown|preventDefault
               on:click={() => pickRow(row)}
-              on:mouseenter={() => (selectedIndex = combinedIndexFor(i, "p"))}
+              on:mouseenter={() => { selectedIndex = combinedIndexFor(i, "p"); selectedKey = row.key; }}
             >
               <span class="searchOverlay_resultTitleWithIcon">
                 {#if row.accountIconUrl}
@@ -337,7 +377,7 @@
                   class:searchOverlay_selected={combinedIndexFor(i, "c") === selectedIndex}
                   on:mousedown|preventDefault
                   on:click={() => pickRow(row)}
-                  on:mouseenter={() => (selectedIndex = combinedIndexFor(i, "c"))}
+                  on:mouseenter={() => { selectedIndex = combinedIndexFor(i, "c"); selectedKey = row.key; }}
                 >
                   <span class="searchOverlay_resultTitleWithIcon">
                     {#if row.accountIconUrl}

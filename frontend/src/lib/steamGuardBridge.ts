@@ -20,7 +20,7 @@ import type {
 import { PENDING_ACCOUNT_ID_PREFIX } from "./steamGuardModal";
 import { configureSteamBrowser } from "./steam/steamBrowserOpen";
 import * as SteamBrowserService from "../../bindings/XinSteamSwitcher/internal/steambrowser/service.js";
-import { dismissSteamGuardModal, openAlert, openAlertNoButton, openFolderPicker, openPrompt, openPromptWithCheckbox, openSteamGuardModal } from "../stores/modal";
+import { dismissSteamGuardModal, openAlert, openAlertNoButton, openConfirm, openFolderPicker, openPrompt, openPromptWithCheckbox, openSteamGuardModal } from "../stores/modal";
 import SteamGuardRestoreModalBody from "../components/modals/SteamGuardRestoreModalBody.svelte";
 import { get } from "svelte/store";
 import { t } from "../stores/i18n";
@@ -1073,6 +1073,7 @@ async function runRestoreMerge(): Promise<void> {
 	let backupAppPassword = "";
 	let currentAppPassword = "";
 	let staged = false;
+	let retryAfterPartial = false;
 	try {
 		if (chosen.info.hasOuterLayer) {
 			backupAppPassword = await openPrompt({
@@ -1178,15 +1179,26 @@ async function runRestoreMerge(): Promise<void> {
 			extra.keyfilePath, extra.backupKey, selected,
 		);
 		staged = false;
-		await openAlert({
-			title: tr("SteamGuard_RestoreMerge_DoneTitle"),
-			body: `${(result.failed ?? 0) > 0
-				? tr("SteamGuard_RestoreMerge_PartialBody", {
+		if ((result.failed ?? 0) > 0) {
+			// Partial merge: some accounts landed, some did not, and the stage is
+			// consumed. Offer a fresh run (re-stage, re-pick) or stop here —
+			// a plain OK left the failed accounts with no way back in.
+			retryAfterPartial = await openConfirm({
+				title: tr("SteamGuard_RestoreMerge_DoneTitle"),
+				body: tr("SteamGuard_RestoreMerge_PartialBody", {
 					added: result.added, replaced: result.replaced, failed: result.failed ?? 0,
-				})
-				: tr("SteamGuard_RestoreMerge_DoneBody", { added: result.added, replaced: result.replaced })}` +
-				`<br><code>${escapeHtml(result.safetyBackupPath)}</code>`,
-		});
+				}) + `<br><code>${escapeHtml(result.safetyBackupPath)}</code>`,
+				style: "okcancel",
+				positiveLabel: tr("Button_Retry"),
+				negativeLabel: tr("Button_Cancel"),
+			});
+		} else {
+			await openAlert({
+				title: tr("SteamGuard_RestoreMerge_DoneTitle"),
+				body: tr("SteamGuard_RestoreMerge_DoneBody", { added: result.added, replaced: result.replaced }) +
+					`<br><code>${escapeHtml(result.safetyBackupPath)}</code>`,
+			});
+		}
 	} finally {
 		if (staged) {
 			void SteamGuardService.CancelRestoreMerge().catch((error: unknown) => {
@@ -1198,6 +1210,9 @@ async function runRestoreMerge(): Promise<void> {
 		backupAppPassword = "";
 		currentAppPassword = "";
 	}
+	// After the finally: passwords are wiped and the old stage discarded, so
+	// the retry is a clean run the user re-authenticates for.
+	if (retryAfterPartial) await runRestoreMerge();
 }
 
 // Returns false when the user cancels the app-password prompt, so callers

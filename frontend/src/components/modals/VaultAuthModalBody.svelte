@@ -8,6 +8,7 @@
 
   /** What the vault will accept, so unusable fields are not offered. */
   export let usesPassword = true;
+  export let modalId = 0;
   export let usesKeyfile = false;
   export let usesSecurityKey = false;
   export let intro = "";
@@ -74,7 +75,7 @@
 
   function finish(result: VaultAuth | null): void {
     onDone(result);
-    dismissModal();
+    dismissModal(undefined, modalId || undefined);
   }
 
   function submit(): void {
