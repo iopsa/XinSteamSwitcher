@@ -23,7 +23,3 @@ func RegistryDelete(encoded string) error {
 func RegistryDeleteIsNotExist(err error) bool {
 	return false
 }
-
-func ParseHexString(s string) ([]byte, error) {
-	return nil, ErrUnsupported
-}

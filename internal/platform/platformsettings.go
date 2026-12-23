@@ -49,17 +49,17 @@ func settingsDirUnderExe() (string, error) {
 }
 
 type PlatformSettings struct {
-	RunAsAdmin                bool                `json:"RunAsAdmin"`
-	TrayAccNumber             int                 `json:"TrayAccNumber"`
-	ClosingMethod             string              `json:"ClosingMethod"`
-	ClosingMethodForced       bool                `json:"ClosingMethodForced,omitempty"`
-	AutoStart                 bool                `json:"AutoStart"`
-	ShowShortNotes            bool                `json:"ShowShortNotes"`
-	ShowLastUsed              bool                `json:"ShowLastUsed"`
-	AccountNotes              map[string]string   `json:"AccountNotes"`
-	LaunchArguments           string              `json:"LaunchArguments,omitempty"`
-	ProfileImageExpiryDays    int                 `json:"ProfileImageExpiryDays,omitempty"`
-	PullAccountImagesOnSwitch bool                `json:"PullAccountImagesOnSwitch,omitempty"`
+	RunAsAdmin                bool              `json:"RunAsAdmin"`
+	TrayAccNumber             int               `json:"TrayAccNumber"`
+	ClosingMethod             string            `json:"ClosingMethod"`
+	ClosingMethodForced       bool              `json:"ClosingMethodForced,omitempty"`
+	AutoStart                 bool              `json:"AutoStart"`
+	ShowShortNotes            bool              `json:"ShowShortNotes"`
+	ShowLastUsed              bool              `json:"ShowLastUsed"`
+	AccountNotes              map[string]string `json:"AccountNotes"`
+	LaunchArguments           string            `json:"LaunchArguments,omitempty"`
+	ProfileImageExpiryDays    int               `json:"ProfileImageExpiryDays,omitempty"`
+	PullAccountImagesOnSwitch bool              `json:"PullAccountImagesOnSwitch,omitempty"`
 }
 
 func DefaultPlatformSettings() PlatformSettings {
@@ -115,11 +115,6 @@ func DescriptorClosingPolicy(platformKey string) (defaultMethod string, force bo
 		return string(winutil.ClosingCombined), false
 	}
 	return normalizeClosingMethodForOS(d.Extras.ClosingMethod), d.Extras.ForceClosingMethod
-}
-
-func defaultClosingMethodForPlatform(platformKey string) string {
-	m, _ := DescriptorClosingPolicy(platformKey)
-	return m
 }
 
 func sanitizePlatformSettingsFilePrefix(platformKey string) string {

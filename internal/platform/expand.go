@@ -123,17 +123,3 @@ const (
 	RegexSentinelEmail   = "EMAIL_REGEX"
 	RegexSentinelWinPath = "WIN_FILEPATH_REGEX"
 )
-
-func ExpandRegex(nameOrPattern string) (*regexp.Regexp, error) {
-	nameOrPattern = strings.TrimSpace(nameOrPattern)
-	switch nameOrPattern {
-	case RegexSentinelEmail:
-		return emailRegex, nil
-	case RegexSentinelWinPath:
-		return winFilepathRegex, nil
-	case "":
-		return nil, nil
-	default:
-		return regexp.Compile(nameOrPattern)
-	}
-}

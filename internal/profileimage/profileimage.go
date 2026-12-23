@@ -197,13 +197,6 @@ func CachedFilePath(platformKey, accountID string) (string, bool) {
 	return "", false
 }
 
-// CacheLocalFile copies src into the profile image cache for automated pipelines (saved-account cache, etc.).
-// If the user locked a manual avatar for this account, returns nil without reading src or changing disk — avoids
-// a queued goroutine overwriting a user-chosen image (Rockstar/EA and similar).
-func CacheLocalFile(platformKey, accountID, src string) error {
-	return writeLocalProfileCache(platformKey, accountID, src, false)
-}
-
 // CacheLocalFileForUser copies src into the cache for user-initiated picks; overwrites any existing cached avatar and manual lock handling is done by the caller (marker write after success).
 func CacheLocalFileForUser(platformKey, accountID, src string) error {
 	return writeLocalProfileCache(platformKey, accountID, src, true)
@@ -281,15 +274,6 @@ func DeleteCached(platformKey, accountID string) error {
 	}
 	_ = ClearManualProfileMarker(platformKey, accountID)
 	return nil
-}
-
-// DeletePlatformCached removes all cached profile images for a platform.
-func DeletePlatformCached(platformKey string) error {
-	dir, err := ProfileDir(platformKey)
-	if err != nil {
-		return err
-	}
-	return os.RemoveAll(dir)
 }
 
 // FindCached returns the public URL and true if a cached image exists for this account (any known ext).

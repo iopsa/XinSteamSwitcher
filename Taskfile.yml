@@ -62,5 +62,5 @@ tasks:
   test:
     summary: Runs all Go and frontend tests
     cmds:
-      - go test -race -count=1 ./internal/... ./cmd/...
+      - go test -race -count=1 ./internal/... .
       - cd frontend && pnpm run test && cd ..

@@ -6,7 +6,6 @@ require (
 	github.com/Jleagle/steam-go v0.0.0-20260923192236-76605a554b75
 	github.com/Microsoft/go-winio v0.6.4
 	github.com/antchfx/htmlquery v1.3.7
-	github.com/danieljoos/wincred v1.2.3
 	github.com/go-ctap/ctaphid v0.7.0
 	github.com/go-ctap/winhello v0.1.0
 	github.com/go-ole/go-ole v1.3.0
@@ -39,7 +38,6 @@ require (
 	github.com/golang/groupcache v0.0.0-20241129210726-2c02b8208cf8 // indirect
 	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
-	github.com/stretchr/objx v0.8.0 // indirect
 	github.com/stretchr/testify v1.12.1 // indirect
 	github.com/tidwall/match v1.2.0 // indirect
 	github.com/tidwall/pretty v1.2.2 // indirect

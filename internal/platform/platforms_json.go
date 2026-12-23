@@ -21,13 +21,6 @@ var (
 	}
 )
 
-func invalidatePlatformsJSONCache() {
-	platformsJSONCache.mu.Lock()
-	platformsJSONCache.loaded = false
-	platformsJSONCache.data = nil
-	platformsJSONCache.mu.Unlock()
-}
-
 // LoadPlatformsJSON returns the effective platforms configuration: the base
 // Platforms.json after optional merge with {UserDataDir}/Platforms.custom.json.
 // A Steam entry in the custom file replaces the base Steam entry. Custom file

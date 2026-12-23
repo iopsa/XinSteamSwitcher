@@ -173,7 +173,3 @@ func mountPoints() map[string]bool {
 	}
 	return out
 }
-
-func driveRootKind(root string) string {
-	return kindForMount(mountPoints(), root)
-}

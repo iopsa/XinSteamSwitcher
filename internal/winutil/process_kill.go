@@ -31,13 +31,6 @@ const (
 	gracefulQuitSettle = 200 * time.Millisecond
 )
 
-// KillByName terminates processes by image name (e.g. "steam.exe") or stops Windows services
-// when the name is prefixed with SERVICE:.
-// beforeElectronSynth, when non-nil, runs before Electron Alt+F4 (e.g. launch platform + wait for foreground).
-func KillByName(names []string, method ClosingMethod, beforeElectronSynth func() error) error {
-	return KillByNameWithOpts(names, method, KillOpts{BeforeElectronSynth: beforeElectronSynth})
-}
-
 // KillByNameWithOpts is KillByName with a platform-supplied native quit command.
 func KillByNameWithOpts(names []string, method ClosingMethod, opts KillOpts) error {
 	if len(names) == 0 {

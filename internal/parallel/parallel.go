@@ -46,18 +46,3 @@ func ForEachIndex(n int, fn func(i int)) {
 	}
 	wg.Wait()
 }
-
-// ForEachIndexWhen fans out only when concurrent is set, and otherwise runs the
-// plain loop.
-//
-// The fan-out costs goroutines and an atomic per item: a win when each item
-// does file or crypto work, a loss when it does a couple of map lookups.
-func ForEachIndexWhen(concurrent bool, n int, fn func(i int)) {
-	if !concurrent {
-		for i := range n {
-			fn(i)
-		}
-		return
-	}
-	ForEachIndex(n, fn)
-}

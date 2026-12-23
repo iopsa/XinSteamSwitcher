@@ -297,11 +297,6 @@ func RegistryDeleteIsNotExist(err error) bool {
 	return errors.Is(err, registry.ErrNotExist)
 }
 
-// ParseHexString decodes "(hex) aa bb" or "aabbcc" binary strings from reg.json.
-func ParseHexString(s string) ([]byte, error) {
-	return parseHexString(s)
-}
-
 func parseHexString(s string) ([]byte, error) {
 	s = strings.TrimSpace(s)
 	if strings.HasPrefix(strings.ToLower(s), "(hex)") {
@@ -390,4 +385,70 @@ func parseRegistryPath(encoded string) (registry.Key, string, string, uint32, er
 		return 0, "", "", pathTyp, fmt.Errorf("%w: unknown hive %s", errRegParse, hive)
 	}
 	return k, sub, valueName, pathTyp, nil
+}
+
+// readRegistryDataAnyType reads the raw value bytes for any registry value type.
+func readRegistryDataAnyType(key registry.Key, name string) ([]byte, error) {
+	buf := make([]byte, 64)
+	for {
+		n, _, err := key.GetValue(name, buf)
+		if err == nil {
+			return append([]byte(nil), buf[:n]...), nil
+		}
+		if errors.Is(err, registry.ErrShortBuffer) || err == registry.ErrShortBuffer {
+			if n <= len(buf) {
+				return nil, err
+			}
+			buf = make([]byte, n)
+			continue
+		}
+		return nil, err
+	}
+}
+
+func readRegistryValueAt(key registry.Key, name string) (val any, typ uint32, err error) {
+	_, typ, err = key.GetValue(name, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	switch typ {
+	case registry.SZ, registry.EXPAND_SZ:
+		s, _, err := key.GetStringValue(name)
+		return s, typ, err
+	case registry.DWORD, registry.QWORD:
+		n, _, err := key.GetIntegerValue(name)
+		if err != nil {
+			return nil, typ, err
+		}
+		if typ == registry.DWORD {
+			return uint32(n), typ, nil
+		}
+		return n, typ, nil
+	case registry.MULTI_SZ:
+		ss, _, err := key.GetStringsValue(name)
+		if err != nil {
+			raw, err2 := readRegistryDataAnyType(key, name)
+			if err2 != nil {
+				return nil, typ, err2
+			}
+			return raw, typ, nil
+		}
+		if len(ss) == 0 {
+			return "", typ, nil
+		}
+		return strings.Join(ss, "\x00") + "\x00", typ, nil
+	default:
+		b, _, err := key.GetBinaryValue(name)
+		if err == nil {
+			return b, typ, nil
+		}
+		if !errors.Is(err, registry.ErrUnexpectedType) {
+			return nil, typ, err
+		}
+		raw, err2 := readRegistryDataAnyType(key, name)
+		if err2 != nil {
+			return nil, typ, err2
+		}
+		return raw, typ, nil
+	}
 }
