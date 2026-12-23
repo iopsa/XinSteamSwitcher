@@ -38,9 +38,6 @@
     $: backDisabled = !!$activeModal
     $: backPromptHidden = backDisabled || !!$contextMenu || $searchOverlayCtrl.open || escapeOwnedPopupOpen
     $: titleLabel = (() => {
-        if ($route.page === "preview-css") {
-            return $t("Title_Settings_TestCss")
-        }
         if ($route.page === "settings") {
             return $t("Title_Settings")
         }

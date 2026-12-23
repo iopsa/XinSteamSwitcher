@@ -8,7 +8,7 @@ describe("Steam-only routing", () => {
     expect(serializeRoute(STEAM_ROUTE)).toBe("#/platform/Steam");
   });
 
-  it.each(["#/home", "#/manage-platforms", "#/platform/Epic%20Games", "#/platform/Discord"])(
+  it.each(["#/home", "#/manage-platforms", "#/platform/Epic%20Games", "#/platform/Discord", "#/preview-css", "#/test"])(
     "redirects legacy hash %s to Steam",
     (hash) => {
       expect(parseHash(hash)).toEqual(STEAM_ROUTE);

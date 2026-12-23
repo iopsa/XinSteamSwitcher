@@ -39,8 +39,16 @@ function focusInitialElement(node: HTMLElement, options: FocusTrapOptions): void
   });
 }
 
+/**
+ * Live traps, innermost last. Only the top one answers keys: an app-lock
+ * overlay over a modal (or a stacked dialog) must not fight the trap below
+ * it for Tab and Escape.
+ */
+const trapStack: object[] = [];
+
 export function modalFocus(node: HTMLElement, initialOptions: FocusTrapOptions = {}) {
   let options = initialOptions;
+  const trapToken = {};
   const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
   if (!node.hasAttribute("tabindex")) {
@@ -49,9 +57,11 @@ export function modalFocus(node: HTMLElement, initialOptions: FocusTrapOptions =
 
   function handleKeydown(event: KeyboardEvent): void {
     if (options.enabled === false) return;
+    if (trapStack[trapStack.length - 1] !== trapToken) return;
 
     if (event.key === "Escape") {
       event.preventDefault();
+      event.stopPropagation();
       options.onEscape?.();
       return;
     }
@@ -69,9 +79,9 @@ export function modalFocus(node: HTMLElement, initialOptions: FocusTrapOptions =
     const last = focusable[focusable.length - 1];
     const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
-    if (!active || !node.contains(active)) {
+    if (!active || !node.contains(active) || active === node) {
       event.preventDefault();
-      first.focus({ preventScroll: true });
+      (event.shiftKey ? last : first).focus({ preventScroll: true });
       return;
     }
 
@@ -87,9 +97,16 @@ export function modalFocus(node: HTMLElement, initialOptions: FocusTrapOptions =
     }
   }
 
-  node.addEventListener("keydown", handleKeydown);
+  // On the document, not the node: focus can legitimately sit outside the
+  // dialog for a moment (a toast's close button, the browser chrome handing
+  // focus back to <body>), and Tab/Escape from there used to escape the trap
+  // entirely. Bubble phase, so capture-phase owners inside the dialog - an
+  // open dropdown, a context menu - still get to claim Escape first by
+  // stopping propagation.
+  document.addEventListener("keydown", handleKeydown);
 
   if (options.enabled !== false) {
+    trapStack.push(trapToken);
     focusInitialElement(node, options);
   }
 
@@ -98,11 +115,17 @@ export function modalFocus(node: HTMLElement, initialOptions: FocusTrapOptions =
       const wasEnabled = options.enabled !== false;
       options = nextOptions;
       if (!wasEnabled && options.enabled !== false) {
+        trapStack.push(trapToken);
         focusInitialElement(node, options);
+      } else if (wasEnabled && options.enabled === false) {
+        const idx = trapStack.indexOf(trapToken);
+        if (idx >= 0) trapStack.splice(idx, 1);
       }
     },
     destroy() {
-      node.removeEventListener("keydown", handleKeydown);
+      document.removeEventListener("keydown", handleKeydown);
+      const idx = trapStack.indexOf(trapToken);
+      if (idx >= 0) trapStack.splice(idx, 1);
       restoreFocus(previousFocus);
     },
   };

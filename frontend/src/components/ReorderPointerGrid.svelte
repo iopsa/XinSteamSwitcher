@@ -1,3 +1,26 @@
+<script lang="ts" context="module">
+  /**
+   * Edge autoscroll velocity for a drag pointer at `pos` inside a scroll
+   * viewport spanning [start, end]: 0 away from the edges, ramping to
+   * `maxSpeed` at (and past) the edge itself.
+   */
+  export function edgeScrollDelta(
+    pos: number,
+    start: number,
+    end: number,
+    edge = 48,
+    maxSpeed = 14,
+  ): number {
+    if (pos < start + edge) {
+      return -Math.ceil(maxSpeed * Math.min(1, (start + edge - pos) / edge));
+    }
+    if (pos > end - edge) {
+      return Math.ceil(maxSpeed * Math.min(1, (pos - (end - edge)) / edge));
+    }
+    return 0;
+  }
+</script>
+
 <script lang="ts">
   import { createEventDispatcher, onDestroy, onMount } from "svelte";
   import { flip } from "svelte/animate";
@@ -56,7 +79,50 @@
     height: number;
     /** Live cell element — clone before dragIndex updates, or the node is destroyed by previewSlots. */
     cellEl: HTMLElement;
+    pointerType: string;
+    lastX: number;
+    lastY: number;
   } | null = null;
+
+  // Touch drags arm on long-press: a plain swipe on a card must scroll the
+  // grid (touch-action: pan-y below), not pick the card up.
+  let longPressTimer: ReturnType<typeof setTimeout> | null = null;
+  let autoScrollFrame: number | null = null;
+  let lastDragPointer = { x: 0, y: 0 };
+
+  function clearLongPress(): void {
+    if (longPressTimer !== null) {
+      clearTimeout(longPressTimer);
+      longPressTimer = null;
+    }
+  }
+
+  function stopAutoScroll(): void {
+    if (autoScrollFrame !== null) {
+      cancelAnimationFrame(autoScrollFrame);
+      autoScrollFrame = null;
+    }
+  }
+
+  function autoScrollStep(): void {
+    autoScrollFrame = null;
+    if (dragIndex === null || !listEl) return;
+    const rect = listEl.getBoundingClientRect();
+    const dy = edgeScrollDelta(lastDragPointer.y, rect.top, rect.bottom);
+    const dx = edgeScrollDelta(lastDragPointer.x, rect.left, rect.right);
+    if (dx !== 0 || dy !== 0) {
+      listEl.scrollBy(dx, dy);
+      // The tiles moved under a stationary pointer: re-hit-test so the gap
+      // follows the scroll instead of waiting for the next pointermove.
+      hitTestDragOver(lastDragPointer.x, lastDragPointer.y);
+    }
+    autoScrollFrame = requestAnimationFrame(autoScrollStep);
+  }
+
+  function startAutoScroll(): void {
+    stopAutoScroll();
+    autoScrollFrame = requestAnimationFrame(autoScrollStep);
+  }
 
   /** Deep clone of the dragged cell for the floating ghost (pixel-accurate to the real tile). */
   let dragVisualClone: HTMLElement | null = null;
@@ -191,9 +257,13 @@
     ghostY = e.clientY - pd.grabOffsetY;
     document.body.style.userSelect = "none";
     document.body.dataset.dragging = "true";
+    lastDragPointer = { x: e.clientX, y: e.clientY };
+    startAutoScroll();
   }
 
   function endPointerDrag(commit: boolean): void {
+    clearLongPress();
+    stopAutoScroll();
     if (pendingDrag && dragIndex === null) {
       pendingDrag = null;
       return;
@@ -222,9 +292,17 @@
     if (!pendingDrag && dragIndex === null) return;
 
     if (pendingDrag && dragIndex === null) {
+      pendingDrag.lastX = e.clientX;
+      pendingDrag.lastY = e.clientY;
       const dx = e.clientX - pendingDrag.startX;
       const dy = e.clientY - pendingDrag.startY;
       if (dx * dx + dy * dy < dragThresholdPx * dragThresholdPx) return;
+      if (pendingDrag.pointerType === "touch") {
+        // Moved before the long-press armed: this is a scroll, not a drag.
+        clearLongPress();
+        pendingDrag = null;
+        return;
+      }
       beginPointerDrag(e, pendingDrag);
       // The gap it just opened is not in the document until Svelte flushes, so
       // hit-testing now reads the pre-drag layout. beginPointerDrag has already
@@ -233,6 +311,7 @@
     }
 
     if (dragIndex !== null && pendingDrag) {
+      lastDragPointer = { x: e.clientX, y: e.clientY };
       ghostX = e.clientX - pendingDrag.grabOffsetX;
       ghostY = e.clientY - pendingDrag.grabOffsetY;
       hitTestDragOver(e.clientX, e.clientY);
@@ -255,6 +334,8 @@
     if (e.key !== "Escape") return;
     if (dragIndex === null && !pendingDrag) return;
     e.preventDefault();
+    clearLongPress();
+    stopAutoScroll();
     suppressEntryForDrop();
     dragIndex = null;
     dragOverIndex = null;
@@ -285,7 +366,23 @@
       width: r.width,
       height: r.height,
       cellEl: e.currentTarget as HTMLElement,
+      pointerType: e.pointerType,
+      lastX: e.clientX,
+      lastY: e.clientY,
     };
+    if (e.pointerType === "touch") {
+      clearLongPress();
+      const pd = pendingDrag;
+      longPressTimer = setTimeout(() => {
+        longPressTimer = null;
+        if (pendingDrag !== pd || dragIndex !== null) return;
+        navigator.vibrate?.(10);
+        beginPointerDrag(
+          { clientX: pd.lastX, clientY: pd.lastY } as PointerEvent,
+          pd,
+        );
+      }, 350);
+    }
   }
 
   /** Mount cloned tile into the ghost layer (arbitrary DOM from cloneNode). */
@@ -392,11 +489,18 @@
     const up = (e: PointerEvent) => onWindowPointerUp(e);
     const cancel = (e: PointerEvent) => onWindowPointerCancel(e);
     const key = (e: KeyboardEvent) => onWindowKeyDown(e);
+    const touchMove = (e: TouchEvent) => {
+      // Once a long-press drag is running, the grid must stop scrolling
+      // under it; before that, pan-y scrolling is the whole point.
+      if (dragIndex !== null) e.preventDefault();
+    };
+    window.addEventListener("touchmove", touchMove, { passive: false });
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", cancel);
     window.addEventListener("keydown", key, true);
     teardown = () => {
+      window.removeEventListener("touchmove", touchMove);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
@@ -405,6 +509,8 @@
   });
 
   onDestroy(() => {
+    clearLongPress();
+    stopAutoScroll();
     teardown?.();
     document.body.style.userSelect = "";
     delete document.body.dataset.dragging;
@@ -499,7 +605,8 @@
 <style lang="scss">
   .reorder-pointer-grid__cell {
     cursor: grab;
-    touch-action: none;
+    /* Vertical swipes scroll the grid; touch reorder is long-press first. */
+    touch-action: pan-y;
   }
 
   .reorder-pointer-grid__ghost {

@@ -1,7 +1,15 @@
 import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { dismissToastById, MAX_VISIBLE_TOASTS, pushToast, toastStore } from "./toast";
+import {
+  dismissToastById,
+  holdToastsUntilReady,
+  markToastsReady,
+  MAX_PENDING_TOASTS,
+  MAX_VISIBLE_TOASTS,
+  pushToast,
+  toastStore,
+} from "./toast";
 
 function visibleMessages(): string[] {
   return get(toastStore).map((t) => t.message);
@@ -61,6 +69,38 @@ describe("toast stack limit", () => {
     dismissToastById(get(toastStore)[0].id);
     expect(visibleMessages()).not.toContain("never");
     expect(get(toastStore)).toHaveLength(MAX_VISIBLE_TOASTS - 1);
+  });
+
+  it("bounds the pending queue, evicting oldest info before errors", () => {
+    for (let i = 1; i <= MAX_VISIBLE_TOASTS; i++) {
+      pushToast({ type: "info", message: `v${i}`, duration: 60_000 });
+    }
+    pushToast({ type: "error", message: "keep-me", duration: 60_000 });
+    for (let i = 1; i <= MAX_PENDING_TOASTS + 3; i++) {
+      pushToast({ type: "info", message: `q${i}`, duration: 60_000 });
+    }
+    // Drain everything visible; the queue can hold at most the cap, and the
+    // error queued first must survive the info flood behind it.
+    const seen: string[] = [];
+    for (let guard = 0; guard < 50 && get(toastStore).length > 0; guard++) {
+      seen.push(...visibleMessages());
+      dismissToastById(get(toastStore)[0].id);
+    }
+    expect(seen).toContain("keep-me");
+    expect(new Set(seen).size).toBeLessThanOrEqual(MAX_VISIBLE_TOASTS + MAX_PENDING_TOASTS);
+  });
+
+  it("holds startup toasts until ready, then shows them with full duration", () => {
+    holdToastsUntilReady();
+    pushToast({ type: "success", message: "startup", duration: 1000 });
+    expect(visibleMessages()).toEqual([]);
+    vi.advanceTimersByTime(60_000);
+    markToastsReady();
+    expect(visibleMessages()).toEqual(["startup"]);
+    vi.advanceTimersByTime(999);
+    expect(visibleMessages()).toEqual(["startup"]);
+    vi.advanceTimersByTime(1);
+    expect(visibleMessages()).toEqual([]);
   });
 
   it("merged visible toasts decrement before they leave", () => {

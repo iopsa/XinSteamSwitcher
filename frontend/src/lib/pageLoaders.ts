@@ -11,8 +11,6 @@ function loaderFor(route: Route): () => Promise<PageModule> {
   switch (route.page) {
     case "settings":
       return () => import("../pages/Settings.svelte");
-    case "preview-css":
-      return () => import("../pages/PreviewCss.svelte");
     case "platform":
       return () => import("../pages/PlatformSteam.svelte");
     case "platform-settings":
@@ -30,13 +28,20 @@ function loaderFor(route: Route): () => Promise<PageModule> {
 
 const pageCache = new Map<string, Promise<PageModule>>();
 
-/** Load a page module, deduplicating concurrent requests. */
+/**
+ * Load a page module, deduplicating concurrent requests. A failed load is
+ * evicted: caching the rejection would make every later visit (and every
+ * Retry button) fail with the same stale error until the app restarts.
+ */
 export function loadPageModule(route: Route): Promise<PageModule> {
   const key = cacheKey(route);
   let cached = pageCache.get(key);
   if (!cached) {
     cached = loaderFor(route)();
     pageCache.set(key, cached);
+    cached.catch(() => {
+      if (pageCache.get(key) === cached) pageCache.delete(key);
+    });
   }
   return cached;
 }
@@ -49,6 +54,8 @@ export function prefetchPage(route: Route): void {
 /** Prefetch routes users open often from the Steam account page. */
 export function prefetchCommonPages(): void {
   prefetchPage({ page: "settings" });
-  void import("../components/ThemeSettings.svelte");
-  void import("../components/SystemSettings.svelte");
+  // Prefetch failures are not errors yet - the real navigation retries and
+  // reports there - but they must not surface as unhandled rejections.
+  void import("../components/ThemeSettings.svelte").catch(() => {});
+  void import("../components/SystemSettings.svelte").catch(() => {});
 }

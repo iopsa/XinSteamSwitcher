@@ -40,6 +40,7 @@
   let steamSettings: Settings | null = null;
   let installFolder = "";
   let loadError = "";
+  let settingsLoading = true;
 
   let hasDesktopShortcut: boolean | null = null;
   let hasBackupFolders = false;
@@ -177,18 +178,23 @@
     }
   }
 
+  async function loadAllSettings(): Promise<void> {
+    settingsLoading = true;
+    loadError = "";
+    try {
+      await refreshInstallFolder();
+      await loadSteamSettings();
+      await refreshBackupPathState();
+      await refreshDesktopShortcutState();
+    } catch (e) {
+      loadError = e instanceof Error ? e.message : String(e);
+    } finally {
+      settingsLoading = false;
+    }
+  }
+
   onMount(() => {
-    void (async () => {
-      loadError = "";
-      try {
-        await refreshInstallFolder();
-        await loadSteamSettings();
-        await refreshBackupPathState();
-        await refreshDesktopShortcutState();
-      } catch (e) {
-        loadError = e instanceof Error ? e.message : String(e);
-      }
-    })();
+    void loadAllSettings();
   });
 
   onDestroy(() => {
@@ -381,7 +387,16 @@
       on:filtered={(e) => (visibleGroups = e.detail)}
     >
       {#if loadError}
-        <p class="platform-settings-err">{loadError}</p>
+        <div class="platform-settings-err" role="alert">
+          <span>{loadError}</span>
+          <button
+            type="button"
+            class="btnicontext"
+            disabled={settingsLoading}
+            aria-busy={settingsLoading}
+            on:click={() => void loadAllSettings()}
+          >{settingsLoading ? $t("Button_Loading") : $t("Button_Retry")}</button>
+        </div>
       {/if}
 
       {#if !searching}
@@ -416,6 +431,10 @@
               on:saveImmediate={onSteamSaveImmediate}
               on:toggleDesktopShortcut={onToggleDesktopShortcut}
             />
+          {:else}
+            <p class="settings-panel-state" role="status" aria-busy={settingsLoading}>
+              {settingsLoading ? $t("Settings_Loading") : $t("Settings_LoadFailed")}
+            </p>
           {/if}
         </div>
       </div>
@@ -435,6 +454,10 @@
               on:saveImmediate={onSteamSaveImmediate}
               on:toggleDesktopShortcut={onToggleDesktopShortcut}
             />
+          {:else}
+            <p class="settings-panel-state" role="status" aria-busy={settingsLoading}>
+              {settingsLoading ? $t("Settings_Loading") : $t("Settings_LoadFailed")}
+            </p>
           {/if}
         </div>
       </div>
@@ -457,6 +480,10 @@
               on:refreshImages={onRefreshImages}
               on:openFolder={onOpenFolder}
             />
+          {:else}
+            <p class="settings-panel-state" role="status" aria-busy={settingsLoading}>
+              {settingsLoading ? $t("Settings_Loading") : $t("Settings_LoadFailed")}
+            </p>
           {/if}
           <SystemSettings category="tools" />
         </div>
@@ -473,7 +500,16 @@
 
 <style lang="scss">
   .platform-settings-err {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
     padding: 0.5rem 0.4rem;
     color: var(--red);
+  }
+  .settings-panel-state {
+    margin: 0;
+    padding: 1rem 0.4rem;
+    opacity: 0.8;
   }
 </style>

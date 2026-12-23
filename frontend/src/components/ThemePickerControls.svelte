@@ -26,9 +26,18 @@
 
   let accentOpen = false;
   let customAccentInput: HTMLInputElement | null = null;
+  // The slider's requested position while a flip is still persisting: rapid
+  // clicks toggle from what the user last asked for, not from the store,
+  // which only moves once the queued write lands.
+  let requestedThemeId: string | null = null;
+  $: effectiveThemeId = requestedThemeId ?? $currentThemeId;
+  $: if (requestedThemeId !== null && requestedThemeId === $currentThemeId) {
+    requestedThemeId = null;
+  }
 
   $: currentTheme = themes.find((theme) => theme.id === $currentThemeId) ?? themes[0];
-  $: currentThemeLabel = currentTheme?.label ?? "";
+  $: effectiveTheme = themes.find((theme) => theme.id === effectiveThemeId) ?? currentTheme;
+  $: effectiveThemeLabel = effectiveTheme?.label ?? "";
   $: currentAccent = currentTheme
     ? resolveThemeAccent(currentTheme.id, $currentThemeAccentKey, $currentThemeCustomAccentColor)
     : null;
@@ -44,9 +53,11 @@
   }
 
   async function pickTheme(id: string): Promise<void> {
+    requestedThemeId = id;
     try {
       await setUserTheme(id);
     } catch (e) {
+      if (requestedThemeId === id) requestedThemeId = null;
       showSaveError(e);
     } finally {
       accentOpen = false;
@@ -111,12 +122,12 @@
     <button
       type="button"
       class="theme-slider"
-      class:is-light={$currentThemeId === "Light"}
+      class:is-light={effectiveThemeId === "Light"}
       role="switch"
-      aria-checked={$currentThemeId === "Light"}
-      aria-label={`${$t("Settings_CurrentStyle")}: ${currentThemeLabel}`}
-      title={currentThemeLabel}
-      on:click={() => void pickTheme($currentThemeId === "Light" ? "Dark" : "Light")}
+      aria-checked={effectiveThemeId === "Light"}
+      aria-label={`${$t("Settings_CurrentStyle")}: ${effectiveThemeLabel}`}
+      title={effectiveThemeLabel}
+      on:click={() => void pickTheme(effectiveThemeId === "Light" ? "Dark" : "Light")}
     >
       <svg class="theme-slider-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.4 14.2A8.5 8.5 0 0 1 9.8 3.6a.6.6 0 0 0-.8-.8 10 10 0 1 0 12.2 12.2.6.6 0 0 0-.8-.8Z"/></svg>
       <span class="theme-slider-knob" aria-hidden="true">
@@ -125,7 +136,7 @@
       </span>
       <svg class="theme-slider-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10Zm0-15 1 3h-2l1-3Zm0 20-1-3h2l-1 3ZM2 12l3-1v2l-3-1Zm20 0-3 1v-2l3 1ZM4.9 4.9l2.8 1.4-1.4 1.4L4.9 4.9Zm14.2 14.2-2.8-1.4 1.4-1.4 1.4 2.8ZM19.1 4.9l-1.4 2.8-1.4-1.4 2.8-1.4ZM4.9 19.1l1.4-2.8 1.4 1.4-2.8 1.4Z"/></svg>
     </button>
-    <span class="theme-slider-label" aria-hidden="true">{currentThemeLabel}</span>
+    <span class="theme-slider-label" aria-hidden="true">{effectiveThemeLabel}</span>
     </span>
   </div>
 
@@ -141,6 +152,8 @@
         <button
           type="button"
           class="dropdown-toggle accent-toggle"
+          aria-haspopup="menu"
+          aria-expanded={accentOpen}
           on:click={() => (accentOpen = !accentOpen)}
         >
           <span class="theme-accent-chip" style={`--accent-chip-color: ${currentAccent.color}`}></span>
@@ -158,6 +171,8 @@
 
         {#if accentOpen}
           <ul
+            role="menu"
+            aria-label={$t("Settings_AccentColor")}
             class="custom-dropdown-menu dropdown-menu accent-dropdown-menu"
             use:viewportDropdown
             in:scaleFade={{ start: 0.96, duration: DUR.instant }}

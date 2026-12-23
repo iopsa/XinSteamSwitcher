@@ -4,11 +4,13 @@ import { formatWailsError } from "./formatWailsError";
 import { t } from "../stores/i18n";
 
 export interface ToggleController
-  extends Readable<{ value: boolean; loading: boolean; hydrated: boolean }> {
+  extends Readable<{ value: boolean; loading: boolean; hydrated: boolean; error: boolean }> {
   value: Writable<boolean>;
   loading: Writable<boolean>;
   /** False until the backend value is known; the toggle must stay disabled. */
   hydrated: Writable<boolean>;
+  /** True when the backend value could not be read at all. */
+  error: Writable<boolean>;
   init: () => Promise<void>;
   /** Record a value read elsewhere (e.g. a settings snapshot) as hydrated. */
   hydrate: (value: boolean) => void;
@@ -32,12 +34,17 @@ export function createToggle(
   const value = writable(false);
   const loading = writable(false);
   const hydrated = writable(false);
+  const error = writable(false);
 
-  const store = derived([value, loading, hydrated], ([$value, $loading, $hydrated]) => ({
-    value: $value,
-    loading: $loading,
-    hydrated: $hydrated,
-  }));
+  const store = derived(
+    [value, loading, hydrated, error],
+    ([$value, $loading, $hydrated, $error]) => ({
+      value: $value,
+      loading: $loading,
+      hydrated: $hydrated,
+      error: $error,
+    }),
+  );
 
   const toggle = async () => {
     // Before hydration `value` is just the false default: flipping it would
@@ -74,17 +81,22 @@ export function createToggle(
     value,
     loading,
     hydrated,
+    error,
     init: async () => {
       try {
         value.set(await getter());
-      } catch {
-        value.set(false);
-      } finally {
+        error.set(false);
         hydrated.set(true);
+      } catch {
+        // Not hydrated: `value` is still the false default, and presenting
+        // it as the saved state (editable!) would let a flip overwrite a
+        // setting nobody managed to read.
+        error.set(true);
       }
     },
     hydrate: (next: boolean) => {
       value.set(next);
+      error.set(false);
       hydrated.set(true);
     },
     toggle,

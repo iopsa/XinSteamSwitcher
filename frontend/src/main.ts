@@ -13,6 +13,8 @@ import { initOfflineMode } from './stores/offlineMode'
 import { resolveInitialRoute, installHashSync } from './stores/nav'
 import { initTheme } from './lib/themes'
 import { installNavigationGuard } from './lib/navigationGuard'
+import { holdToastsUntilReady } from './stores/toast'
+import { installToastBridge } from './lib/toastBridge'
 
 /**
  * Nothing before mount() may decide whether the app paints: the window is
@@ -49,6 +51,12 @@ async function step(name: string, run: () => Promise<unknown>): Promise<void> {
 }
 
 guard('navigation guard', installNavigationGuard)
+// Before the async boot steps: a startup toast emitted while they run must
+// queue, not vanish for want of a listener or expire behind the boot.
+guard('toast bridge', () => {
+  holdToastsUntilReady()
+  installToastBridge()
+})
 
 void (async () => {
   await step('i18n', initI18n)

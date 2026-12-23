@@ -15,14 +15,34 @@
   type SteamGuardBody = (typeof import("./modals/SteamGuardModalBody.svelte"))["default"];
   let SteamGuardModalBody: SteamGuardBody | null = null;
   let steamGuardBodyRequested = false;
+  let steamGuardBodyFailed = false;
 
   $: m = $activeModal;
 
-  $: if (m?.kind === "steamGuard" && !steamGuardBodyRequested) {
+  function loadSteamGuardBody(): void {
     steamGuardBodyRequested = true;
-    void import("./modals/SteamGuardModalBody.svelte").then((mod) => {
-      SteamGuardModalBody = mod.default;
-    });
+    steamGuardBodyFailed = false;
+    // A chunk that neither resolves nor rejects must not leave "Loading…"
+    // on screen forever either: time it out into the same retry state.
+    const attempt = Promise.race([
+      import("./modals/SteamGuardModalBody.svelte"),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("Steam Guard chunk timed out")), 15_000),
+      ),
+    ]);
+    void attempt.then(
+      (mod) => {
+        SteamGuardModalBody = mod.default;
+      },
+      () => {
+        steamGuardBodyRequested = false;
+        steamGuardBodyFailed = true;
+      },
+    );
+  }
+
+  $: if (m?.kind === "steamGuard" && !steamGuardBodyRequested && !steamGuardBodyFailed && !SteamGuardModalBody) {
+    loadSteamGuardBody();
   }
 
   // What the open modal renders from. Only ever assigned a real modal, so the
@@ -131,8 +151,15 @@
             knownAccounts={shown.knownAccounts}
             controller={shown.controller}
           />
+        {:else if steamGuardBodyFailed}
+          <div class="modal-lazy-error" role="alert">
+            <p>{$t("Page_LoadFailed")}</p>
+            <button type="button" class="btnicontext" on:click={loadSteamGuardBody}>
+              {$t("Button_Retry")}
+            </button>
+          </div>
         {:else}
-          <p class="modal-lazy-loading">{$t("SteamGuard_Loading")}</p>
+          <p class="modal-lazy-loading" role="status">{$t("SteamGuard_Loading")}</p>
         {/if}
       {/if}
     {/key}
@@ -146,5 +173,16 @@
     padding: 2rem 1rem;
     text-align: center;
     opacity: 0.7;
+  }
+  .modal-lazy-error {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 2rem 1rem;
+    text-align: center;
+    p {
+      margin: 0;
+    }
   }
 </style>

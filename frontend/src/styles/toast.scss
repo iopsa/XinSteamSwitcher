@@ -11,12 +11,18 @@
   box-sizing: border-box;
 }
 
-/* Modal open: bottom centre, clear of the modal header/close. See
-   Toast.svelte. */
+/* Modal open: bottom-left corner, clear of the modal header/close at the
+   top and of its action row at the bottom centre/right. See Toast.svelte. */
 .toast-root--modal-open {
   align-items: flex-end;
+  justify-content: flex-start;
   padding-top: var(--main-padding, 0.75rem);
   padding-bottom: 1rem;
+
+  .toast-stack {
+    align-items: flex-start;
+    max-width: min(24rem, 100%);
+  }
 }
 
 .toast-stack {

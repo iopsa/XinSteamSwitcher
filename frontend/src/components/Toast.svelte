@@ -1,73 +1,30 @@
 <script lang="ts">
-  import * as AppEvents from "../../bindings/events/index.js";
   import { onMount } from 'svelte'
   import { fly } from 'svelte/transition'
   import { flip } from 'svelte/animate'
   import { DUR, EASE, flipMotion } from '../lib/animation'
-  import { Events } from '@wailsio/runtime'
-  import { get } from 'svelte/store'
-  import { dismissToastById, pushToast, toastStore } from '../stores/toast'
+  import { dismissToastById, markToastsReady, toastStore } from '../stores/toast'
+  import { installToastBridge } from '../lib/toastBridge'
   import { activeModal } from '../stores/modal'
   import { t as translate } from '../stores/i18n'
   import { controllerSpatialNavigation } from '../lib/actions/controllerSpatialNavigation'
   import ToastTypeIcon from './ToastTypeIcon.svelte'
   import "../styles/toast.scss";
 
-  type WailsToastPayload = {
-    type: string
-    title?: string
-    message: string
-    duration?: number
-  }
-
-  type WindowToastOpts = {
-    type: string
-    title?: string
-    message: string
-    renderTo?: string
-    duration?: number
-  }
-
-  function translateI18nToken(value: string): string {
+  // Backend payloads may carry `i18n:` tokens and can arrive before i18n has
+  // loaded (the bridge registers at boot), so translation happens here, at
+  // render time, not when the toast was pushed.
+  function renderText(value: string): string {
     if (!value.startsWith('i18n:')) return value
-    return get(translate)(value.slice(5))
-  }
-
-  function fromWailsPayload(data: unknown): void {
-    if (!data || typeof data !== 'object') return
-    const p = data as WailsToastPayload
-    if (typeof p.message !== 'string' || typeof p.type !== 'string') return
-    pushToast({
-      type: p.type,
-      title: typeof p.title === 'string' ? translateI18nToken(p.title) : '',
-      message: translateI18nToken(p.message),
-      duration: typeof p.duration === 'number' ? p.duration : undefined,
-    })
+    return $translate(value.slice(5))
   }
 
   onMount(() => {
-    const offToast = Events.On(AppEvents.Toast, (ev) => {
-      fromWailsPayload(ev.data)
-    })
-
-    window.notification = {
-      new: (opts: WindowToastOpts): void => {
-        if (!opts || typeof opts.message !== 'string' || typeof opts.type !== 'string') {
-          return
-        }
-        pushToast({
-          type: opts.type,
-          title: typeof opts.title === 'string' ? opts.title : '',
-          message: opts.message,
-          duration: typeof opts.duration === 'number' ? opts.duration : undefined,
-        })
-      },
-    }
-
-    return () => {
-      offToast()
-      delete window.notification
-    }
+    // main.ts installs the bridge before boot; this is the fallback for any
+    // mount path that did not, and releasing the startup hold is what lets
+    // queued startup toasts show with their full duration.
+    installToastBridge()
+    markToastsReady()
   })
 
   function typeClass(type: string): string {
@@ -80,14 +37,12 @@
 </script>
 
 <!-- Type icons: edit `ToastTypeIcon.svelte` (per-type {#if} branches + HTML comment there). -->
-<!-- While a modal is open the banner drops to the bottom centre: at the
-     top it would cover the modal header and its close button (the About
-     card especially, which fills most of the fixed window). -->
+<!-- While a modal is open the banner drops to the bottom-left corner: at
+     the top it would cover the modal header and its close button, and at
+     the bottom centre it would cover the modal's action row. -->
 <div
   class="toast-root"
   class:toast-root--modal-open={$activeModal !== null}
-  aria-live="polite"
-  aria-relevant="additions text"
 >
   <div class="toast-stack" use:controllerSpatialNavigation>
     {#each $toastStore as t (t.id)}
@@ -106,7 +61,7 @@
           easing: EASE.default,
         }}
         animate:flip={flipMotion()}
-        role="status"
+        role={t.type.toLowerCase() === 'error' ? 'alert' : 'status'}
       >
         {#if t.count > 1}
           <span class="toast__count" aria-label={$translate("Aria_RepeatedTimes", { count: t.count })}>{t.count}</span>
@@ -130,9 +85,9 @@
           </div>
           <div class="toast__text">
             {#if t.title}
-              <div class="toast__title">{t.title}</div>
+              <div class="toast__title">{renderText(t.title)}</div>
             {/if}
-            <div class="toast__message">{t.message}</div>
+            <div class="toast__message">{renderText(t.message)}</div>
           </div>
         </div>
       </div>

@@ -97,6 +97,22 @@ describe("createToggle", () => {
     expect(setter).toHaveBeenCalledWith(false);
   });
 
+  it("stays unhydrated with an error when the value cannot be read", async () => {
+    const setter = vi.fn(async () => {});
+    const controller = createToggle(
+      async () => {
+        throw new Error("backend down");
+      },
+      setter,
+      "label",
+    );
+    await controller.init();
+    expect(get(controller.hydrated)).toBe(false);
+    expect(get(controller.error)).toBe(true);
+    await controller.toggle();
+    expect(setter).not.toHaveBeenCalled();
+  });
+
   it("hydrate() records a snapshot value as known", async () => {
     const setter = vi.fn(async () => {});
     const controller = createToggle(async () => false, setter, "label");

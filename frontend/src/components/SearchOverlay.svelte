@@ -20,7 +20,12 @@
     queryLength: number,
     selectedIndex: number,
     resultCount: number,
+    isComposing = false,
   ): SearchOverlayKeyResult {
+    // Enter that confirms an IME composition is not a pick.
+    if (isComposing) {
+      return { type: "noop" };
+    }
     if (key === "Escape") {
       return { type: "close" };
     }
@@ -86,6 +91,7 @@
   let appliedNonce = -1;
   let focusTimeout: ReturnType<typeof setTimeout> | null = null;
   let openerEl: HTMLElement | null = null;
+  let lastQueryForSelection: string | null = null;
 
   const searchDialogTitleId = "searchOverlay_dialogTitle";
   const searchInputLabelId = "searchOverlay_inputLabel";
@@ -131,6 +137,7 @@
     const active = document.activeElement;
     openerEl = active instanceof HTMLElement && !dialogEl?.contains(active) ? active : openerEl;
     query = initialQuery;
+    lastQueryForSelection = initialQuery;
     selectedIndex = 0;
     if (focusTimeout !== null) {
       clearTimeout(focusTimeout);
@@ -142,6 +149,16 @@
         inputEl?.focus();
       }, 50);
     });
+  }
+
+  // A new query is a new result list: keeping the old index would let Enter
+  // pick whichever account slid into that slot. One block, so the tracker
+  // cannot be updated before the comparison reads it.
+  $: if (open && query !== lastQueryForSelection) {
+    if (lastQueryForSelection !== null) {
+      selectedIndex = 0;
+    }
+    lastQueryForSelection = query;
   }
 
   $: if (!open && openerEl) {
@@ -194,8 +211,17 @@
     dispatch("pick", row);
   }
 
+  function onDialogKeydown(e: KeyboardEvent): void {
+    // Modal dialog: Tab must not walk into the page behind it. The input is
+    // the only tab stop (options are reached with the arrow keys).
+    if (e.key === "Tab") {
+      e.preventDefault();
+      inputEl?.focus();
+    }
+  }
+
   function onInputKeydown(e: KeyboardEvent): void {
-    const result = resolveSearchOverlayKey(e.key, query.length, selectedIndex, combined.length);
+    const result = resolveSearchOverlayKey(e.key, query.length, selectedIndex, combined.length, e.isComposing);
     if (result.type === "close") {
       dispatch("close");
       e.preventDefault();
@@ -237,6 +263,8 @@
       class="searchOverlay_content"
       role="dialog"
       aria-modal="true"
+      tabindex="-1"
+      on:keydown={onDialogKeydown}
       aria-labelledby={searchDialogTitleId}
       in:scaleFade={{ start: 0.97, duration: DUR.normal, delay: 30 }}
       out:scaleFade={{ start: 0.98, duration: DUR.fast }}

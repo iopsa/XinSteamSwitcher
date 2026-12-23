@@ -149,6 +149,9 @@
 
   function onKey(ev: KeyboardEvent): void {
     if (ev.key === "Escape") {
+      // Claimed: the same keypress must not also close a modal under the menu.
+      ev.preventDefault();
+      ev.stopPropagation();
       closeContextMenu();
       return;
     }

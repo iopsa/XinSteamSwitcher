@@ -8,8 +8,6 @@ function routeToStatsPath(r: Route): string {
   switch (r.page) {
     case "settings":
       return "/settings";
-    case "preview-css":
-      return "/preview-css";
     case "platform":
       return "/platform/" + r.platformName;
     case "platform-settings":
