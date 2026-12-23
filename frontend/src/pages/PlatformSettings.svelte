@@ -43,6 +43,7 @@
   let settingsLoading = true;
 
   let hasDesktopShortcut: boolean | null = null;
+  let desktopShortcutBusy = false;
   let hasBackupFolders = false;
   let backingUp = false;
   let restoringBackup = false;
@@ -127,6 +128,7 @@
   }
 
   async function refreshDesktopShortcutState(): Promise<void> {
+    if (desktopShortcutBusy) return;
     try {
       hasDesktopShortcut = await Shortcuts.PlatformShortcutExists(name);
     } catch {
@@ -143,7 +145,8 @@
   }
 
   async function onToggleDesktopShortcut(): Promise<void> {
-    if (hasDesktopShortcut === null) return;
+    if (hasDesktopShortcut === null || desktopShortcutBusy) return;
+    desktopShortcutBusy = true;
     const was = hasDesktopShortcut;
     hasDesktopShortcut = !was;
     try {
@@ -167,6 +170,8 @@
         message: err instanceof Error ? err.message : String(err),
         duration: 8000,
       });
+    } finally {
+      desktopShortcutBusy = false;
     }
   }
 
@@ -413,7 +418,7 @@
       </div>
 
       <div class="settings-panel" hidden={!searching && activeCategory !== "security"}>
-        <div class="settings-panel__card"><SystemSettings category="security" /></div>
+        <div class="settings-panel__card"><SystemSettings category="security" showLoadBanner={!searching} /></div>
       </div>
 
       <div class="settings-panel" hidden={!searching && activeCategory !== "steam"}>
@@ -485,7 +490,7 @@
               {settingsLoading ? $t("Settings_Loading") : $t("Settings_LoadFailed")}
             </p>
           {/if}
-          <SystemSettings category="tools" />
+          <SystemSettings category="tools" showLoadBanner={!searching} />
         </div>
       </div>
 

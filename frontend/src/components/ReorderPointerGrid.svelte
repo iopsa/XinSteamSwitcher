@@ -64,12 +64,15 @@
   let itemsSnap: string[] = [];
   $: itemsSnap = items;
 
-  let dragIndex: number | null = null;
+  // The drag is tracked by item identity, never by slot: the list can
+  // reorder or shrink under a running drag (a refresh landing mid-drag),
+  // and a captured index would then preview and drop a different tile.
+  let draggingId: string | null = null;
   let dragOverIndex: number | null = null;
+  $: dragFromIndex = draggingId === null ? -1 : itemsSnap.indexOf(draggingId);
 
   let pendingDrag: {
     pointerId: number;
-    fromIndex: number;
     id: string;
     startX: number;
     startY: number;
@@ -77,7 +80,7 @@
     grabOffsetY: number;
     width: number;
     height: number;
-    /** Live cell element — clone before dragIndex updates, or the node is destroyed by previewSlots. */
+    /** Live cell element — clone before the drag starts, or the node is destroyed by previewSlots. */
     cellEl: HTMLElement;
     pointerType: string;
     lastX: number;
@@ -106,7 +109,7 @@
 
   function autoScrollStep(): void {
     autoScrollFrame = null;
-    if (dragIndex === null || !listEl) return;
+    if (draggingId === null || !listEl) return;
     const rect = listEl.getBoundingClientRect();
     const dy = edgeScrollDelta(lastDragPointer.y, rect.top, rect.bottom);
     const dx = edgeScrollDelta(lastDragPointer.x, rect.left, rect.right);
@@ -131,7 +134,6 @@
   let ghostY = 0;
   let ghostW = 0;
   let ghostH = 0;
-  let draggingId: string | null = null;
 
   let listEl: HTMLDivElement | null = null;
   let localActiveId = "";
@@ -145,12 +147,12 @@
         : (itemsSnap[0] ?? "");
 
   $: displaySlots =
-    dragIndex === null
+    draggingId === null || dragFromIndex < 0
       ? itemsSnap.map((id): string | null => id)
       : previewSlots(
           itemsSnap,
-          dragIndex,
-          dragOverIndex ?? dragIndex,
+          dragFromIndex,
+          Math.max(0, Math.min(dragOverIndex ?? dragFromIndex, itemsSnap.length - 1)),
         );
 
   let suppressNextClick = false;
@@ -177,8 +179,8 @@
   /* Reflow is only worth animating once the layout is settled: mid-drag the
      slots shuffle on every pointer move, and hit-testing reads the rects that
      an in-flight animation would be moving. */
-  $: flipParams = flipMotion({ enabled: dragIndex === null });
-  $: tileMotion = dragIndex === null && !suppressEntry;
+  $: flipParams = flipMotion({ enabled: draggingId === null });
+  $: tileMotion = draggingId === null && !suppressEntry;
 
   function armSuppressClickAfterDrag(): void {
     if (suppressClickExpire) {
@@ -193,7 +195,7 @@
   }
 
   function hitTestDragOver(clientX: number, clientY: number): void {
-    if (dragIndex === null || !listEl) return;
+    if (draggingId === null || !listEl) return;
     const el = document.elementFromPoint(clientX, clientY);
     const cell = el?.closest("[data-dnd-cell]");
     if (!cell || !listEl.contains(cell)) return;
@@ -204,10 +206,10 @@
       return;
     }
     const id = (cell as HTMLElement).dataset.dndName ?? "";
-    if (!id || dragIndex === null) return;
+    if (!id) return;
     dragOverIndex = insertionIndexFromTileHover(
       itemsSnap,
-      dragIndex,
+      dragFromIndex,
       id,
       clientX,
       cell as HTMLElement,
@@ -248,11 +250,10 @@
     stripCellForGhostClone(visual);
     dragVisualClone = visual;
 
-    dragIndex = pd.fromIndex;
-    dragOverIndex = pd.fromIndex;
+    draggingId = pd.id;
+    dragOverIndex = itemsSnap.indexOf(pd.id);
     ghostW = pd.width;
     ghostH = pd.height;
-    draggingId = pd.id;
     ghostX = e.clientX - pd.grabOffsetX;
     ghostY = e.clientY - pd.grabOffsetY;
     document.body.style.userSelect = "none";
@@ -264,23 +265,24 @@
   function endPointerDrag(commit: boolean): void {
     clearLongPress();
     stopAutoScroll();
-    if (pendingDrag && dragIndex === null) {
+    if (pendingDrag && draggingId === null) {
       pendingDrag = null;
       return;
     }
-    if (dragIndex !== null) {
-      const from = dragIndex;
-      const to = dragOverIndex ?? from;
+    if (draggingId !== null) {
+      // Resolve the slot from identity at drop time; a tile that vanished
+      // mid-drag commits nothing.
+      const from = itemsSnap.indexOf(draggingId);
+      const to = Math.max(0, Math.min(dragOverIndex ?? from, itemsSnap.length - 1));
       armSuppressClickAfterDrag();
       suppressEntryForDrop();
-      dragIndex = null;
       dragOverIndex = null;
       pendingDrag = null;
       draggingId = null;
       dragVisualClone = null;
       document.body.style.userSelect = "";
       delete document.body.dataset.dragging;
-      if (commit && from !== to) {
+      if (commit && from >= 0 && from !== to) {
         dispatch("reorder", { items: moveItem(itemsSnap, from, to) });
       }
     } else {
@@ -289,11 +291,11 @@
   }
 
   function onWindowPointerMove(e: PointerEvent): void {
-    if (!pendingDrag && dragIndex === null) return;
+    if (!pendingDrag && draggingId === null) return;
     // A second finger/pen must not steer (or end) the first pointer's drag.
     if (pendingDrag && e.pointerId !== pendingDrag.pointerId) return;
 
-    if (pendingDrag && dragIndex === null) {
+    if (pendingDrag && draggingId === null) {
       pendingDrag.lastX = e.clientX;
       pendingDrag.lastY = e.clientY;
       const dx = e.clientX - pendingDrag.startX;
@@ -312,7 +314,7 @@
       return;
     }
 
-    if (dragIndex !== null && pendingDrag) {
+    if (draggingId !== null && pendingDrag) {
       lastDragPointer = { x: e.clientX, y: e.clientY };
       ghostX = e.clientX - pendingDrag.grabOffsetX;
       ghostY = e.clientY - pendingDrag.grabOffsetY;
@@ -322,7 +324,7 @@
 
   function onWindowPointerUp(e: PointerEvent): void {
     if (pendingDrag && e.pointerId !== pendingDrag.pointerId) return;
-    if (pendingDrag && dragIndex === null) {
+    if (pendingDrag && draggingId === null) {
       pendingDrag = null;
       return;
     }
@@ -336,12 +338,22 @@
 
   function onWindowKeyDown(e: KeyboardEvent): void {
     if (e.key !== "Escape") return;
-    if (dragIndex === null && !pendingDrag) return;
+    if (draggingId === null && !pendingDrag) return;
     e.preventDefault();
+    cancelDrag();
+  }
+
+  /**
+   * Abandons any pending or running drag without committing. Window blur
+   * (Alt-Tab mid-drag) and the page hiding both swallow the pointerup that
+   * would have ended it; without this the ghost, the gap and
+   * `user-select: none` stayed wedged until the next pointerdown.
+   */
+  function cancelDrag(): void {
+    if (draggingId === null && !pendingDrag) return;
     clearLongPress();
     stopAutoScroll();
     suppressEntryForDrop();
-    dragIndex = null;
     dragOverIndex = null;
     pendingDrag = null;
     draggingId = null;
@@ -358,14 +370,12 @@
     if (e.button !== 0) return;
     // One drag at a time: a second pointerdown used to overwrite the pending
     // drag, orphaning the first pointer's long-press/move handling.
-    if (pendingDrag || dragIndex !== null) return;
-    const from = itemsSnap.indexOf(id);
-    if (from < 0) return;
+    if (pendingDrag || draggingId !== null) return;
+    if (!itemsSnap.includes(id)) return;
     const el = e.currentTarget as HTMLElement;
     const r = el.getBoundingClientRect();
     pendingDrag = {
       pointerId: e.pointerId,
-      fromIndex: from,
       id,
       startX: e.clientX,
       startY: e.clientY,
@@ -383,7 +393,7 @@
       const pd = pendingDrag;
       longPressTimer = setTimeout(() => {
         longPressTimer = null;
-        if (pendingDrag !== pd || dragIndex !== null) return;
+        if (pendingDrag !== pd || draggingId !== null) return;
         navigator.vibrate?.(10);
         beginPointerDrag(
           { clientX: pd.lastX, clientY: pd.lastY } as PointerEvent,
@@ -506,14 +516,22 @@
     const touchMove = (e: TouchEvent) => {
       // Once a long-press drag is running, the grid must stop scrolling
       // under it; before that, pan-y scrolling is the whole point.
-      if (dragIndex !== null) e.preventDefault();
+      if (draggingId !== null) e.preventDefault();
     };
     window.addEventListener("touchmove", touchMove, { passive: false });
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", cancel);
     window.addEventListener("keydown", key, true);
+    const blur = () => cancelDrag();
+    const visibility = () => {
+      if (document.hidden) cancelDrag();
+    };
+    window.addEventListener("blur", blur);
+    document.addEventListener("visibilitychange", visibility);
     teardown = () => {
+      window.removeEventListener("blur", blur);
+      document.removeEventListener("visibilitychange", visibility);
       window.removeEventListener("touchmove", touchMove);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
@@ -569,7 +587,7 @@
       on:click={() => { if (slot !== null) onCellClick(slot); }}
       animate:flip={flipParams}
       in:tileIn|global={{ enabled: slot !== null && tileMotion, delay: staggerDelay(i) }}
-      out:tileOut={{ enabled: slot !== null && dragIndex === null }}
+      out:tileOut={{ enabled: slot !== null && draggingId === null }}
     >
       {#if slot !== null}
         <slot name="item" rowId={slot} index={i} />

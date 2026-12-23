@@ -44,7 +44,7 @@
   } from "../../lib/steamGuardModal";
 	  import { t } from "../../stores/i18n";
 	  import { setSteamGuardDropTarget } from "../../stores/steamGuardDrop";
-	  import { dismissModal, setModalBusy } from "../../stores/modal";
+	  import { dismissModal, setModalBusy, activeModal } from "../../stores/modal";
 	  import { passwordPolicyMessage, validateNewPassword } from "../../lib/passwordPolicy";
 	  import { pushToast } from "../../stores/toast";
 	  import { formatToastWithError, formatUnknownError } from "../../lib/formatWailsError";
@@ -539,9 +539,12 @@
 		requestModalAutoFit();
 	}
 	$: if (state.screen === "account-code") void checkSessionNeedsLogin(state.view.account);
+	// Only while this modal is the top one: covered by another dialog it
+	// stays mounted on the QR screen, and a dropped screenshot must not be
+	// decoded (and approved) behind the dialog the user is looking at.
 	$: setSteamGuardDropTarget(
-		state.screen === "qr" ? "qr" : "none",
-		state.screen === "qr" ? decodeDroppedQRScreenshot : null,
+		state.screen === "qr" && $activeModal?.id === modalId ? "qr" : "none",
+		state.screen === "qr" && $activeModal?.id === modalId ? decodeDroppedQRScreenshot : null,
 	);
 
   function focusCurrentScreen(): void {

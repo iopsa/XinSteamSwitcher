@@ -28,6 +28,10 @@ export const dropdownDismiss: Action<
     // back on the same keypress.
     e.preventDefault();
     e.stopPropagation();
+    // The focused menu item is about to unmount; hand focus back to the
+    // toggle instead of dropping it on <body>. Outside-pointer dismissals
+    // deliberately do not: that click owns the focus now.
+    node.querySelector<HTMLElement>(".dropdown-toggle")?.focus();
     dismiss();
   }
 

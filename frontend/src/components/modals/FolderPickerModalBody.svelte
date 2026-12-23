@@ -19,13 +19,17 @@
   export let soughtFilename = "";
   export let suggestedFolder = "";
   export let positiveLabel = "";
+  export let negativeLabel = "";
   export let showPortableButton = false;
 
   const dispatch = createEventDispatcher<{ resolve: string | null }>();
 
   let path = normalizeDisplayPath(initialPath);
   let statSeq = 0;
-  let pathStat: { exists: boolean; isDir: boolean } | null = null;
+  // The stat is only meaningful for the exact path it was read for: while a
+  // new path's StatPath is in flight the previous path's result must not
+  // enable Select for a path that may not exist (or may be the wrong kind).
+  let pathStat: { forPath: string; exists: boolean; isDir: boolean } | null = null;
 
   $: enteredPath = stripSurroundingQuotes(path);
 
@@ -37,16 +41,24 @@
   $: if (enteredPath) {
     const p = enteredPath;
     const seq = ++statSeq;
-    void FilesystemService.StatPath(p).then((st: { exists: boolean; isDir: boolean }) => {
-      if (seq === statSeq) {
-        pathStat = { exists: st.exists, isDir: st.isDir };
-      }
-    });
+    void FilesystemService.StatPath(p).then(
+      (st: { exists: boolean; isDir: boolean }) => {
+        if (seq === statSeq) {
+          pathStat = { forPath: p, exists: st.exists, isDir: st.isDir };
+        }
+      },
+      () => {
+        // A failed stat is "not usable", not "keep the previous answer".
+        if (seq === statSeq) {
+          pathStat = { forPath: p, exists: false, isDir: false };
+        }
+      },
+    );
   }
 
   $: primaryDisabled = (() => {
     if (!enteredPath) return true;
-    if (!pathStat) return true;
+    if (!pathStat || pathStat.forPath !== enteredPath) return true;
     if (dirsOnly) {
       return !pathStat.exists || !pathStat.isDir;
     }
@@ -111,7 +123,7 @@
       aria-label={pathInputLabel}
       aria-describedby={soughtFilename.trim() ? soughtFileId : undefined}
       aria-invalid={soughtMismatch ? "true" : undefined}
-      on:keydown={(e) => e.key === "Enter" && !primaryDisabled && ok()}
+      on:keydown={(e) => e.key === "Enter" && !e.isComposing && !primaryDisabled && ok()}
     />
   </div>
   {#if soughtFilename.trim()}
@@ -165,6 +177,11 @@
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.2 12.0 5.6 9.6l3.8 3.8L18.4 4.4l2.4 2.4L9.4 18.2z"/></svg>
       {positiveLabel}
     </button>
+    {#if negativeLabel}
+      <button type="button" class="btnicontext" on:click={() => dispatch("resolve", null)}>
+        {negativeLabel}
+      </button>
+    {/if}
   </div>
   <PathPickerTree
     selectedPath={enteredPath}

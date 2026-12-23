@@ -47,6 +47,7 @@ async function step(name: string, run: () => Promise<unknown>): Promise<void> {
     console.error(`[boot] ${name} failed`, err)
   } finally {
     clearTimeout(timer)
+    window.__xssBoot?.progress()
   }
 }
 

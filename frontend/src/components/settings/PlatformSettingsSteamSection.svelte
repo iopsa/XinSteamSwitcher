@@ -57,6 +57,9 @@
 
   function onSortPick(kind: PlatformSortKind): void {
     sortOpen = false;
+    // Queued in the store until the account list consumes it (it may be
+    // unmounted or still loading), so the success toast is not claiming a
+    // sort that was dropped.
     triggerPlatformSort(kind);
     pushToast({ type: "success", message: $t("Toast_AccountsSorted"), duration: 3000 });
   }
@@ -224,22 +227,26 @@
       use:dropdownDismiss={sortOpen}
       on:dismiss={() => (sortOpen = false)}
     >
-      <button type="button" class="dropdown-toggle" on:click={() => (sortOpen = !sortOpen)}>
+      <button type="button" class="dropdown-toggle" aria-haspopup="menu" aria-expanded={sortOpen} aria-controls="ps-sort-menu" on:click={() => (sortOpen = !sortOpen)}>
         {$t("Filter_SortBy")}
         <span class="caret" aria-hidden="true"></span>
       </button>
       {#if sortOpen}
         <ul
+          id="ps-sort-menu"
+          role="menu"
+          aria-label={$t("Filter_SortBy")}
           class="custom-dropdown-menu dropdown-menu"
           use:viewportDropdown
           in:scaleFade={{ start: 0.96, duration: DUR.instant }}
           out:scaleFade={{ start: 0.98, duration: DUR.instant }}
         >
           {#each SORT_OPTIONS as option}
-            <li>
+            <li role="none">
               <button
                 type="button"
                 class="dropdown-item"
+                role="menuitem"
                 on:click={() => onSortPick(option.kind)}
               >
                 {$t(option.labelKey)}
@@ -353,22 +360,26 @@
       use:dropdownDismiss={stateOpen}
       on:dismiss={() => (stateOpen = false)}
     >
-      <button type="button" class="dropdown-toggle" on:click={() => (stateOpen = !stateOpen)}>
+      <button type="button" class="dropdown-toggle" aria-haspopup="menu" aria-expanded={stateOpen} aria-controls="ps-state-menu" on:click={() => (stateOpen = !stateOpen)}>
         {overrideLabel(steamSettings.Steam_OverrideState)}
         <span class="caret" aria-hidden="true"></span>
       </button>
       {#if stateOpen}
         <ul
+          id="ps-state-menu"
+          role="menu"
           class="custom-dropdown-menu dropdown-menu"
           use:viewportDropdown
           in:scaleFade={{ start: 0.96, duration: DUR.instant }}
           out:scaleFade={{ start: 0.98, duration: DUR.instant }}
         >
           {#each overrideStates as o}
-            <li>
+            <li role="none">
               <button
                 type="button"
                 class="dropdown-item"
+                role="menuitemradio"
+                aria-checked={o.v === steamSettings.Steam_OverrideState}
                 on:click={() => {
                   steamSettings.Steam_OverrideState = o.v;
                   stateOpen = false;

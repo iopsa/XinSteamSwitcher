@@ -13,6 +13,14 @@ export type ModalBodyOptions = {
   body?: string;
   bodyComponent?: Component<any>;
   bodyProps?: Record<string, unknown>;
+  /**
+   * Called on every dismissal of this modal, however it happens — the body's
+   * own buttons, Escape, the backdrop, the close X, or a programmatic
+   * dismiss. A body that settles its opener through a callback prop (the
+   * restore-merge picker) otherwise strands that promise forever when the
+   * user leaves by any path that is not one of its buttons.
+   */
+  onDismiss?: () => void;
 };
 
 export type PasswordSetupResult = { password: string };
@@ -86,6 +94,7 @@ type ModalEntry = {
   modal: ActiveModal;
   resolve: (value: unknown) => void;
   busy: boolean;
+  onDismiss?: () => void;
 };
 
 /**
@@ -108,7 +117,8 @@ function publishTopModal(): void {
 }
 
 function openModal(modal: ActiveModal, resolve: (value: unknown) => void): void {
-  modalStack.push({ modal, resolve, busy: false });
+  const onDismiss = "onDismiss" in modal ? modal.onDismiss : undefined;
+  modalStack.push({ modal, resolve, busy: false, onDismiss });
   publishTopModal();
 }
 
@@ -163,6 +173,7 @@ export function dismissModal(result?: unknown, ownerId?: number): void {
   // leaving every later modal refusing Escape.
   publishTopModal();
   entry.resolve(result);
+  entry.onDismiss?.();
 }
 
 export function openAlert(
@@ -211,6 +222,7 @@ export function openConfirm(
       body: opts.body,
       bodyComponent: opts.bodyComponent,
       bodyProps: opts.bodyProps,
+      onDismiss: opts.onDismiss,
     }, resolve as (value: unknown) => void);
   });
 }
@@ -233,6 +245,7 @@ export function openPrompt(
       body: opts.body,
       bodyComponent: opts.bodyComponent,
       bodyProps: opts.bodyProps,
+      onDismiss: opts.onDismiss,
       inputType: opts.inputType ?? "text",
       multiline: opts.multiline,
       initialValue: opts.initialValue,
@@ -261,6 +274,7 @@ export function openPromptWithCheckbox(
       body: opts.body,
       bodyComponent: opts.bodyComponent,
       bodyProps: opts.bodyProps,
+      onDismiss: opts.onDismiss,
       inputType: opts.inputType ?? "text",
       initialValue: opts.initialValue,
       positiveLabel: opts.positiveLabel,
@@ -338,6 +352,7 @@ export function openFolderPicker(
       body: opts.body,
       bodyComponent: opts.bodyComponent,
       bodyProps: opts.bodyProps,
+      onDismiss: opts.onDismiss,
       initialPath: opts.initialPath,
       positiveLabel: opts.positiveLabel,
       negativeLabel: opts.negativeLabel,

@@ -25,6 +25,10 @@ function getFocusableElements(node: HTMLElement): HTMLElement[] {
 
 function restoreFocus(target: HTMLElement | null): void {
   if (!target || !target.isConnected) return;
+  // Another trap is live (a stacked dialog revealed, or a new one opened in
+  // the same tick): it owns focus now, and restoring would pull focus out
+  // of it to a control behind the modal.
+  if (trapStack.length > 0) return;
   if ("disabled" in target && target.disabled) return;
   // Hidden since the trap opened (panel switched, row filtered out): handing
   // focus back there leaves Space/Enter activating an invisible control.
@@ -36,8 +40,13 @@ function restoreFocus(target: HTMLElement | null): void {
 }
 
 /** Resolved inside the frame so a body rendered after the action mounts still wins. */
-function focusInitialElement(node: HTMLElement, options: FocusTrapOptions): void {
+function focusInitialElement(
+  node: HTMLElement,
+  options: FocusTrapOptions,
+  isAlive: () => boolean,
+): void {
   requestAnimationFrame(() => {
+    if (!isAlive() || !node.isConnected) return;
     const target = options.initialFocus?.() ?? getFocusableElements(node)[0] ?? node;
     target.focus({ preventScroll: true });
   });
@@ -109,9 +118,10 @@ export function modalFocus(node: HTMLElement, initialOptions: FocusTrapOptions =
   // stopping propagation.
   document.addEventListener("keydown", handleKeydown);
 
+  let alive = true;
   if (options.enabled !== false) {
     trapStack.push(trapToken);
-    focusInitialElement(node, options);
+    focusInitialElement(node, options, () => alive);
   }
 
   return {
@@ -120,13 +130,14 @@ export function modalFocus(node: HTMLElement, initialOptions: FocusTrapOptions =
       options = nextOptions;
       if (!wasEnabled && options.enabled !== false) {
         trapStack.push(trapToken);
-        focusInitialElement(node, options);
+        focusInitialElement(node, options, () => alive);
       } else if (wasEnabled && options.enabled === false) {
         const idx = trapStack.indexOf(trapToken);
         if (idx >= 0) trapStack.splice(idx, 1);
       }
     },
     destroy() {
+      alive = false;
       document.removeEventListener("keydown", handleKeydown);
       const idx = trapStack.indexOf(trapToken);
       if (idx >= 0) trapStack.splice(idx, 1);

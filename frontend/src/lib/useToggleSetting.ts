@@ -12,8 +12,13 @@ export interface ToggleController
   /** True when the backend value could not be read at all. */
   error: Writable<boolean>;
   init: () => Promise<void>;
-  /** Record a value read elsewhere (e.g. a settings snapshot) as hydrated. */
-  hydrate: (value: boolean) => void;
+  /**
+   * Record a value read elsewhere (e.g. a settings snapshot) as hydrated.
+   * `force` is for a re-read the toggle itself requested after its setter
+   * settled: the mid-toggle guard would otherwise refuse it and strand the
+   * optimistic value (the desktop-shortcut rollback never landed).
+   */
+  hydrate: (value: boolean, force?: boolean) => void;
   toggle: () => Promise<void>;
 }
 
@@ -131,10 +136,10 @@ export function createToggle(
         error.set(true);
       }
     },
-    hydrate: (next: boolean) => {
+    hydrate: (next: boolean, force = false) => {
       // A snapshot landing mid-toggle describes the pre-toggle backend; it
       // must not overwrite the optimistic value or its rollback.
-      if (get(loading)) return;
+      if (get(loading) && !force) return;
       generation += 1;
       value.set(next);
       error.set(false);

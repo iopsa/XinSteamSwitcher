@@ -1166,11 +1166,17 @@ async function runRestoreMerge(): Promise<void> {
 				body: tr("SteamGuard_RestoreMerge_SkippedBody", { skipped: plan.skipped ?? 0 }),
 			});
 		}
+		// Escape, the backdrop and the close X dismiss the modal without the
+		// body ever calling onDone: onDismiss settles the same promise as a
+		// cancel, so the finally below discards the stage and the Guard
+		// button unlocks instead of the flow hanging forever. A body button
+		// resolves first; the later resolve(null) is a no-op.
 		const selected = await new Promise<string[] | null>((resolve) => {
 			void openAlertNoButton({
 				title: tr("SteamGuard_RestoreMerge_ChooseTitle"),
 				bodyComponent: SteamGuardRestoreModalBody,
 				bodyProps: { accounts, onDone: resolve },
+				onDismiss: () => resolve(null),
 			});
 		});
 		if (!selected || selected.length === 0) return;

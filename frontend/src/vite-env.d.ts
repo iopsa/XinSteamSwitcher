@@ -24,6 +24,7 @@ interface Window {
   __xssBoot?: {
     ready: () => void
     fail: (stage: string, error: unknown) => void
+    progress: () => void
   }
 }
 

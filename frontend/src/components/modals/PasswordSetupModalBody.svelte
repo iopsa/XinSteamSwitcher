@@ -83,7 +83,7 @@
       autocomplete="new-password"
       aria-invalid={error ? "true" : undefined}
       aria-describedby={error ? errorId : undefined}
-      on:keydown={(e) => e.key === "Enter" && submit()}
+      on:keydown={(e) => e.key === "Enter" && !e.isComposing && submit()}
     />
   </label>
 
@@ -97,7 +97,7 @@
       autocomplete="new-password"
       aria-invalid={error ? "true" : undefined}
       aria-describedby={error ? errorId : undefined}
-      on:keydown={(e) => e.key === "Enter" && submit()}
+      on:keydown={(e) => e.key === "Enter" && !e.isComposing && submit()}
     />
   </label>
 

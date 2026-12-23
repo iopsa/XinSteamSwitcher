@@ -167,6 +167,14 @@
       record(stage, describe(error));
       show();
     },
+    // Boot is several sequential steps, each with its own 8s timeout in
+    // main.ts: four slow-but-progressing steps outlast this watchdog's 12s
+    // and used to raise the failure panel over a boot that was fine. The
+    // deadline is "no progress for 12s", not "not done in 12s".
+    progress: function () {
+      if (booted || panel) return;
+      armTimer();
+    },
   };
 
   window.addEventListener(
@@ -195,10 +203,15 @@
     }
   });
 
-  timer = window.setTimeout(function () {
-    timer = null;
-    if (booted || mounted()) return;
-    record("boot", "nothing rendered within " + Math.round(BOOT_TIMEOUT_MS / 1000) + " seconds");
-    show();
-  }, BOOT_TIMEOUT_MS);
+  function armTimer() {
+    stopTimer();
+    timer = window.setTimeout(function () {
+      timer = null;
+      if (booted || mounted()) return;
+      record("boot", "nothing rendered within " + Math.round(BOOT_TIMEOUT_MS / 1000) + " seconds");
+      show();
+    }, BOOT_TIMEOUT_MS);
+  }
+
+  armTimer();
 })();

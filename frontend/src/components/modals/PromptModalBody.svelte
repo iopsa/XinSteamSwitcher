@@ -11,6 +11,7 @@
   export let componentProps: Record<string, unknown> | undefined = undefined;
   export let initialValue = "";
   export let positiveLabel = "";
+  export let negativeLabel = "";
   export let multiline = false;
   export let inputType: "text" | "password" = "text";
   export let checkboxLabel: string | undefined = undefined;
@@ -79,7 +80,7 @@
         class="modal-input"
         autocomplete="off"
         aria-label={inputLabel}
-        on:keydown={(e) => e.key === "Enter" && ok()}
+        on:keydown={(e) => e.key === "Enter" && !e.isComposing && ok()}
       />
     {:else if multiline}
       <textarea
@@ -99,7 +100,7 @@
         class="modal-input"
         autocomplete="off"
         aria-label={inputLabel}
-        on:keydown={(e) => e.key === "Enter" && ok()}
+        on:keydown={(e) => e.key === "Enter" && !e.isComposing && ok()}
       />
     {/if}
   </div>
@@ -117,6 +118,11 @@
     <button type="button" class="btnicontext modal-primary" on:click={ok}>
       {positiveLabel}
     </button>
+    {#if negativeLabel}
+      <button type="button" class="btnicontext" on:click={() => dispatch("resolve", null)}>
+        {negativeLabel}
+      </button>
+    {/if}
   </div>
 </div>
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { dismissModal } from "../../stores/modal";
   import { t } from "../../stores/i18n";
 
@@ -38,10 +39,23 @@
     selected[steamId64] = (event.currentTarget as HTMLInputElement).checked;
   }
 
+  let finished = false;
+
   function finish(result: string[] | null): void {
+    if (finished) return;
+    finished = true;
     onDone(result);
     dismissModal(undefined, modalId || undefined);
   }
+
+  // Dismissed by Escape/backdrop/X (or torn down with the stack): the opener
+  // is waiting on onDone, so leaving by any path settles it as a cancel.
+  onDestroy(() => {
+    if (!finished) {
+      finished = true;
+      onDone(null);
+    }
+  });
 </script>
 
 <div class="sg-restore">

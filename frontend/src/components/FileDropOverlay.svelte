@@ -7,6 +7,7 @@
   import type { FileDropContext, FileDropTargetDetails } from "../stores/fileDrop";
   import { getDragFileCategory } from "../lib/profileImageDrop";
   import { handleSteamGuardDrop } from "../stores/steamGuardDrop";
+  import { securityStatus } from "../stores/security";
 
   const FILES_DROPPED = AppEvents.FilesDropped;
 
@@ -21,6 +22,10 @@
   }
 
   function dropHandlersActive(): boolean {
+    // Behind the app lock nothing may be dropped into the app: a maFile
+    // import, a QR approval or a profile image landing while locked would
+    // act on accounts the lock exists to protect.
+    if (get(securityStatus).appLocked) return false;
     return (
       get(fileDropInterceptor) !== null ||
       get(backgroundZoneInterceptor) !== null
@@ -111,7 +116,7 @@
       const paths = normalizePaths(ev.data);
       const context: FileDropContext = { target: normalizeDropTarget(ev.data) };
       accountProfileImageDropActive.set(false);
-      if (paths.length === 0) {
+      if (paths.length === 0 || get(securityStatus).appLocked) {
         return;
       }
       if (await handleSteamGuardDrop(paths)) {

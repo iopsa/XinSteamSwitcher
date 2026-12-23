@@ -27,6 +27,21 @@
     markToastsReady()
   })
 
+  // Dismissing the toast whose close button has focus would drop focus to
+  // <body> (outside a modal trap, if one is open); move it to the next
+  // toast's close button when there is one.
+  function onClose(id: string, event: MouseEvent): void {
+    const button = event.currentTarget as HTMLButtonElement;
+    const hadFocus = document.activeElement === button;
+    const root = button.closest('.toast-root');
+    dismissToastById(id);
+    if (hadFocus) {
+      requestAnimationFrame(() => {
+        root?.querySelector<HTMLButtonElement>('.toast__close')?.focus();
+      });
+    }
+  }
+
   function typeClass(type: string): string {
     const t = type.toLowerCase()
     if (t === 'success' || t === 'warning' || t === 'error' || t === 'info') {
@@ -70,7 +85,7 @@
           type="button"
           class="toast__close"
           aria-label={$translate("Aria_DismissNotification")}
-          on:click|stopPropagation={() => dismissToastById(t.id)}
+          on:click|stopPropagation={(e) => onClose(t.id, e)}
         >
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
             <path

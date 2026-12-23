@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AccountRowProjection } from "../../components/PlatformAccountAdapter";
-import { hasActiveAccountTags, mergeGameStatsByAccount, sortAccountIds } from "./accountPageModel";
+import { buildAccountSearchRows, hasActiveAccountTags, mergeGameStatsByAccount, sortAccountIds, type SearchHayCache } from "./accountPageModel";
 
 type Row = {
   id: string;
@@ -35,5 +35,40 @@ describe("accountPageModel", () => {
 
   it("refuses to sort an empty list so no empty order gets saved", () => {
     expect(sortAccountIds([], () => undefined, rows, "alpha_asc")).toBeNull();
+  });
+  it("does not serve a haystack cached for a different query", () => {
+    // Steam's haystack only carries the SteamID64 for id-like queries: a
+    // text search first must not poison the id search that follows.
+    const account = { id: "a", name: "Alpha", steamId64: "76561198000000001" };
+    const projection = {
+      id: (row: typeof account) => row.id,
+      name: (row: typeof account) => row.name,
+      accountLogin: (row: typeof account) => row.name,
+      imageUrl: () => "",
+      imagePending: () => false,
+      manualProfileImage: () => false,
+      searchHay: (row: typeof account, query: string) =>
+        /^\d{5,}$/.test(query) ? `${row.name}\n${row.steamId64}` : row.name,
+    } as never;
+    const cache: SearchHayCache = new Map();
+    const build = (query: string) =>
+      buildAccountSearchRows({
+        accounts: [account],
+        rows: projection,
+        query,
+        max: 10,
+        rowVersions: {},
+        avatarEpoch: {},
+        searchHayCache: cache,
+        offlineMode: false,
+        profileFallback: "",
+        accountBadge: "Account",
+        platformKey: "Steam",
+        streamer: false,
+        avatarSalt: "",
+      });
+    expect(build("alpha")).toHaveLength(1);
+    expect(build("76561198000000001")).toHaveLength(1);
+    expect(build("76561198000000002")).toHaveLength(0);
   });
 });

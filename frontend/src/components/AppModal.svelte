@@ -101,7 +101,7 @@
           componentProps={entry.bodyProps}
           modalId={entry.id}
           positiveLabel={entry.positiveLabel ?? (entry.style === "yesno" ? $t("Yes") : $t("Ok"))}
-          negativeLabel={entry.negativeLabel ?? $t("No")}
+          negativeLabel={entry.negativeLabel ?? (entry.style === "yesno" ? $t("No") : $t("Button_Cancel"))}
           style={entry.style}
           on:resolve={(e) => onResolve(entry.id, e)}
         />
@@ -113,6 +113,7 @@
           modalId={entry.id}
           initialValue={entry.initialValue ?? ""}
           positiveLabel={entry.positiveLabel ?? $t("Ok")}
+          negativeLabel={entry.negativeLabel ?? $t("Button_Cancel")}
           multiline={entry.multiline ?? false}
           inputType={entry.inputType}
           checkboxLabel={entry.checkboxLabel}
@@ -147,6 +148,7 @@
           soughtFilename={entry.soughtFilename ?? ""}
           suggestedFolder={entry.suggestedFolder ?? ""}
           positiveLabel={entry.positiveLabel ?? (!(entry.dirsOnly ?? true) ? $t("Modal_Button_Select") : $t("Modal_SetUserdata_ChooseFolder"))}
+          negativeLabel={entry.negativeLabel ?? $t("Button_Cancel")}
           showPortableButton={entry.showPortableButton ?? false}
           on:resolve={(e) => onResolve(entry.id, e)}
         />

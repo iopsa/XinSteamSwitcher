@@ -54,7 +54,7 @@
     type TagFilterMode,
   } from "../lib/accountTagsContext";
   import { closeSearchOverlay, searchOverlayCtrl } from "../stores/searchOverlay";
-  import { platformListSort, type PlatformSortKind } from "../stores/platformListSort";
+  import { createPlatformSortConsumer, type PlatformSortKind } from "../stores/platformListSort";
   import { actionBarStatus, fileDropInterceptor, accountProfileImageDropActive } from "../stores/fileDrop";
   import { sanitizeHtml } from "../lib/sanitizeHtml";
   import { scrollBlurState } from "../lib/scrollBlur";
@@ -203,7 +203,11 @@
   let offSort: (() => void) | undefined;
   let offWindowFocus: (() => void) | undefined;
   let lastHandledActionId = 0;
-  let lastHandledSortId = 0;
+  // A sort picked before the list has loaded (Settings, or a remount whose
+  // accounts are still in flight) waits here instead of sorting an empty
+  // list into nothing; consuming it clears the store signal so a later
+  // remount cannot replay it over a manual drag order.
+  const sortConsumer = createPlatformSortConsumer((kind) => applyPlatformSort(kind));
   const accountLoadGuard = createLatestRequestGuard();
 
   let gameStatsByAccount: Record<string, Record<string, Record<string, GameStatMetricDTO>>> = {};
@@ -477,12 +481,23 @@
     }, getAccountActionsCtx());
   }
 
+  /** Persists a new order; a failed save rolls the grid back and says so. */
+  function persistOrder(ids: string[], previous: string[]): void {
+    adapter.saveOrder(ids).catch((e: unknown) => {
+      // Only roll back if nothing newer has replaced this order meanwhile.
+      if (accountIds === ids) accountIds = previous;
+      pushToast({ type: "error", message: formatToastWithError($t("Toast_SaveFailed"), e), duration: 8000 });
+    });
+  }
+
   function applyPlatformSort(kind: PlatformSortKind): void {
     const ids = sortAccountIds(accountIds, accountById, adapter, kind);
     if (!ids) return;
+    const previous = accountIds;
     accountIds = ids;
-    adapter.saveOrder(ids).catch(() => {});
+    persistOrder(ids, previous);
   }
+
 
   function accountDisplayName(id: string): string {
     const acc = accountById(id);
@@ -786,6 +801,7 @@
       ({ accounts, accountIds, selectedId } = state);
       setAvatarEpoch(state.avatarEpoch);
       accountsLoading = false;
+      sortConsumer.setReady();
       if (listChanged || !nonCriticalWorkStarted) deferNonCriticalAccountWork(accountIds);
 
       void (async () => {
@@ -984,11 +1000,7 @@
     void loadAccounts();
     void GetPlatformExeIcon(name).then((u: string) => platformExeIconUrl.set(u ?? ""));
 
-    offSort = platformListSort.subscribe((sig) => {
-      if (!sig || sig.id <= lastHandledSortId) return;
-      lastHandledSortId = sig.id;
-      applyPlatformSort(sig.kind);
-    });
+    offSort = sortConsumer.start();
 
     offPlatformAction = platformAction.subscribe((v) => {
       if (!v || v.id === lastHandledActionId) return;
@@ -1133,7 +1145,7 @@
           itemAriaLabel={accountGridLabel}
           activeItem={selectedId || undefined}
           selectOnArrow={true}
-          on:reorder={(e) => { accountIds = e.detail.items; adapter.saveOrder(e.detail.items).catch(() => {}); }}
+          on:reorder={(e) => { const previous = accountIds; accountIds = e.detail.items; persistOrder(e.detail.items, previous); }}
           on:itemclick={onItemClick}
         >
           <svelte:fragment slot="item" let:rowId>

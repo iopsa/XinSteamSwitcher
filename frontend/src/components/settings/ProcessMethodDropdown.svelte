@@ -14,6 +14,7 @@
 
   const dispatch = createEventDispatcher();
   let open = false;
+  const menuId = `process-method-menu-${Math.random().toString(36).slice(2, 9)}`;
 
   function toggle(): void {
     if (!disabled) open = !open;
@@ -28,20 +29,23 @@
 
 <SettingsField {label} {tooltip} {disabled}>
   <div class="dropdown" class:show={open} use:dropdownDismiss={open} on:dismiss={() => (open = false)}>
-    <button type="button" class="dropdown-toggle" on:click={toggle}>
+    <button type="button" class="dropdown-toggle" aria-haspopup="menu" aria-expanded={open} aria-controls={menuId} {disabled} on:click={toggle}>
       {labelFn(current)}
       <span class="caret" aria-hidden="true"></span>
     </button>
     {#if open}
       <ul
+        id={menuId}
+        role="menu"
+        aria-label={label}
         class="custom-dropdown-menu dropdown-menu"
         use:viewportDropdown
         in:scaleFade={{ start: 0.96, duration: DUR.instant }}
         out:scaleFade={{ start: 0.98, duration: DUR.instant }}
       >
         {#each values as v}
-          <li>
-            <button type="button" class="dropdown-item" on:click={() => select(v)}>
+          <li role="none">
+            <button type="button" class="dropdown-item" role="menuitemradio" aria-checked={v === current} on:click={() => select(v)}>
               {labelFn(v)}
             </button>
           </li>

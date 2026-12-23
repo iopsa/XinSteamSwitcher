@@ -52,6 +52,15 @@
 
   /** Which sidebar category this instance renders; "all" keeps the old full list. */
   export let category: "all" | "behavior" | "security" | "tools" = "all";
+  /**
+   * Whether this instance owns the load banner. Every category instance
+   * hydrates from the same snapshot, so the banner belongs in whichever
+   * panel is on screen — it used to be Behavior-only, leaving Security and
+   * Tools with silently unhydrated toggles and no retry. Pages with several
+   * instances pass false for the extras while searching, when every panel
+   * is visible at once and the banner would repeat.
+   */
+  export let showLoadBanner = true;
   $: showBehavior = category === "all" || category === "behavior";
   $: showSecurity = category === "all" || category === "security";
   $: showTools = category === "all" || category === "tools";
@@ -82,12 +91,14 @@
     if (!commandPaletteHotkeyCaptureActive) return;
     commandPaletteHotkeyCaptureActive = false;
     window.removeEventListener("keydown", onCommandPaletteHotkeyCaptureKeydown, true);
+    window.removeEventListener("blur", stopCommandPaletteHotkeyCapture);
   }
 
   function startCommandPaletteHotkeyCapture(): void {
     if (commandPaletteHotkeyCaptureActive) return;
     commandPaletteHotkeyCaptureActive = true;
     window.addEventListener("keydown", onCommandPaletteHotkeyCaptureKeydown, true);
+    window.addEventListener("blur", stopCommandPaletteHotkeyCapture);
   }
 
   function toggleCommandPaletteHotkeyCapture(): void {
@@ -98,8 +109,18 @@
     startCommandPaletteHotkeyCapture();
   }
 
+  let hotkeyCaptureButtonEl: HTMLButtonElement | null = null;
+
   function onCommandPaletteHotkeyCaptureKeydown(e: KeyboardEvent): void {
     if (!commandPaletteHotkeyCaptureActive) return;
+    // The settings panels stay mounted while hidden: switching category
+    // mid-capture left this listener swallowing every keypress in the app
+    // and binding the next one as the hotkey. A capture whose button is no
+    // longer on screen is over, and the key belongs to whoever pressed it.
+    if (!hotkeyCaptureButtonEl || hotkeyCaptureButtonEl.closest("[hidden]") || hotkeyCaptureButtonEl.getClientRects().length === 0) {
+      stopCommandPaletteHotkeyCapture();
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     if (e.key === "Escape") {
@@ -248,26 +269,35 @@
     (v) => PlatformService.SetDesktopHomeShortcut(v),
     get(t)("Settings_DesktopShortcut"),
   );
-  async function refreshDesktopShortcutState(): Promise<void> {
+  async function refreshDesktopShortcutState(force = false): Promise<boolean> {
     try {
-      desktopHomeShortcut.hydrate(await PlatformService.GetDesktopHomeShortcutExists());
+      desktopHomeShortcut.hydrate(await PlatformService.GetDesktopHomeShortcutExists(), force);
+      return true;
     } catch {
-      desktopHomeShortcut.hydrate(false);
+      return false;
     }
   }
   desktopHomeShortcut.toggle = async () => {
     if (!get(desktopHomeShortcut.hydrated) || get(desktopHomeShortcut.loading)) return;
-    const next = !get(desktopHomeShortcut.value);
+    const prev = get(desktopHomeShortcut.value);
+    const next = !prev;
     desktopHomeShortcut.loading.set(true);
     desktopHomeShortcut.value.set(next);
     try {
       await PlatformService.SetDesktopHomeShortcut(next);
-      await refreshDesktopShortcutState();
+      // Forced: loading is still true, and the hydrate guard would refuse
+      // the re-read and leave the optimistic value unverified.
+      if (!(await refreshDesktopShortcutState(true))) {
+        desktopHomeShortcut.hydrate(next, true);
+      }
       pushToast({ type: "success", message: get(t)("Toast_SavedItem", { item: get(t)("Settings_DesktopShortcut") }), duration: 4000 });
     } catch (e) {
       /* The shortcut either exists on disk or it doesn't — re-read rather than
-         assume the failed call left the previous state intact. */
-      await refreshDesktopShortcutState();
+         assume the failed call left the previous state intact. If even the
+         re-read fails, roll back to the pre-toggle value. */
+      if (!(await refreshDesktopShortcutState(true))) {
+        desktopHomeShortcut.hydrate(prev, true);
+      }
       pushToast({ type: "error", message: formatToastWithError($t("Toast_SaveFailed"), e), duration: 8000 });
     } finally {
       desktopHomeShortcut.loading.set(false);
@@ -561,9 +591,9 @@
   });
 </script>
 
-{#if showBehavior && settingsLoading}
+{#if showLoadBanner && settingsLoading}
   <p class="settings-note" role="status" aria-busy="true">{$t("Settings_Loading")}</p>
-{:else if showBehavior && settingsLoadFailed}
+{:else if showLoadBanner && settingsLoadFailed}
   <div class="settings-note settings-load-error" role="alert">
     <span>{$t("Settings_LoadFailed")}</span>
     <button type="button" class="btnicontext" on:click={() => void retrySettingsLoad()}>
@@ -621,6 +651,7 @@
   <SettingsField label={$t("Settings_CommandPaletteHotkey")}>
     <button
       type="button"
+      bind:this={hotkeyCaptureButtonEl}
       class="btnicontext hotkey-button"
       class:capturing={commandPaletteHotkeyCaptureActive}
       aria-pressed={commandPaletteHotkeyCaptureActive}

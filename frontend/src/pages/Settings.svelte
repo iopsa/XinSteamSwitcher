@@ -58,11 +58,11 @@
       </div>
 
       <div class="settings-panel" hidden={!searching && activeCategory !== "security"}>
-        <div class="settings-panel__card"><SystemSettings category="security" /></div>
+        <div class="settings-panel__card"><SystemSettings category="security" showLoadBanner={!searching} /></div>
       </div>
 
       <div class="settings-panel" hidden={!searching && activeCategory !== "tools"}>
-        <div class="settings-panel__card"><SystemSettings category="tools" /></div>
+        <div class="settings-panel__card"><SystemSettings category="tools" showLoadBanner={!searching} /></div>
       </div>
 
       {#if visibleGroups === 0}

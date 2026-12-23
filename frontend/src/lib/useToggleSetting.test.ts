@@ -179,4 +179,20 @@ describe("createToggle side-effect rollback", () => {
     await toggling;
     expect(get(controller.value)).toBe(false);
   });
+  it("a forced hydrate lands mid-toggle for the toggle's own re-read", async () => {
+    // The desktop-shortcut toggle re-reads the backend after its setter
+    // settles, while loading is still true; the snapshot guard refused that
+    // hydrate and stranded the optimistic value on a failed toggle.
+    let reject = (_e: Error): void => {};
+    const pending = new Promise<void>((_resolve, rej) => { reject = rej; });
+    const controller = createToggle(async () => false, () => pending, "label");
+    await controller.init();
+    const toggling = controller.toggle();
+    expect(get(controller.value)).toBe(true);
+    controller.hydrate(false, true);
+    expect(get(controller.value)).toBe(false);
+    reject(new Error("nope"));
+    await toggling;
+    expect(get(controller.value)).toBe(false);
+  });
 });

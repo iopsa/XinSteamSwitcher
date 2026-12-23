@@ -269,6 +269,10 @@
     }
     if (result.type === "move") {
       selectedIndex = result.selectedIndex;
+      // Identity follows the move: the rows-changed block resolves the
+      // selection by key, so leaving the old key here snapped the highlight
+      // straight back and Enter picked the row the user had moved away from.
+      selectedKey = combined[result.selectedIndex]?.key ?? null;
       e.preventDefault();
       return;
     }

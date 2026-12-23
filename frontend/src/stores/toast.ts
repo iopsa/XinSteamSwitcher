@@ -86,6 +86,12 @@ function scheduleRemoval(id: string, ms: number): void {
   timers.set(
     id,
     setTimeout(() => {
+      // A toast must not expire unseen while the window is hidden; it
+      // waits, in short hops, until it can actually be read.
+      if (typeof document !== "undefined" && document.hidden) {
+        scheduleRemoval(id, 1000)
+        return
+      }
       timers.delete(id)
       popOneOccurrence(id)
     }, ms)

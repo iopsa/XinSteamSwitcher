@@ -87,7 +87,7 @@
   }
 
   function onAddressKey(event: KeyboardEvent): void {
-    if (event.key === "Enter") {
+    if (event.key === "Enter" && !event.isComposing) {
       navigate(displayed);
     } else if (event.key === "Escape") {
       draft = null;

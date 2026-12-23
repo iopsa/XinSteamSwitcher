@@ -14,7 +14,10 @@ export type AccountImagePickState = {
   manual: boolean;
 };
 
-export type SearchHayCache = Map<string, { v: number; text: string }>;
+// `q` is part of the identity: a haystack may depend on the query itself
+// (Steam only adds the SteamID64 for id-like queries), so a text cached for
+// one query must not answer another.
+export type SearchHayCache = Map<string, { v: number; q: string; text: string }>;
 
 export type GameStatsByAccount = Record<
   string,
@@ -189,9 +192,9 @@ export function buildAccountSearchRows<T>(
     const id = params.rows.id(account);
     const version = params.rowVersions[id] ?? 0;
     const hit = params.searchHayCache.get(id);
-    if (hit && hit.v === version) return hit.text;
+    if (hit && hit.v === version && hit.q === trimmed) return hit.text;
     const text = params.rows.searchHay(account, trimmed).toLowerCase();
-    params.searchHayCache.set(id, { v: version, text });
+    params.searchHayCache.set(id, { v: version, q: trimmed, text });
     return text;
   };
   const matches = (text: string) => queryWords.every((word) => text.includes(word));

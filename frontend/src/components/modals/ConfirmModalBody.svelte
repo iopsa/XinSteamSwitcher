@@ -29,15 +29,15 @@
     {componentProps}
     {modalId}
   />
-  <div class="modal-inline-actions settingsCol inputAndButton">
+  <div class="modal-inline-actions settingsCol inputAndButton" data-confirm-style={style}>
     <span class="modal-actions-spacer"></span>
     <button type="button" class="btnicontext modal-primary" on:click={positive}>
       {positiveLabel}
     </button>
-    {#if style === "yesno"}
-      <button type="button" class="btnicontext" on:click={negative}>
-        {negativeLabel}
-      </button>
-    {/if}
+    <!-- Both styles get their negative button: okcancel rendered only the
+         positive one, so Retry/Cancel confirms offered no visible Cancel. -->
+    <button type="button" class="btnicontext" on:click={negative}>
+      {negativeLabel}
+    </button>
   </div>
 </div>
