@@ -85,11 +85,11 @@
   box-sizing: border-box;
   display: grid;
   position: relative;
-  grid-template-columns: repeat(auto-fill, 100px);
-  // Tiles keep their fixed width; the width left over once auto-fill has packed
-  // the row is spread between them instead of collecting as dead space on the
-  // right. gap stays the floor, so tiles never touch.
-  justify-content: space-between;
+  // Fluid tiles (design B): card width tracks ~9.2% of the viewport width,
+  // clamped so small windows keep the classic 100px tile and 4K stops at
+  // 175px. Combined with the automatic interface zoom this keeps the
+  // physical card size proportional at every resolution.
+  grid-template-columns: repeat(auto-fill, minmax(clamp(100px, 9.2vw, 175px), 1fr));
   grid-auto-rows: minmax(min-content, max-content);
   width: 100%;
   height: 100%;
@@ -169,8 +169,8 @@
 }
 
 .placeHolderAcc {
-  width: 100px;
-  min-height: 135px;
+  width: 100%;
+  min-height: max(135px, calc(clamp(100px, 9.2vw, 175px) * 1.17));
   border: 2px dashed var(--accent-border-strong);
   background: var(--code-background);
 }
@@ -180,8 +180,8 @@
 }
 
 .acc_list_item--skeleton {
-  width: 100px;
-  min-height: 135px;
+  width: 100%;
+  min-height: max(135px, calc(clamp(100px, 9.2vw, 175px) * 1.17));
   padding: 0.35rem 0.25rem 0.5rem;
   border: 0.1em solid var(--accent-border-strong);
   background: var(--code-background);
@@ -207,8 +207,8 @@
 }
 
 .acc_skeleton_avatar {
-  width: 64px;
-  height: 64px;
+  width: 62%;
+  aspect-ratio: 1;
   border-radius: var(--radius-card);
 }
 
@@ -300,9 +300,11 @@ label.acc {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
-  min-width: 100px;
-  max-width: 100px;
-  min-height: 135px;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  min-height: max(135px, calc(clamp(100px, 9.2vw, 175px) * 1.17));
+  box-sizing: border-box;
   // Stretched by .acc_list_item_inner to the row's height; a percentage here
   // would resolve against a wrapper that has none.
   height: auto;
@@ -347,8 +349,9 @@ label.acc {
   > img {
     -webkit-user-drag: none;
     display: inline-block;
-    width: 6em;
-    height: 6em;
+    width: 62%;
+    aspect-ratio: 1;
+    height: auto;
     margin-bottom: 0.5em;
     border-radius: var(--radius-card);
     border: 2px solid transparent;
@@ -357,8 +360,8 @@ label.acc {
   .steam-acc-avatar-wrap {
     position: relative;
     display: inline-block;
-    width: 6em;
-    height: 6em;
+    width: 62%;
+    aspect-ratio: 1;
     margin-bottom: 0.75em;
     vertical-align: top;
   }
@@ -418,7 +421,7 @@ label.acc {
   }
 
   h6 {
-    max-width: 9em;
+    max-width: 100%;
     margin: 0;
     overflow: hidden;
     font-size: 1em;
@@ -427,7 +430,7 @@ label.acc {
   }
 
   p {
-    max-width: 9em;
+    max-width: 100%;
     margin: 0 auto;
     overflow: hidden;
     color: var(--text-muted-gray);
@@ -438,7 +441,7 @@ label.acc {
 
   .acc_broken_badge {
     display: block;
-    max-width: 9em;
+    max-width: 100%;
     margin: 0 auto 0.35rem;
     overflow: hidden;
     color: var(--red);
