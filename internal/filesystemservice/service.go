@@ -1,4 +1,4 @@
-package main
+package filesystemservice
 
 import (
 	"os"
@@ -8,7 +8,8 @@ import (
 	"strings"
 )
 
-type FilesystemService struct{}
+// Service is the Wails-bound filesystem service behind the path picker.
+type Service struct{}
 
 type FsDirEntry struct {
 	Name  string `json:"name"`
@@ -35,7 +36,7 @@ const (
 	RootKindNetworkDrive = "network-drive"
 )
 
-func (f *FilesystemService) StatPath(raw string) PathStat {
+func (f *Service) StatPath(raw string) PathStat {
 	p := strings.TrimSpace(raw)
 	if p == "" {
 		return PathStat{}
@@ -62,7 +63,7 @@ func (f *FilesystemService) StatPath(raw string) PathStat {
 }
 
 // ListRoots returns every drive, followed by the user's own folders.
-func (f *FilesystemService) ListRoots() ([]FsRoot, error) {
+func (f *Service) ListRoots() ([]FsRoot, error) {
 	return append(driveRoots(), userFolderRoots()...), nil
 }
 
@@ -91,7 +92,7 @@ func userFolderRoots() []FsRoot {
 	return out
 }
 
-func (f *FilesystemService) ListDir(dirPath string) ([]FsDirEntry, error) {
+func (f *Service) ListDir(dirPath string) ([]FsDirEntry, error) {
 	dirPath = strings.TrimSpace(dirPath)
 	if dirPath == "" {
 		return nil, os.ErrInvalid

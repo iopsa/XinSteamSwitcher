@@ -6,7 +6,6 @@ import (
 	"log"
 	"log/slog"
 	"os"
-	"reflect"
 
 	"XinSteamSwitcher/internal/accounttags"
 	"XinSteamSwitcher/internal/actionlog"
@@ -15,6 +14,7 @@ import (
 	"XinSteamSwitcher/internal/cli"
 	"XinSteamSwitcher/internal/controllerinput"
 	"XinSteamSwitcher/internal/crashlog"
+	"XinSteamSwitcher/internal/filesystemservice"
 	"XinSteamSwitcher/internal/gamestats"
 	"XinSteamSwitcher/internal/gzipfs"
 	"XinSteamSwitcher/internal/ipc"
@@ -33,16 +33,18 @@ import (
 	"XinSteamSwitcher/internal/tray"
 	"XinSteamSwitcher/internal/winutil"
 
+	_ "XinSteamSwitcher/internal/assets"
+
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 //go:embed all:frontend/dist
-var assets embed.FS
+var frontendDist embed.FS
 
 // The production build stores most of frontend/dist gzipped; the wrapper hides
 // that from every consumer, so both the asset server and the platform art
 // lookup take this rather than the raw embed.
-var frontendAssets = gzipfs.New(assets)
+var frontendAssets = gzipfs.New(frontendDist)
 
 //go:embed build/trayicon.png
 var trayIconPNG []byte
@@ -60,7 +62,6 @@ var (
 	controllerSvc   = controllerinput.NewService()
 	securitySvc     = security.NewService()
 	serverPickerSvc = serverpicker.NewService()
-
 )
 
 func init() {
@@ -251,7 +252,7 @@ func main() {
 	legacyinstall.StartupCleanup(exeDir)
 
 	services := serviceList()
-	if err := validateWailsServices(services); err != nil {
+	if err := app.ValidateServices(services); err != nil {
 		panic(err)
 	}
 
@@ -282,7 +283,7 @@ func serviceList() []application.Service {
 	steamBrowserSvc = steambrowser.NewService(steamguard.NewBrowserSessionSource(steamGuardSvc), browserDataPath, true)
 
 	return []application.Service{
-		application.NewService(&FilesystemService{}),
+		application.NewService(&filesystemservice.Service{}),
 		application.NewService(platformSvc),
 		application.NewService(steamSvc),
 		application.NewService(steamGuardSvc),
@@ -294,24 +295,6 @@ func serviceList() []application.Service {
 		application.NewService(steamBrowserSvc),
 		application.NewService(serverPickerSvc),
 	}
-}
-
-func validateWailsServices(services []application.Service) error {
-	for i, service := range services {
-		instance := service.Instance()
-		if instance == nil {
-			return fmt.Errorf("invalid Wails service at index %d: nil instance", i)
-		}
-
-		value := reflect.ValueOf(instance)
-		switch value.Kind() {
-		case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Ptr, reflect.Slice:
-			if value.IsNil() {
-				return fmt.Errorf("invalid Wails service at index %d: typed-nil instance (%T)", i, instance)
-			}
-		}
-	}
-	return nil
 }
 
 func loadStartupSettings() (platform.AppSettings, error) {

@@ -23,7 +23,7 @@ func seedStartupEnv(tb testing.TB) {
 	platform.ResetPathSingletonsForTest(exeDir)
 	paths.ResetForTest(filepath.Join(exeDir, "XinSteamSwitcher"))
 
-	raw, err := os.ReadFile(filepath.Join("..", "..", "Platforms.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "assets", "Platforms.json"))
 	if err != nil {
 		tb.Skipf("Platforms.json unavailable: %v", err)
 	}

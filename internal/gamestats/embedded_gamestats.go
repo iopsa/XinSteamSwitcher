@@ -2,7 +2,7 @@ package gamestats
 
 var embeddedGameStatsJSON []byte
 
-// SetEmbeddedGameStatsJSON is called from main (single //go:embed at module root).
+// SetEmbeddedGameStatsJSON is called from internal/assets, which embeds the shipped catalog.
 func SetEmbeddedGameStatsJSON(b []byte) {
 	embeddedGameStatsJSON = append([]byte(nil), b...)
 }

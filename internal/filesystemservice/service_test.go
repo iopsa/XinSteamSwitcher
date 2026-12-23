@@ -1,4 +1,4 @@
-package main
+package filesystemservice
 
 import (
 	"os"
@@ -6,7 +6,7 @@ import (
 )
 
 func TestListRootsPutsUserFoldersAfterDrives(t *testing.T) {
-	f := &FilesystemService{}
+	f := &Service{}
 	roots, err := f.ListRoots()
 	if err != nil {
 		t.Fatal(err)

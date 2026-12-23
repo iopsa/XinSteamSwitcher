@@ -1,5 +1,5 @@
 <script lang="ts">
-  import * as FilesystemService from "../../../bindings/XinSteamSwitcher/filesystemservice";
+  import * as FilesystemService from "../../../bindings/XinSteamSwitcher/internal/filesystemservice/service.js";
   import {
     normalizeDisplayPath,
     sameFsPath,

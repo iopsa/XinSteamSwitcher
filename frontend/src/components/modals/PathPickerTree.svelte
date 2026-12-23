@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount, setContext, tick } from "svelte";
   import { get, writable, type Writable } from "svelte/store";
-  import * as FilesystemService from "../../../bindings/XinSteamSwitcher/filesystemservice";
+  import * as FilesystemService from "../../../bindings/XinSteamSwitcher/internal/filesystemservice/service.js";
   import PathPickerNode from "./PathPickerNode.svelte";
   import { normalizeDisplayPath, treeRowKey } from "../../lib/fsPaths";
   import { motionEnabled } from "../../lib/animation";

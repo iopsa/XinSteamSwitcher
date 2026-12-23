@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"io/fs"
@@ -11,7 +11,7 @@ import (
 // Steam-only build: the auto-updater must stay removed so an update
 // can never overwrite this build with a multi-platform release.
 func TestNoUpstreamUpdater(t *testing.T) {
-	src, err := os.ReadFile("main.go")
+	src, err := os.ReadFile("../../main.go")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +26,7 @@ func TestNoUpstreamUpdater(t *testing.T) {
 // XSS sends no usage stats, crash reports, or feedback to TcNo/upstream.
 // The api package must not regain those endpoints.
 func TestNoUpstreamTelemetryEndpoints(t *testing.T) {
-	src, err := os.ReadFile("internal/api/api.go")
+	src, err := os.ReadFile("../api/api.go")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,11 +52,12 @@ func TestNoTcNoRuntimeEndpoints(t *testing.T) {
 			t.Fatalf("%s references a tcno.co endpoint; XSS must not contact TcNo", path)
 		}
 	}
-	err := filepath.WalkDir("internal", func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() || !strings.HasSuffix(path, ".go") {
+		// This file names the banned endpoint in its own assertions.
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || d.Name() == "main_guard_test.go" {
 			return nil
 		}
 		body, err := os.ReadFile(path)
@@ -69,7 +70,7 @@ func TestNoTcNoRuntimeEndpoints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"main.go", "GameStats.json"} {
+	for _, path := range []string{"../../main.go", "../assets/GameStats.json"} {
 		body, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
