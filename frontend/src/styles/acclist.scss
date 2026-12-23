@@ -85,11 +85,15 @@
   box-sizing: border-box;
   display: grid;
   position: relative;
-  // Fluid tiles (design B): card width tracks ~9.2% of the viewport width,
-  // clamped so small windows keep the classic 100px tile and 4K stops at
-  // 175px. Combined with the automatic interface zoom this keeps the
-  // physical card size proportional at every resolution.
-  grid-template-columns: repeat(auto-fill, minmax(clamp(100px, 9.2vw, 175px), 1fr));
+  // Fixed five columns: 20 accounts are four rows, scrolled vertically
+  // inside the grid while the action bar stays put. Cards stay fluid -
+  // they fill their column up to the 175px tile cap (955px grid), and
+  // shrink with the window below that; the automatic interface zoom
+  // keeps the physical size proportional at every resolution.
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  container-type: inline-size;
+  max-width: 955px;
+  margin-inline: auto;
   grid-auto-rows: minmax(min-content, max-content);
   width: 100%;
   height: 100%;
@@ -170,7 +174,7 @@
 
 .placeHolderAcc {
   width: 100%;
-  min-height: max(135px, calc(clamp(100px, 9.2vw, 175px) * 1.17));
+  min-height: max(135px, calc((100cqw - 80px) / 5 * 1.17));
   border: 2px dashed var(--accent-border-strong);
   background: var(--code-background);
 }
@@ -181,7 +185,7 @@
 
 .acc_list_item--skeleton {
   width: 100%;
-  min-height: max(135px, calc(clamp(100px, 9.2vw, 175px) * 1.17));
+  min-height: max(135px, calc((100cqw - 80px) / 5 * 1.17));
   padding: 0.35rem 0.25rem 0.5rem;
   border: 0.1em solid var(--accent-border-strong);
   background: var(--code-background);
@@ -303,7 +307,7 @@ label.acc {
   width: 100%;
   min-width: 0;
   max-width: none;
-  min-height: max(135px, calc(clamp(100px, 9.2vw, 175px) * 1.17));
+  min-height: max(135px, calc((100cqw - 80px) / 5 * 1.17));
   box-sizing: border-box;
   // Stretched by .acc_list_item_inner to the row's height; a percentage here
   // would resolve against a wrapper that has none.
