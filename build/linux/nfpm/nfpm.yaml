@@ -7,7 +7,7 @@
 name: "xinsteamswitcher"
 arch: ${GOARCH}
 platform: "linux"
-version: "0.1.1"
+version: "0.1.2"
 section: "utils"
 priority: "optional"
 maintainer: ${GIT_COMMITTER_NAME} <${GIT_COMMITTER_EMAIL}>

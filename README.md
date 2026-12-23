@@ -10,7 +10,7 @@
 </p>
 
 **XinSteamSwitcher (XSS)** does **Steam + Steam Guard only**, with its
-own black-and-orange identity. Current version: **v0.1.1**.
+own black-and-orange identity. Current version: **v0.1.2**.
 
 Licensed under the **MIT License**. See [LICENSE](LICENSE).
 

@@ -11,7 +11,7 @@ info:
   description: "Steam account switcher with Steam Guard authenticator (XinSteamSwitcher / XSS)" # The application description
   copyright: "Copyright (c) 2026 Viko" # Copyright text
   comments: "XinSteamSwitcher (XSS), MIT License" # Comments
-  version: "0.1.1" # The application version (semver)
+  version: "0.1.2" # The application version (semver)
   # cfBundleIconName: "appicon" # The macOS icon name in Assets.car icon bundles (optional)
   #                               # Should match the name of your .icon file without the extension
   #                               # If not set and Assets.car exists, defaults to "appicon"
