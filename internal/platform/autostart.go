@@ -35,9 +35,14 @@ func SyncAutostartPreference(app *application.App, enabled, elevated bool) error
 		return syncWindowsAutostart(app, enabled, elevated)
 	}
 	err := applyWailsAutostart(app, enabled)
-	if err == nil || errors.Is(err, application.ErrAutostartNotSupported) {
+	if err == nil {
 		return nil
 	}
+	if errors.Is(err, application.ErrAutostartNotSupported) && !enabled {
+		return nil // nothing was ever registered on this platform
+	}
+	// Enabling on a platform without autostart support used to report
+	// success while registering nothing.
 	return err
 }
 
@@ -69,9 +74,12 @@ func syncWindowsAutostart(app *application.App, enabled, elevated bool) error {
 	self = filepath.Clean(self)
 
 	wantTask := enabled && elevated
-	// Registering and removing the task both need elevation, so this fails on
-	// every unelevated run. That is not an error to report: the Run entry below
-	// covers it, and the next elevated start reconciles the pair.
+	// Registering the task needs elevation, so it fails on every
+	// unelevated run; the Run entry below covers that and the next
+	// elevated start reconciles the pair. Removing the task failing is
+	// different: when autostart is being turned off (or de-elevated), a
+	// leftover task would keep launching the app at sign-in, so that
+	// failure must be reported instead of a false success.
 	taskErr := winutil.SetStartupTrayTask(self, wantTask)
 	if taskErr != nil {
 		log.Printf("autostart: scheduled task (elevated startup): %v", taskErr)
@@ -80,7 +88,13 @@ func syncWindowsAutostart(app *application.App, enabled, elevated bool) error {
 	// A Run entry cannot start elevated, so it stays the fallback: a UAC prompt
 	// at sign-in beats not starting at all.
 	wantRunEntry := enabled && (!wantTask || taskErr != nil)
-	return setWindowsRunEntry(app, wantRunEntry)
+	if err := setWindowsRunEntry(app, wantRunEntry); err != nil {
+		return err
+	}
+	if taskErr != nil && !wantTask {
+		return taskErr
+	}
+	return nil
 }
 
 func setWindowsRunEntry(app *application.App, enabled bool) error {

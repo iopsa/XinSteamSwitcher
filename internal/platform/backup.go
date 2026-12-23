@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"XinSteamSwitcher/internal/fsutil"
+	"XinSteamSwitcher/internal/security"
 	"XinSteamSwitcher/internal/winutil"
 )
 
@@ -71,6 +72,9 @@ func (p *PlatformService) HasPlatformBackupFolders(platformKey string) (bool, er
 }
 
 func (p *PlatformService) BackupPlatform(platformKey string, everything bool) (BackupResult, error) {
+	if err := security.RequireUnlocked(); err != nil {
+		return BackupResult{}, err
+	}
 	platformKey = SteamPlatformName
 	unlock, err := p.tryBackupLock()
 	if err != nil {
@@ -112,9 +116,20 @@ func (p *PlatformService) BackupPlatform(platformKey string, everything bool) (B
 		backupDir,
 		fmt.Sprintf("Backup_%s_%s_%d.zip", safeBackupPlatformName(platformKey), now.Format("2006-01-02_15-04-05"), now.UnixNano()),
 	)
+	// Steam rewrites config/userdata while it runs; archiving underneath
+	// it captures a torn, half-written state that only looks like a
+	// backup. Refuse while it runs, and discard the archive if it
+	// started mid-backup.
+	if err := requireSteamStoppedForRestore(d); err != nil {
+		return BackupResult{}, err
+	}
 	files, bytesWritten, err := writeBackupArchive(archive, mappings, d.Extras.BackupFileTypesInclude, d.Extras.BackupFileTypesIgnore, everything)
 	if err != nil {
 		return BackupResult{}, err
+	}
+	if err := requireSteamStoppedForRestore(d); err != nil {
+		_ = os.Remove(archive)
+		return BackupResult{}, fmt.Errorf("Steam started during backup; partial archive discarded: %w", err)
 	}
 	return BackupResult{
 		ArchivePath: archive,
@@ -124,6 +139,9 @@ func (p *PlatformService) BackupPlatform(platformKey string, everything bool) (B
 }
 
 func (p *PlatformService) OpenPlatformBackupFolder(platformKey string) error {
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
 	platformKey = SteamPlatformName
 	p.mu.Lock()
 	_, err := p.loadDescriptorUnlocked(platformKey)
@@ -160,6 +178,9 @@ func (p *PlatformService) LatestPlatformBackupArchive(platformKey string) (strin
 }
 
 func (p *PlatformService) RestoreLatestPlatformBackup(platformKey string) (BackupResult, error) {
+	if err := security.RequireUnlocked(); err != nil {
+		return BackupResult{}, err
+	}
 	platformKey = SteamPlatformName
 	unlock, err := p.tryBackupLock()
 	if err != nil {
@@ -234,7 +255,8 @@ func (p *PlatformService) RestoreLatestPlatformBackup(platformKey string) (Backu
 	if err := requireSteamStoppedForRestore(d); err != nil {
 		return BackupResult{}, err
 	}
-	if err := restoreExtractedBackup(restoreRoot, mappings, d.Extras.BackupFileTypesInclude, d.Extras.BackupFileTypesIgnore, false); err != nil {
+	guard := func() error { return requireSteamStoppedForRestore(d) }
+	if err := restoreExtractedBackup(restoreRoot, mappings, d.Extras.BackupFileTypesInclude, d.Extras.BackupFileTypesIgnore, false, guard); err != nil {
 		// A half-applied restore is worse than none: put the pre-restore
 		// state back from the safety archive before reporting failure.
 		if rbErr := rollbackRestore(safetyArchive, backupDir, mappings); rbErr != nil {
@@ -273,6 +295,20 @@ func resolveBackupMappings(d Descriptor, ctx PathTokenContext) ([]backupMapping,
 			return nil, err
 		}
 		out = append(out, backupMapping{sourcePath: sourcePath, archiveRel: archiveRel})
+	}
+	// Overlapping mappings corrupt both directions: backup archives the
+	// same files twice under two names, restore prunes one mapping's
+	// files as the other's stale entries. Reject duplicates and nesting
+	// in either the source or the archive namespace.
+	for i := range out {
+		for j := i + 1; j < len(out); j++ {
+			if pathWithin(out[i].sourcePath, out[j].sourcePath) || pathWithin(out[j].sourcePath, out[i].sourcePath) {
+				return nil, fmt.Errorf("backup folders overlap: %s and %s", out[i].sourcePath, out[j].sourcePath)
+			}
+			if pathWithin(out[i].archiveRel, out[j].archiveRel) || pathWithin(out[j].archiveRel, out[i].archiveRel) {
+				return nil, fmt.Errorf("backup archive folders overlap: %s and %s", out[i].archiveRel, out[j].archiveRel)
+			}
+		}
 	}
 	return out, nil
 }
@@ -415,6 +451,9 @@ func writeBackupArchiveMode(archivePath string, mappings []backupMapping, includ
 			if de.IsDir() {
 				return nil
 			}
+			if de.Type()&os.ModeSymlink != 0 {
+				return fmt.Errorf("backup source contains a symlink, refusing to follow it: %s", path)
+			}
 			if !shouldIncludeBackupFile(path, includeSet, ignoreSet, everything) {
 				return nil
 			}
@@ -519,7 +558,14 @@ func rollbackRestore(safetyArchive, backupDir string, mappings []backupMapping) 
 			}
 		}
 	}
-	return restoreExtractedBackup(root, mappings, nil, nil, true)
+	// An empty safety archive is a successful rollback to "nothing was
+	// there": the removals above already did the work, and the mirror
+	// pass reporting ErrBackupEmpty must not turn that into a failure.
+	if err := restoreExtractedBackup(root, mappings, nil, nil, true, nil); err != nil &&
+		!errors.Is(err, ErrBackupEmpty) {
+		return err
+	}
+	return nil
 }
 
 func newDeflateBestWriter(w io.Writer) (io.WriteCloser, error) {
@@ -607,19 +653,49 @@ func zipHasFiles(zipPath string) bool {
 	return false
 }
 
+// Extraction limits: a backup archive is config/userdata, so anything
+// beyond these is a zip bomb or a wrong file, not a restore candidate.
+const (
+	maxZipEntries    = 100_000
+	maxZipFileBytes  = 2 << 30 // 2 GiB per entry
+	maxZipTotalBytes = 4 << 30 // 4 GiB total uncompressed
+	maxZipRatio      = 200     // uncompressed:compressed, for large entries
+)
+
 func extractZipSafely(zipPath, destDir string) (int, int64, error) {
 	zr, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return 0, 0, err
 	}
 	defer zr.Close()
+	if len(zr.File) > maxZipEntries {
+		return 0, 0, fmt.Errorf("archive has too many entries (%d > %d)", len(zr.File), maxZipEntries)
+	}
 
 	files := 0
 	var bytesWritten int64
+	seen := make(map[string]struct{}, len(zr.File))
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
 			continue
 		}
+		if !f.FileInfo().Mode().IsRegular() {
+			return 0, 0, fmt.Errorf("archive entry is not a regular file: %s", f.Name)
+		}
+		if f.UncompressedSize64 > maxZipFileBytes {
+			return 0, 0, fmt.Errorf("archive entry too large: %s (%d bytes)", f.Name, f.UncompressedSize64)
+		}
+		if f.UncompressedSize64 > 10<<20 && f.CompressedSize64 > 0 &&
+			f.UncompressedSize64/f.CompressedSize64 > maxZipRatio {
+			return 0, 0, fmt.Errorf("archive entry compression ratio too high (possible zip bomb): %s", f.Name)
+		}
+		// Duplicate entries (case-insensitive, like the Windows target)
+		// would let a later entry silently replace an earlier one.
+		key := strings.ToLower(filepath.Clean(filepath.FromSlash(f.Name)))
+		if _, dup := seen[key]; dup {
+			return 0, 0, fmt.Errorf("archive contains duplicate entry: %s", f.Name)
+		}
+		seen[key] = struct{}{}
 		outPath, err := safeJoinZipPath(destDir, f.Name)
 		if err != nil {
 			return 0, 0, err
@@ -636,11 +712,16 @@ func extractZipSafely(zipPath, destDir string) (int, int64, error) {
 			_ = rc.Close()
 			return 0, 0, err
 		}
-		n, err := io.Copy(out, rc)
+		// LimitReader as well as the header checks: headers can lie.
+		remaining := int64(maxZipTotalBytes) - bytesWritten
+		n, err := io.Copy(out, io.LimitReader(rc, remaining+1))
 		_ = out.Close()
 		_ = rc.Close()
 		if err != nil {
 			return 0, 0, err
+		}
+		if n > remaining {
+			return 0, 0, fmt.Errorf("archive uncompressed size exceeds %d bytes", int64(maxZipTotalBytes))
 		}
 		files++
 		bytesWritten += n
@@ -673,11 +754,19 @@ func safeJoinZipPath(baseDir, archiveName string) (string, error) {
 // backup's scope are left alone. everything mirrors every file, which is
 // what rollback from the safety archive needs. A mapping absent from the
 // archive is skipped, never pruned.
-func restoreExtractedBackup(restoreRoot string, mappings []backupMapping, include, ignore []string, everything bool) error {
+func restoreExtractedBackup(restoreRoot string, mappings []backupMapping, include, ignore []string, everything bool, guard func() error) error {
 	includeSet := normalizeExtensionSet(include)
 	ignoreSet := normalizeExtensionSet(ignore)
 	applied := 0
 	for _, m := range mappings {
+		// Steam starting mid-restore would rewrite files under the
+		// overwrite and on exit; stop before the next mapping so the
+		// caller can roll back.
+		if guard != nil {
+			if err := guard(); err != nil {
+				return err
+			}
+		}
 		from := filepath.Join(restoreRoot, filepath.FromSlash(m.archiveRel))
 		st, err := os.Stat(from)
 		if err != nil {

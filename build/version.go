@@ -42,5 +42,8 @@ func Version() string {
 			return v
 		}
 	}
-	return "0.1.2"
+	// No hardcoded fallback version: a stale literal here silently
+	// misreports the build when config.yml parsing breaks. "dev" is
+	// visibly wrong instead of plausibly wrong.
+	return "dev"
 }

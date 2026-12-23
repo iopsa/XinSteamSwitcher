@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"XinSteamSwitcher/internal/security"
 	"errors"
 	"fmt"
 	"io"
@@ -217,6 +218,9 @@ func (p *PlatformService) GetAppBackground() (AppBackgroundInfo, error) {
 }
 
 func (p *PlatformService) SetAppBackground(imagePath string) error {
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -259,6 +263,9 @@ func (p *PlatformService) SetAppBackground(imagePath string) error {
 }
 
 func (p *PlatformService) ClearAppBackground() error {
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -284,6 +291,9 @@ func (p *PlatformService) ClearAppBackground() error {
 }
 
 func (p *PlatformService) SetAppBackgroundOpacity(opacity float64) error {
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if opacity < 0 {
@@ -304,6 +314,9 @@ func (p *PlatformService) SetAppBackgroundOpacity(opacity float64) error {
 }
 
 func (p *PlatformService) SetAppBackgroundBlur(blur float64) error {
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if blur < 0 {
@@ -324,6 +337,9 @@ func (p *PlatformService) SetAppBackgroundBlur(blur float64) error {
 }
 
 func (p *PlatformService) SetAppBackgroundAlignment(alignment string) error {
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	exeDir, err := ResolveExeDir()
@@ -339,6 +355,9 @@ func (p *PlatformService) SetAppBackgroundAlignment(alignment string) error {
 }
 
 func (p *PlatformService) SetAppBackgroundFit(fit string) error {
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	exeDir, err := ResolveExeDir()
@@ -381,6 +400,9 @@ func (p *PlatformService) GetPlatformBackground(platformKey string) (AppBackgrou
 }
 
 func (p *PlatformService) SetPlatformBackground(platformKey, imagePath string) error {
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -433,6 +455,9 @@ func (p *PlatformService) SetPlatformBackground(platformKey, imagePath string) e
 }
 
 func (p *PlatformService) ClearPlatformBackground(platformKey string) error {
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -479,6 +504,9 @@ func (p *PlatformService) SetPlatformBackgroundFit(platformKey, fit string) erro
 
 // updatePlatformBg applies one change to a platform's saved background settings.
 func (p *PlatformService) updatePlatformBg(platformKey string, change func(*PlatformBgSettings)) error {
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 

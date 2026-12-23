@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"XinSteamSwitcher/internal/actionlog"
+	"XinSteamSwitcher/internal/appclient"
 	"XinSteamSwitcher/internal/security"
 	"XinSteamSwitcher/internal/winutil"
 
@@ -278,6 +279,11 @@ func (s *Service) persistCurrentSelection() error {
 func (s *Service) RefreshPings(gameID string) error {
 	if err := security.RequireUnlocked(); err != nil {
 		return err
+	}
+	// ICMP probes are outbound network traffic too: offline mode must
+	// stop them, not just the HTTP fetch that loaded the list.
+	if appclient.IsOfflineMode() {
+		return appclient.ErrOfflineMode
 	}
 	key := strings.TrimSpace(strings.ToLower(gameID))
 

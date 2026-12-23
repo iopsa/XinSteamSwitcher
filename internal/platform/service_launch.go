@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"XinSteamSwitcher/internal/security"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,9 @@ import (
 )
 
 func (p *PlatformService) LaunchPlatform(platformKey string) error {
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
 	if err := RequireSteamPlatform(platformKey); err != nil {
 		return err
 	}
@@ -24,6 +28,9 @@ func (p *PlatformService) LaunchPlatform(platformKey string) error {
 }
 
 func (p *PlatformService) LaunchPlatformAs(platformKey string, admin bool) error {
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
 	if err := RequireSteamPlatform(platformKey); err != nil {
 		return err
 	}
@@ -47,6 +54,9 @@ func (p *PlatformService) GetPlatformInstallFolder(platformKey string) (string, 
 }
 
 func (p *PlatformService) OpenPlatformFolder(platformKey string) error {
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
 	p.mu.RLock()
 	folder, err := p.getPlatformInstallFolderUnlocked(platformKey)
 	p.mu.RUnlock()

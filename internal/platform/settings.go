@@ -2,9 +2,14 @@ package platform
 
 import (
 	"encoding/json"
+	"fmt"
+	"log"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"sync"
+	"time"
 
 	"XinSteamSwitcher/internal/settingsfile"
 )
@@ -273,6 +278,43 @@ var (
 	}
 )
 
+// cloneAppSettings deep-copies the reference fields so a caller mutating a
+// loaded snapshot cannot race or poison the cached value.
+func cloneAppSettings(s AppSettings) AppSettings {
+	if s.PlatformExePaths != nil {
+		m := make(map[string]string, len(s.PlatformExePaths))
+		for k, v := range s.PlatformExePaths {
+			m[k] = v
+		}
+		s.PlatformExePaths = m
+	}
+	if s.PlatformBgs != nil {
+		m := make(map[string]PlatformBgSettings, len(s.PlatformBgs))
+		for k, v := range s.PlatformBgs {
+			m[k] = v
+		}
+		s.PlatformBgs = m
+	}
+	if s.AppBgOpacity != nil {
+		v := *s.AppBgOpacity
+		s.AppBgOpacity = &v
+	}
+	return s
+}
+
+// QuarantineCorruptSettingsFile moves an unparseable settings file aside
+// (never deletes it) so startup can proceed on defaults instead of the app
+// refusing to start over one bad edit, with the original preserved for
+// manual recovery. Returns the quarantine path.
+func QuarantineCorruptSettingsFile(path string) (string, error) {
+	dst := fmt.Sprintf("%s.corrupt-%s.bak", path, time.Now().Format("20060102-150405"))
+	if err := os.Rename(path, dst); err != nil {
+		return "", err
+	}
+	log.Printf("settings file %q was corrupt and has been moved to %q; continuing with defaults", path, dst)
+	return dst, nil
+}
+
 func loadSettingsFromDisk(exeDir string) (AppSettings, error) {
 	s, _, err := loadSettingsFromDiskAt(exeDir)
 	return s, err
@@ -296,10 +338,18 @@ func loadSettingsFromDiskAt(exeDir string) (AppSettings, string, error) {
 		return AppSettings{}, "", err
 	}
 	var raw map[string]json.RawMessage
-	_ = json.Unmarshal(data, &raw)
 	var s AppSettings
+	if err := json.Unmarshal(data, &raw); err != nil {
+		if _, qErr := QuarantineCorruptSettingsFile(path); qErr != nil {
+			return AppSettings{}, "", fmt.Errorf("settings file %s is corrupt (%v) and could not be moved aside: %w", path, err, qErr)
+		}
+		return defaultSettings(), "", nil
+	}
 	if err := json.Unmarshal(data, &s); err != nil {
-		return AppSettings{}, "", err
+		if _, qErr := QuarantineCorruptSettingsFile(path); qErr != nil {
+			return AppSettings{}, "", fmt.Errorf("settings file %s is corrupt (%v) and could not be moved aside: %w", path, err, qErr)
+		}
+		return defaultSettings(), "", nil
 	}
 	normalizeAppSettingsDefaults(&s, raw)
 
@@ -324,7 +374,7 @@ func loadSettingsFromDiskAt(exeDir string) (AppSettings, string, error) {
 func loadSettings(exeDir string) (AppSettings, error) {
 	settingsCache.mu.RLock()
 	if settingsCache.loaded && settingsCache.exeDir == exeDir {
-		s := settingsCache.settings
+		s := cloneAppSettings(settingsCache.settings)
 		settingsCache.mu.RUnlock()
 		return s, nil
 	}
@@ -334,7 +384,7 @@ func loadSettings(exeDir string) (AppSettings, error) {
 	defer settingsCache.mu.Unlock()
 
 	if settingsCache.loaded && settingsCache.exeDir == exeDir {
-		return settingsCache.settings, nil
+		return cloneAppSettings(settingsCache.settings), nil
 	}
 
 	s, path, err := loadSettingsFromDiskAt(exeDir)
@@ -343,12 +393,102 @@ func loadSettings(exeDir string) (AppSettings, error) {
 	}
 	settingsCache.exeDir = exeDir
 	settingsCache.path = path
-	settingsCache.settings = s
+	settingsCache.settings = cloneAppSettings(s)
 	settingsCache.loaded = true
 	return s, nil
 }
 
+// settingsSaveMu serializes whole settings writes. Load-mutate-save cycles
+// additionally hold PlatformService.mu (withSettingsWrite and friends), so
+// two writers cannot interleave snapshots and drop each other's fields.
+var settingsSaveMu sync.Mutex
+
+// removedSettingsKeys are keys older builds wrote that nothing reads any
+// more. They are dropped on save rather than preserved as unknown keys.
+var removedSettingsKeys = map[string]bool{
+	"discordRpc": true, "discordRpcShare": true, "prereleaseUpdates": true, "platformOrder": true,
+	"disabledPlatforms": true, "knownPlatforms": true, "statsShare": true,
+	"crashReportAutoSubmit": true, "language": true,
+}
+
+// mergeUnknownSettingsKeys carries keys this build does not know (written by
+// a newer build, or a hand edit) through a save instead of silently
+// deleting them. Known keys always come from the struct being saved.
+func mergeUnknownSettingsKeys(path string, data []byte) []byte {
+	existing, err := os.ReadFile(path)
+	if err != nil || len(existing) == 0 {
+		return data
+	}
+	var oldMap map[string]json.RawMessage
+	if err := json.Unmarshal(existing, &oldMap); err != nil {
+		if _, qErr := QuarantineCorruptSettingsFile(path); qErr != nil {
+			log.Printf("settings save: existing file %q is corrupt and could not be moved aside: %v", path, qErr)
+		}
+		return data
+	}
+	var newMap map[string]json.RawMessage
+	if err := json.Unmarshal(data, &newMap); err != nil {
+		return data
+	}
+	changed := false
+	for k, v := range oldMap {
+		if _, known := newMap[k]; known || removedSettingsKeys[k] {
+			continue
+		}
+		// A key the struct knows but omits when empty must stay omitted:
+		// resurrecting it from the old file would undo clearing it.
+		if appSettingsKnownKeys[k] {
+			continue
+		}
+		newMap[k] = v
+		changed = true
+	}
+	if !changed {
+		return data
+	}
+	out, err := json.MarshalIndent(newMap, "", "  ")
+	if err != nil {
+		return data
+	}
+	return out
+}
+
+var appSettingsKnownKeys = func() map[string]bool {
+	m := map[string]bool{}
+	t := reflect.TypeOf(AppSettings{})
+	for i := 0; i < t.NumField(); i++ {
+		name := strings.Split(t.Field(i).Tag.Get("json"), ",")[0]
+		if name != "" && name != "-" {
+			m[name] = true
+		}
+	}
+	return m
+}()
+
+// UpdateAppSettings runs a load-mutate-save cycle under the settings lock,
+// reading the current snapshot rather than a caller's stale copy, so two
+// writers in different lock domains cannot drop each other's fields.
+// mutate must not call SaveAppSettings/UpdateAppSettings.
+func UpdateAppSettings(exeDir string, mutate func(*AppSettings) error) error {
+	settingsSaveMu.Lock()
+	defer settingsSaveMu.Unlock()
+	s, err := loadSettings(exeDir)
+	if err != nil {
+		return err
+	}
+	if err := mutate(&s); err != nil {
+		return err
+	}
+	return saveSettingsAtomicLocked(exeDir, s)
+}
+
 func saveSettingsAtomic(exeDir string, s AppSettings) error {
+	settingsSaveMu.Lock()
+	defer settingsSaveMu.Unlock()
+	return saveSettingsAtomicLocked(exeDir, s)
+}
+
+func saveSettingsAtomicLocked(exeDir string, s AppSettings) error {
 	// Shape only: never the defaults pass, which would read every absent JSON key
 	// as a default-on setting and turn back on the ones the user switched off.
 	normalizeAppSettingsShape(&s)
@@ -360,6 +500,7 @@ func saveSettingsAtomic(exeDir string, s AppSettings) error {
 	if err != nil {
 		return err
 	}
+	data = mergeUnknownSettingsKeys(path, data)
 	if err := atomicWriteBytes(path, data, 0o644); err != nil {
 		return err
 	}
@@ -368,7 +509,7 @@ func saveSettingsAtomic(exeDir string, s AppSettings) error {
 	prevPath := settingsCache.path
 	settingsCache.exeDir = exeDir
 	settingsCache.path = path
-	settingsCache.settings = s
+	settingsCache.settings = cloneAppSettings(s)
 	settingsCache.loaded = true
 	settingsCache.mu.Unlock()
 

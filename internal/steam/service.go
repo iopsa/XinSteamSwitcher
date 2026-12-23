@@ -305,11 +305,13 @@ func (s *SteamService) migrateExePathFromAppSettings(exeDir string, st *Settings
 		return nil
 	}
 	st.FolderPath = NormalizeFolderPath(filepath.Dir(exe))
-	delete(app.PlatformExePaths, platformName)
 	if err := SaveSettings(*st); err != nil {
 		return err
 	}
-	return platform.SaveAppSettings(exeDir, *app)
+	return platform.UpdateAppSettings(exeDir, func(current *platform.AppSettings) error {
+		delete(current.PlatformExePaths, platformName)
+		return nil
+	})
 }
 
 func (s *SteamService) GetSteamAccounts() ([]AccountDTO, error) {

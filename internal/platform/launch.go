@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"XinSteamSwitcher/internal/security"
 	"errors"
 	"fmt"
 	"os"
@@ -149,6 +150,9 @@ func (p *PlatformService) ResolvePlatformLaunch(platformKey string) (ResolvePlat
 }
 
 func (p *PlatformService) ConfirmPlatformExePath(platformKey, exeFullPath string) error {
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 

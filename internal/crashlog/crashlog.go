@@ -14,6 +14,7 @@ import (
 	"XinSteamSwitcher/internal/fsutil"
 	"XinSteamSwitcher/internal/logredact"
 	"XinSteamSwitcher/internal/logsanitize"
+	"XinSteamSwitcher/internal/paths"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -47,6 +48,14 @@ var (
 )
 
 func crashDumpPath() (string, error) {
+	// Prefer the user data Logs folder: next to the exe is Program Files
+	// for installed builds, where a non-admin process cannot write at
+	// all, and a world-readable dump there would expose stack/account
+	// detail to every local user. The exe-dir resolver remains the
+	// fallback before data paths are initialised (and for tests).
+	if dir, err := paths.LogDir(); err == nil && dir != "" {
+		return filepath.Join(dir, crashDumpFile), nil
+	}
 	dir, err := crashDumpDirResolver()
 	if err != nil {
 		return "", err
@@ -67,7 +76,7 @@ func writeCrashDump(dump CrashDump) error {
 	if err != nil {
 		return err
 	}
-	return fsutil.WriteFileAtomic(path, payload, 0o644)
+	return fsutil.WriteFileAtomic(path, payload, 0o600)
 }
 
 // Capture recovers from a panic, logs it, writes CrashDump.json locally, and returns.

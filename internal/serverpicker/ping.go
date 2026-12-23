@@ -2,6 +2,8 @@ package serverpicker
 
 import (
 	"context"
+
+	"XinSteamSwitcher/internal/appclient"
 	"time"
 )
 
@@ -30,6 +32,9 @@ type PingResult struct {
 // a single host rather than smeared across relays with different paths.
 func measurePOP(ctx context.Context, pop POP) PingResult {
 	res := PingResult{PopID: pop.ID}
+	if appclient.IsOfflineMode() {
+		return res
+	}
 
 	best := ""
 	bestRTT := -1

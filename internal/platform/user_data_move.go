@@ -61,6 +61,100 @@ func GetDefaultUserDataLocation() (string, error) {
 	return DefaultUserDataDir()
 }
 
+// pathWithin reports whether child is parent itself or nested under it
+// (case-insensitive, matching Windows path semantics).
+func pathWithin(child, parent string) bool {
+	child = filepath.Clean(child)
+	parent = filepath.Clean(parent)
+	if strings.EqualFold(child, parent) {
+		return true
+	}
+	rel, err := filepath.Rel(parent, child)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// validateUserDataMove rejects moves that would copy a tree into itself,
+// delete the destination while cleaning up the source, or aim the cleanup
+// RemoveAll at a folder that is not a user-data folder. It runs before
+// anything is created, copied or deleted.
+func validateUserDataMove(current, dest, exeDir string) error {
+	current = filepath.Clean(strings.TrimSpace(current))
+	dest = filepath.Clean(strings.TrimSpace(dest))
+	if dest == "" || dest == "." || !filepath.IsAbs(dest) {
+		return errors.New("destination must be an absolute folder path")
+	}
+	if err := ValidateDeleteTargetPath(dest); err != nil {
+		return fmt.Errorf("unsafe destination: %w", err)
+	}
+	if st, err := os.Stat(current); err != nil {
+		return fmt.Errorf("current user data folder is not readable: %w", err)
+	} else if !st.IsDir() {
+		return errors.New("current user data location is not a folder")
+	}
+	if pathWithin(dest, current) {
+		return errors.New("destination is inside the current user data folder")
+	}
+	if pathWithin(current, dest) {
+		return errors.New("destination contains the current user data folder; moving would delete the destination during cleanup")
+	}
+	if exeDir != "" && pathWithin(filepath.Clean(exeDir), dest) && !settingsfile.IsDefaultUserDataDir(dest, exeDir) {
+		// Copying user data over the install folder (or an ancestor of it)
+		// mixes data with program files; the portable folder next to the
+		// exe is the one sanctioned neighbour and is a default dir.
+		if !strings.EqualFold(dest, PortableUserDataDir(exeDir)) {
+			return errors.New("destination contains the application folder")
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && strings.EqualFold(dest, filepath.Clean(home)) {
+		return errors.New("destination is the home folder itself; pick a folder inside it")
+	}
+	// A non-empty destination that is not already a user-data folder would
+	// have unrelated files merged into (and later RemoveAll-ed as) user
+	// data. Existing user data (settings file present) and a folder holding
+	// only recreatable caches are fine.
+	if entries, err := os.ReadDir(dest); err == nil && len(entries) > 0 {
+		if _, err := os.Stat(filepath.Join(dest, settingsfile.FileName)); err != nil {
+			onlyCaches := true
+			for _, e := range entries {
+				skippable := false
+				for _, skip := range userDataSkipTopDirs {
+					if strings.EqualFold(e.Name(), skip) {
+						skippable = true
+					}
+				}
+				if !skippable {
+					onlyCaches = false
+				}
+			}
+			if !onlyCaches {
+				return errors.New("destination folder is not empty and is not an existing XinSteamSwitcher data folder")
+			}
+		}
+	}
+	return nil
+}
+
+// looksLikeUserDataDir is the last gate before RemoveAll on the old folder:
+// it must be a XinSteamSwitcher (or legacy) data folder, or hold our
+// settings file. A tampered pending file or CLI flag naming e.g. Documents
+// must never turn cleanup into a recursive delete of unrelated files.
+func looksLikeUserDataDir(path string) bool {
+	base := filepath.Base(filepath.Clean(path))
+	if strings.EqualFold(base, UserDataDirName) || strings.EqualFold(base, LegacyUserDataDirName) {
+		return true
+	}
+	if _, err := os.Stat(filepath.Join(path, settingsfile.FileName)); err == nil {
+		return true
+	}
+	if _, err := os.Stat(filepath.Join(path, settingsfile.LegacyFileName)); err == nil {
+		return true
+	}
+	return false
+}
+
 // MoveUserDataPortable moves user data next to the executable (portable mode).
 func MoveUserDataPortable() error {
 	dest, err := GetPortableUserDataLocation()
@@ -100,9 +194,36 @@ func FinalizeUserDataMove(exeDir, from, to string) {
 		clearUserDataMovePending(exeDir)
 		return
 	}
+	if pathWithin(to, from) || pathWithin(from, to) {
+		log.Printf("userdata move finalize: refusing nested move %q -> %q", from, to)
+		clearUserDataMovePending(exeDir)
+		return
+	}
+	if !looksLikeUserDataDir(from) {
+		log.Printf("userdata move finalize: %q does not look like a user data folder; leaving it alone", from)
+		clearUserDataMovePending(exeDir)
+		return
+	}
 	destIsCustom := !settingsfile.IsDefaultUserDataDir(to, exeDir)
 	if err := copyUserDataTree(from, to, destIsCustom, nil); err != nil {
-		log.Printf("userdata move finalize copy: %v", err)
+		// Keep the old folder (and the pending marker) when the merge did
+		// not complete: deleting it here would destroy the only copy of
+		// whatever failed to copy. The next launch retries.
+		log.Printf("userdata move finalize copy: %v (old folder kept)", err)
+		return
+	}
+	// The move is committed: a stored absolute path naming a default
+	// folder (written so the restart landed here while the old folder
+	// still existed) can go back to auto-detection. The pending marker
+	// keeps steering resolution here until the old folder is removed.
+	if settingsfile.IsDefaultUserDataDir(to, exeDir) {
+		if s, err := loadSettings(exeDir); err == nil &&
+			strings.EqualFold(filepath.Clean(strings.TrimSpace(s.UserDataPath)), to) {
+			s.UserDataPath = ""
+			if err := saveSettingsAtomic(exeDir, s); err != nil {
+				log.Printf("userdata move finalize: clearing stored path: %v", err)
+			}
+		}
 	}
 	go removeOldUserDataDirAfterExit(exeDir, from)
 }
@@ -222,6 +343,12 @@ func removeOldUserDataDirAfterExit(exeDir, from string) {
 }
 
 func removeUserDataDir(path string) error {
+	if err := ValidateDeleteTargetPath(path); err != nil {
+		return err
+	}
+	if !looksLikeUserDataDir(path) {
+		return fmt.Errorf("refusing to remove %q: not a user data folder", path)
+	}
 	if st, err := os.Stat(path); err != nil {
 		if os.IsNotExist(err) {
 			return nil
@@ -243,12 +370,18 @@ func moveUserDataToResolved(dest string) error {
 	if strings.EqualFold(dest, current) {
 		return errors.New("destination is the same as the current user data location")
 	}
-	if err := os.MkdirAll(dest, 0o755); err != nil {
-		return fmt.Errorf("create destination: %w", err)
-	}
 	exeDir, err := ResolveExeDir()
 	if err != nil {
 		return err
+	}
+	// Validate source and destination before creating or copying anything:
+	// a destination nested in the source used to be created first and then
+	// copied into itself.
+	if err := validateUserDataMove(current, dest, exeDir); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		return fmt.Errorf("create destination: %w", err)
 	}
 	total, err := countUserDataCopyFiles(current)
 	if err != nil {
@@ -265,15 +398,28 @@ func moveUserDataToResolved(dest string) error {
 	if err != nil {
 		return err
 	}
-	settings.UserDataPath = dest
+	previousPath := settings.UserDataPath
+	// Pending marker first, then the settings switch: if either fails the
+	// app keeps running against the old folder with settings still naming
+	// it, instead of split-brain (settings naming the new folder while
+	// this process keeps writing to the old one).
+	if err := writeUserDataMovePending(exeDir, current, dest); err != nil {
+		return err
+	}
+	// Portable is stored as "no path" so the folder can travel with the
+	// exe; the pending marker steers auto-detection to it until the old
+	// folder is gone. Other destinations keep their absolute path.
+	if strings.EqualFold(dest, PortableUserDataDir(exeDir)) {
+		settings.UserDataPath = ""
+	} else {
+		settings.UserDataPath = dest
+	}
 	if err := saveSettingsAtomic(exeDir, settings); err != nil {
+		clearUserDataMovePending(exeDir)
 		return err
 	}
 	if destIsCustom {
 		_ = os.Remove(filepath.Join(dest, settingsfile.FileName))
-	}
-	if err := writeUserDataMovePending(exeDir, current, dest); err != nil {
-		return err
 	}
 	emitUserDataMoveProgress("restarting", total, total)
 	if err := winutil.RestartSelf([]string{
@@ -281,6 +427,13 @@ func moveUserDataToResolved(dest string) error {
 		"--userdata-move-to=" + dest,
 		"--toast=i18n:Toast_DataLocationSuccess",
 	}); err != nil {
+		// Roll the settings switch back so this still-running process and
+		// the next launch agree on the old folder.
+		settings.UserDataPath = previousPath
+		if rbErr := saveSettingsAtomic(exeDir, settings); rbErr != nil {
+			log.Printf("userdata move: restart failed (%v) and settings rollback failed: %v", err, rbErr)
+		}
+		clearUserDataMovePending(exeDir)
 		return err
 	}
 	os.Exit(0)
@@ -354,7 +507,13 @@ func copyUserDataTree(src, dst string, skipSettingsFile bool, onProgress userDat
 		}
 		target := filepath.Join(dst, rel)
 		if de.IsDir() {
+			if st, err := os.Lstat(target); err == nil && st.Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("destination contains a symlinked folder: %s", target)
+			}
 			return os.MkdirAll(target, 0o755)
+		}
+		if de.Type()&os.ModeSymlink != 0 {
+			return nil // symlinks are not carried across; the old folder keeps them until cleanup
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err

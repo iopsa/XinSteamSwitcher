@@ -75,13 +75,16 @@ tasks:
       - wails3 generate webview2bootstrapper -dir "{{.ROOT_DIR}}/build/windows/nsis"
       - | 
         {{if eq OS "windows"}}
-        makensis -DARG_WAILS_{{.ARG_FLAG}}_BINARY="{{.ROOT_DIR}}\{{.BIN_DIR}}\{{.APP_NAME}}.exe" project.nsi
+        makensis -DVERSION={{.APP_VERSION}}.0 -DDISPLAY_VERSION={{.APP_VERSION}} -DARG_WAILS_{{.ARG_FLAG}}_BINARY="{{.ROOT_DIR}}\{{.BIN_DIR}}\{{.APP_NAME}}.exe" project.nsi
         {{else}}
-        makensis -DARG_WAILS_{{.ARG_FLAG}}_BINARY="{{.ROOT_DIR}}/{{.BIN_DIR}}/{{.APP_NAME}}.exe" project.nsi
+        makensis -DVERSION={{.APP_VERSION}}.0 -DDISPLAY_VERSION={{.APP_VERSION}} -DARG_WAILS_{{.ARG_FLAG}}_BINARY="{{.ROOT_DIR}}/{{.BIN_DIR}}/{{.APP_NAME}}.exe" project.nsi
         {{end}}
     vars:
       ARCH: '{{.ARCH | default ARCH}}'
       ARG_FLAG: '{{if eq .ARCH "amd64"}}AMD64{{else}}ARM64{{end}}'
+      # Single source of truth for the version: build/config.yml.
+      APP_VERSION:
+        sh: grep -E '^  version:' "{{.ROOT_DIR}}/build/config.yml" | head -1 | sed -E 's/.*version:[[:space:]]*"?([^" ]+)"?.*/\1/'
 
   create:msix:package:
     summary: Creates an MSIX package

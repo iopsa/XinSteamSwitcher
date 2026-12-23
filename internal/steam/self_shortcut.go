@@ -114,17 +114,16 @@ func (s *SteamService) SetAddToSteam(enabled bool) (SteamShortcutApplyResult, er
 	if err != nil {
 		return result, errors.Join(applyErr, err)
 	}
-	app, err := platform.LoadAppSettings(exeDir)
-	if err != nil {
-		return result, errors.Join(applyErr, err)
-	}
-	app.AddToSteam = enabled
-	// Set on enable and never cleared: once entries exist, the background pass
-	// has to keep running to take them back out after the option goes off again.
-	if enabled {
-		app.AddToSteamManaged = true
-	}
-	return result, errors.Join(applyErr, platform.SaveAppSettings(exeDir, app))
+	err = platform.UpdateAppSettings(exeDir, func(app *platform.AppSettings) error {
+		app.AddToSteam = enabled
+		// Set on enable and never cleared: once entries exist, the background pass
+		// has to keep running to take them back out after the option goes off again.
+		if enabled {
+			app.AddToSteamManaged = true
+		}
+		return nil
+	})
+	return result, errors.Join(applyErr, err)
 }
 
 // selfShortcutSyncing keeps the account list, which is reloaded on every window
