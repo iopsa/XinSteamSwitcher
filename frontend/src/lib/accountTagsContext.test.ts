@@ -104,6 +104,18 @@ describe("buildTagsSectionMenuItem", () => {
     expect(menu.children?.map((item) => item.label)).not.toContain("Tags_Remove");
   });
 
+  it("offers to remove a user tag that shares a managed name", () => {
+    // Identity comes from the backend flag: managed=false means the tag is
+    // the user's even though its name collides with the sweep's.
+    const menu = buildMenu([
+      { id: "user", name: MANAGED_TAG_CS2_COOLDOWN_NAME, color: "#123456", managed: false },
+      { id: "managed", name: MANAGED_TAG_CS2_COOLDOWN_NAME, color: "#c94f4f", managed: true },
+    ]);
+
+    const remove = childByLabel(menu, "Tags_Remove");
+    expect(remove.children).toHaveLength(1);
+  });
+
   it("hides both modify and remove when no tags are assigned", () => {
     const menu = buildMenu([]);
 
