@@ -87,6 +87,10 @@ export function sortAccountIds<T>(
   rows: AccountRowProjection<T>,
   kind: PlatformSortKind,
 ): string[] | null {
+  // A sort picked in Settings replays when the list remounts, possibly
+  // before its accounts load. Returning [] there would save an empty order
+  // over the real one; null means "nothing to sort, save nothing".
+  if (accountIds.length === 0) return null;
   const ids = [...accountIds];
   const displayKey = (uid: string) => {
     const account = accountById(uid);

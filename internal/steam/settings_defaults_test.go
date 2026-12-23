@@ -99,3 +99,45 @@ func TestLoadSettingsHonoursExplicitFalseAndZero(t *testing.T) {
 		t.Errorf("TrayAccNumber = %d, want the explicit 0 that disables the tray MRU", got.TrayAccNumber)
 	}
 }
+
+// A hand-edited or out-of-range TrayAccNumber is clamped on load and on save,
+// so the tray never receives a negative or unbounded count.
+func TestLoadAndSaveSettingsClampTrayAccNumber(t *testing.T) {
+	exeDir := t.TempDir()
+	platform.ResetPathSingletonsForTest(exeDir)
+	paths.ResetForTest(filepath.Join(exeDir, "XinSteamSwitcher"))
+
+	dir, err := paths.SettingsDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, settingsFileName), []byte(`{"TrayAccNumber": 9999}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadSettings()
+	if err != nil {
+		t.Fatalf("LoadSettings: %v", err)
+	}
+	if got.TrayAccNumber != platform.TrayAccNumberMax {
+		t.Errorf("loaded TrayAccNumber = %d, want clamped %d", got.TrayAccNumber, platform.TrayAccNumberMax)
+	}
+
+	got.TrayAccNumber = -5
+	if err := SaveSettings(got); err != nil {
+		t.Fatalf("SaveSettings: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, settingsFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if string(raw["TrayAccNumber"]) != "0" {
+		t.Errorf("saved TrayAccNumber = %s, want 0", raw["TrayAccNumber"])
+	}
+}

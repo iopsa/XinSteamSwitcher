@@ -7,7 +7,7 @@
   import { Events } from "@wailsio/runtime";
   import { initStreamerMode } from "./stores/streamerMode";
   import { initScreenCovered } from "./stores/screenCovered";
-  import { DUR, EASE, motionEnabled } from "./lib/animation";
+  import { DUR, EASE } from "./lib/animation";
   import { installInputModalityTracking } from "./lib/inputModality";
   import TitleBar from './components/TitleBar.svelte'
   import AppModal from './components/AppModal.svelte'
@@ -460,8 +460,8 @@
           src={activeBg.imageUrl}
           alt=""
           aria-hidden="true"
-          in:fade={{ duration: motionEnabled() ? 350 : 0, easing: cubicOut }}
-          out:fade={{ duration: motionEnabled() ? 250 : 0, easing: cubicOut }}
+          in:fade={{ duration: 350, easing: cubicOut }}
+          out:fade={{ duration: 250, easing: cubicOut }}
           on:load={onBgLayerLoad}
           style="object-fit: {normalizeBackgroundFit(activeBg.fit)}; object-position: {backgroundObjectPosition(normalizeBackgroundAlignment(activeBg.alignment))}; opacity: {activeBg.opacity}; filter: blur({activeBg.blur}px);"
         />
@@ -475,15 +475,15 @@
           class="page-content"
           tabindex="-1"
           in:fly={{
-            x: motionEnabled() ? $navDirection * 22 : 0,
-            duration: motionEnabled() ? DUR.normal + 40 : 0,
-            delay: motionEnabled() ? 40 : 0,
+            x: $navDirection * 22,
+            duration: DUR.normal + 40,
+            delay: 40,
             opacity: 0,
             easing: EASE.default,
           }}
           out:fly={{
-            x: motionEnabled() ? $navDirection * -14 : 0,
-            duration: motionEnabled() ? DUR.fast : 0,
+            x: $navDirection * -14,
+            duration: DUR.fast,
             opacity: 0,
             easing: EASE.default,
           }}

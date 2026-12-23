@@ -41,7 +41,7 @@
   let installFolder = "";
   let loadError = "";
 
-  let hasDesktopShortcut = false;
+  let hasDesktopShortcut: boolean | null = null;
   let hasBackupFolders = false;
   let backingUp = false;
   let restoringBackup = false;
@@ -142,6 +142,7 @@
   }
 
   async function onToggleDesktopShortcut(): Promise<void> {
+    if (hasDesktopShortcut === null) return;
     const was = hasDesktopShortcut;
     hasDesktopShortcut = !was;
     try {

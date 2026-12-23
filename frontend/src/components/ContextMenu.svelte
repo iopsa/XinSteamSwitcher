@@ -1,7 +1,7 @@
 <script lang="ts">
   import { scale } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
-  import { DUR, motionEnabled } from "../lib/animation";
+  import { DUR } from "../lib/animation";
   import { get } from "svelte/store";
   import { onDestroy, onMount, tick } from "svelte";
   import {
@@ -481,7 +481,7 @@
     role="menu"
     aria-label="Context menu"
     tabindex="-1"
-    in:scale={{ start: 0.97, duration: motionEnabled() ? DUR.fast : 0, easing: cubicOut }}
+    in:scale={{ start: 0.97, duration: DUR.fast, easing: cubicOut }}
     on:introend={onMenuIntroEnd}
     on:animationend={onMenuAnimationEnd}
     on:keydown={onMenuKeydown}

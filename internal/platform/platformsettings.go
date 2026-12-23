@@ -82,6 +82,25 @@ type PlatformSettings struct {
 	LaunchArguments     string            `json:"LaunchArguments,omitempty"`
 }
 
+// TrayAccNumber bounds: 0 turns the tray account list off. The settings UI
+// declares the same range; the backend clamps too, because the JSON file
+// and the Wails binding are both reachable without the input's min/max.
+const (
+	TrayAccNumberMin = 0
+	TrayAccNumberMax = 365
+)
+
+// NormalizeTrayAccNumber clamps a tray account count into range.
+func NormalizeTrayAccNumber(n int) int {
+	if n < TrayAccNumberMin {
+		return TrayAccNumberMin
+	}
+	if n > TrayAccNumberMax {
+		return TrayAccNumberMax
+	}
+	return n
+}
+
 func DefaultPlatformSettings() PlatformSettings {
 	return PlatformSettings{
 		TrayAccNumber:  3,
@@ -232,6 +251,7 @@ func loadPlatformSettingsFromDisk(platformKey string) (PlatformSettings, error) 
 	if _, ok := raw["TrayAccNumber"]; !ok && s.TrayAccNumber <= 0 {
 		s.TrayAccNumber = 3
 	}
+	s.TrayAccNumber = NormalizeTrayAccNumber(s.TrayAccNumber)
 	if s.AccountNotes == nil {
 		s.AccountNotes = map[string]string{}
 	}
@@ -292,6 +312,7 @@ func SavePlatformSettings(platformKey string, s PlatformSettings) error {
 // holding the platform settings file lock.
 func savePlatformSettingsLocked(platformKey string, s PlatformSettings) error {
 	s.ClosingMethodForced = false
+	s.TrayAccNumber = NormalizeTrayAccNumber(s.TrayAccNumber)
 	path, err := platformSettingsJSONPath(platformKey)
 	if err != nil {
 		return err

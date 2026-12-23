@@ -3,7 +3,7 @@
   import { onMount } from 'svelte'
   import { fly } from 'svelte/transition'
   import { flip } from 'svelte/animate'
-  import { DUR, EASE, flipMotion, motionEnabled } from '../lib/animation'
+  import { DUR, EASE, flipMotion } from '../lib/animation'
   import { Events } from '@wailsio/runtime'
   import { get } from 'svelte/store'
   import { dismissToastById, pushToast, toastStore } from '../stores/toast'
@@ -94,14 +94,14 @@
       <div
         class="toast {typeClass(t.type)}"
         in:fly={{
-          y: motionEnabled() ? -14 : 0,
-          duration: motionEnabled() ? DUR.slow : 0,
+          y: -14,
+          duration: DUR.slow,
           opacity: 0,
           easing: EASE.default,
         }}
         out:fly={{
-          y: motionEnabled() ? -14 : 0,
-          duration: motionEnabled() ? DUR.normal : 0,
+          y: -14,
+          duration: DUR.normal,
           opacity: 0,
           easing: EASE.default,
         }}

@@ -28,6 +28,7 @@ describe("createToggle", () => {
       async () => {},
       "label",
     );
+    await controller.init();
 
     await controller.toggle();
 
@@ -42,6 +43,7 @@ describe("createToggle", () => {
       },
       "label",
     );
+    await controller.init();
 
     await controller.toggle();
 
@@ -54,6 +56,7 @@ describe("createToggle", () => {
       release = resolve;
     });
     const controller = createToggle(async () => false, () => inFlight, "label");
+    await controller.init();
 
     const pending = controller.toggle();
     expect(get(controller.value)).toBe(true);
@@ -68,11 +71,38 @@ describe("createToggle", () => {
   it("does nothing while a save is already running", async () => {
     const setter = vi.fn(async () => {});
     const controller = createToggle(async () => false, setter, "label");
+    await controller.init();
     controller.loading.set(true);
 
     await controller.toggle();
 
     expect(setter).not.toHaveBeenCalled();
     expect(get(controller.value)).toBe(false);
+  });
+
+  it("cannot be toggled before the backend value is hydrated", async () => {
+    const setter = vi.fn(async () => {});
+    const controller = createToggle(async () => true, setter, "label");
+
+    expect(get(controller.hydrated)).toBe(false);
+    await controller.toggle();
+    expect(setter).not.toHaveBeenCalled();
+    expect(get(controller.value)).toBe(false);
+
+    await controller.init();
+    expect(get(controller.hydrated)).toBe(true);
+    expect(get(controller.value)).toBe(true);
+
+    await controller.toggle();
+    expect(setter).toHaveBeenCalledWith(false);
+  });
+
+  it("hydrate() records a snapshot value as known", async () => {
+    const setter = vi.fn(async () => {});
+    const controller = createToggle(async () => false, setter, "label");
+    controller.hydrate(true);
+    expect(get(controller.hydrated)).toBe(true);
+    await controller.toggle();
+    expect(setter).toHaveBeenCalledWith(false);
   });
 });

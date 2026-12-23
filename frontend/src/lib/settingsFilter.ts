@@ -116,6 +116,20 @@ function filterGroup(group: HTMLElement, tokens: string[]): boolean {
   return visible > 0;
 }
 
+/**
+ * The category panels wrap the groups in a card. Hiding every group inside
+ * one used to leave the empty card on screen, so a search showed a stack of
+ * blank cards around the one result. A panel survives only while at least
+ * one of its groups does.
+ */
+function hideEmptyPanels(root: HTMLElement): void {
+  for (const panel of root.querySelectorAll<HTMLElement>(".settings-panel")) {
+    const groups = [...panel.querySelectorAll<HTMLElement>(".settings-group")];
+    const hasVisibleGroup = groups.some((group) => !group.hasAttribute(HIDDEN_ATTR));
+    setHidden(panel, !hasVisibleGroup);
+  }
+}
+
 const isHeading = (el: Element): boolean => /^H[1-6]$/.test(el.tagName);
 const isRule = (el: Element): boolean => el.tagName === "HR";
 
@@ -159,6 +173,7 @@ export function applySettingsFilter(root: HTMLElement, query: string): number {
   for (const group of root.querySelectorAll<HTMLElement>(".settings-group")) {
     if (filterGroup(group, tokens)) visibleGroups += 1;
   }
+  hideEmptyPanels(root);
   hidePageChrome(root);
   return visibleGroups;
 }

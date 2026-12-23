@@ -184,6 +184,7 @@ func LoadSettings() (Settings, error) {
 	if s.SteamImageExpiryTime < 0 {
 		s.SteamImageExpiryTime = 0
 	}
+	s.TrayAccNumber = platform.NormalizeTrayAccNumber(s.TrayAccNumber)
 	if strings.TrimSpace(s.ClosingMethod) == "" {
 		s.ClosingMethod = "Combined"
 	}
@@ -230,6 +231,7 @@ func SaveSettings(s Settings) error {
 		s.AccountNotes = map[string]string{}
 	}
 	s.ClosingMethodForced = false
+	s.TrayAccNumber = platform.NormalizeTrayAccNumber(s.TrayAccNumber)
 	data, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err

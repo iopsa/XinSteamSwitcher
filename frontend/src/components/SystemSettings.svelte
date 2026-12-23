@@ -71,6 +71,7 @@
 
   const userDataMoveLoading = writable(false);
   const offlineLoading = writable(false);
+  const offlineHydrated = writable(false);
   const securityLoading = writable(false);
   let quarantines: SecurityQuarantineInfo[] = [];
   let commandPaletteHotkeyCaptureActive = false;
@@ -224,7 +225,7 @@
     get(t)("Settings_Protocol"),
   );
   protocol.toggle = async () => {
-    if (get(protocol.loading)) return;
+    if (!get(protocol.hydrated) || get(protocol.loading)) return;
     const prev = get(protocol.value);
     const next = !prev;
     protocol.loading.set(true);
@@ -253,13 +254,13 @@
   );
   async function refreshDesktopShortcutState(): Promise<void> {
     try {
-      desktopHomeShortcut.value.set(await PlatformService.GetDesktopHomeShortcutExists());
+      desktopHomeShortcut.hydrate(await PlatformService.GetDesktopHomeShortcutExists());
     } catch {
-      desktopHomeShortcut.value.set(false);
+      desktopHomeShortcut.hydrate(false);
     }
   }
   desktopHomeShortcut.toggle = async () => {
-    if (get(desktopHomeShortcut.loading)) return;
+    if (!get(desktopHomeShortcut.hydrated) || get(desktopHomeShortcut.loading)) return;
     const next = !get(desktopHomeShortcut.value);
     desktopHomeShortcut.loading.set(true);
     desktopHomeShortcut.value.set(next);
@@ -281,22 +282,26 @@
 
   function applySettingsSnapshot(settings: SettingsSnapshot): void {
     offlineMode.set(settings.offlineMode);
-    protocol.value.set(settings.protocolEnabled);
-    exitToTray.value.set(settings.exitToTray);
-    statsEnabled.value.set(settings.statsEnabled);
-    minimizeOnSwitch.value.set(settings.minimizeOnSwitch);
-    startTrayWithWindows.value.set(settings.startTrayWithWindows);
-    alwaysRunAsAdmin.value.set(settings.alwaysRunAsAdmin);
-    startProgramCentered.value.set(settings.startProgramCentered);
-    streamerMode.value.set(settings.streamerMode);
-    autoStreamerMode.value.set(settings.autoStreamerMode);
-    hideFromScreenshots.value.set(settings.hideFromScreenshots);
-    controllerSupport.value.set(applyControllerSupportEnabled(settings.controllerSupportEnabled));
+    offlineHydrated.set(true);
+    protocol.hydrate(settings.protocolEnabled);
+    exitToTray.hydrate(settings.exitToTray);
+    statsEnabled.hydrate(settings.statsEnabled);
+    minimizeOnSwitch.hydrate(settings.minimizeOnSwitch);
+    startTrayWithWindows.hydrate(settings.startTrayWithWindows);
+    alwaysRunAsAdmin.hydrate(settings.alwaysRunAsAdmin);
+    startProgramCentered.hydrate(settings.startProgramCentered);
+    streamerMode.hydrate(settings.streamerMode);
+    autoStreamerMode.hydrate(settings.autoStreamerMode);
+    hideFromScreenshots.hydrate(settings.hideFromScreenshots);
+    controllerSupport.hydrate(applyControllerSupportEnabled(settings.controllerSupportEnabled));
     commandPaletteHotkey.set(normalizeCommandPaletteHotkey(settings.commandPaletteHotkey));
     currentVersion = settings.appVersion || "";
   }
 
   async function initSettingsIndividually(): Promise<void> {
+    // Offline mode is hydrated at app start (initOfflineMode in main.ts);
+    // the snapshot path above is the only fresher source.
+    offlineHydrated.set(true);
     void protocol.init();
     void exitToTray.init();
     void statsEnabled.init();
@@ -331,7 +336,7 @@
   /* `setUserOfflineMode` only writes the store once the backend call succeeds, so
      this has the same stranded-checkbox problem as the toggles above. */
   async function toggleOfflineMode(): Promise<void> {
-    if (get(offlineLoading)) return;
+    if (!get(offlineHydrated) || get(offlineLoading)) return;
     const prev = get(offlineMode);
     const next = !prev;
     offlineLoading.set(true);
@@ -552,7 +557,7 @@
     <SettingsToggle
       id="gs-offline"
       checked={$offlineMode}
-      disabled={$offlineLoading}
+      disabled={!$offlineHydrated || $offlineLoading}
       label={$t("Settings_OfflineMode")}
       tooltip={$t("Settings_OfflineMode_Tooltip")}
       span
@@ -561,14 +566,14 @@
     <SettingsToggle
       id="gs-min-switch"
       checked={$minimizeOnSwitch.value}
-      disabled={$minimizeOnSwitch.loading}
+      disabled={!$minimizeOnSwitch.hydrated || $minimizeOnSwitch.loading}
       label={$t("Settings_MinimizeOnSwitch")}
       on:change={() => void minimizeOnSwitch.toggle()}
     />
     <SettingsToggle
       id="gs-start-centered"
       checked={$startProgramCentered.value}
-      disabled={$startProgramCentered.loading}
+      disabled={!$startProgramCentered.hydrated || $startProgramCentered.loading}
       label={$t("Settings_StartCentered")}
       on:change={() => void startProgramCentered.toggle()}
     />
@@ -576,7 +581,7 @@
       <SettingsToggle
         id="settings-controller-support"
         checked={$controllerSupport.value}
-        disabled={$controllerSupport.loading}
+        disabled={!$controllerSupport.hydrated || $controllerSupport.loading}
         label={$t("Settings_ControllerSupport")}
         on:change={() => void controllerSupport.toggle()}
       />
@@ -585,7 +590,7 @@
       <SettingsToggle
         id="gs-desktop-home"
         checked={$desktopHomeShortcut.value}
-        disabled={$desktopHomeShortcut.loading}
+        disabled={!$desktopHomeShortcut.hydrated || $desktopHomeShortcut.loading}
         label={$t("Settings_DesktopShortcut")}
         on:change={() => void desktopHomeShortcut.toggle()}
       />
@@ -614,7 +619,7 @@
       <SettingsToggle
         id="gs-hide-from-screenshots"
         checked={$hideFromScreenshots.value}
-        disabled={$hideFromScreenshots.loading}
+        disabled={!$hideFromScreenshots.hydrated || $hideFromScreenshots.loading}
         label={$t("Settings_HideFromScreenshots")}
         tooltip={$t("Settings_HideFromScreenshots_Tooltip")}
         on:change={() => void hideFromScreenshots.toggle()}
@@ -624,7 +629,7 @@
       <SettingsToggle
         id="gs-streamer-mode"
         checked={$streamerMode.value}
-        disabled={$streamerMode.loading}
+        disabled={!$streamerMode.hydrated || $streamerMode.loading}
         label={$t("Settings_StreamerMode")}
         tooltip={$t("Settings_StreamerMode_Tooltip")}
         on:change={() => void streamerMode.toggle()}
@@ -634,7 +639,7 @@
           <SettingsToggle
             id="gs-auto-streamer-mode"
           checked={$autoStreamerMode.value}
-          disabled={$autoStreamerMode.loading}
+          disabled={!$autoStreamerMode.hydrated || $autoStreamerMode.loading}
           label={$t("Settings_AutoStreamerMode")}
           tooltip={$t("Settings_AutoStreamerMode_Tooltip")}
             on:change={() => void autoStreamerMode.toggle()}
@@ -653,24 +658,12 @@
 
 {#if showBehavior}
 <SettingsGroup title={$t("Settings_Header_System")}>
-  <p class="settings-note settings-path">{$t("Settings_CurrentDataLocation", { path: userDataPath || "…" })}</p>
-  <p class="settings-links">
-    <button
-      type="button"
-      class="fancyLink"
-      disabled={$userDataMoveLoading}
-      on:click={() => void openMoveUserDataModal(userDataMoveLoading, userDataPath)}
-    >{$t("Settings_SetDataLocation")}</button>
-    <button type="button" class="fancyLink" on:click={() => void openUserDataFolder()}
-      >{$t("Settings_OpenUserDataFolder")}</button>
-  </p>
-
   <div class="settings-grid">
     {#if $capabilities.autostart}
       <SettingsToggle
         id="gs-start-tray-win"
         checked={$startTrayWithWindows.value}
-        disabled={$startTrayWithWindows.loading}
+        disabled={!$startTrayWithWindows.hydrated || $startTrayWithWindows.loading}
         label={$currentOS === "windows"
           ? $t("Settings_Tray_StartWindows")
           : $t("Settings_Tray_StartWithSystem")}
@@ -681,7 +674,7 @@
       <SettingsToggle
         id="gs-always-admin"
         checked={$alwaysRunAsAdmin.value}
-        disabled={$alwaysRunAsAdmin.loading}
+        disabled={!$alwaysRunAsAdmin.hydrated || $alwaysRunAsAdmin.loading}
         label={$t("Settings_AlwaysAdmin")}
         tooltip={$t("Settings_AlwaysAdmin_Tooltip")}
         on:change={() => void toggleAlwaysRunAsAdmin()}
@@ -690,7 +683,7 @@
     <SettingsToggle
       id="gs-exit-tray"
       checked={$exitToTray.value}
-      disabled={$exitToTray.loading}
+      disabled={!$exitToTray.hydrated || $exitToTray.loading}
       label={$t("Settings_ExitToTray")}
       on:change={() => void exitToTray.toggle()}
     />
@@ -710,7 +703,7 @@
       <SettingsToggle
         id="gs-protocol"
         checked={$protocol.value}
-        disabled={$protocol.loading}
+        disabled={!$protocol.hydrated || $protocol.loading}
         label={$t("Settings_Protocol")}
         span
         on:change={() => void protocol.toggle()}
@@ -797,7 +790,7 @@
       <SettingsToggle
         id="gs-stats-enabled"
         checked={$statsEnabled.value}
-        disabled={$statsEnabled.loading}
+        disabled={!$statsEnabled.hydrated || $statsEnabled.loading}
         label={$t("Settings_CollectStats")}
         on:change={() => void statsEnabled.toggle()}
       />
@@ -805,18 +798,31 @@
 
   </div>
 
+</SettingsGroup>
+{/if}
+
+{#if showTools}
+<SettingsGroup title={$t("Settings_Header_Program")}>
+  <SettingsField label={$t("Settings_Version")} spread>
+    <span>{formatAppVersion(currentVersion)}</span>
+  </SettingsField>
+  <p class="settings-note settings-path">{$t("Settings_CurrentDataLocation", { path: userDataPath || "…" })}</p>
+  <p class="settings-links">
+    <button
+      type="button"
+      class="fancyLink"
+      disabled={$userDataMoveLoading}
+      on:click={() => void openMoveUserDataModal(userDataMoveLoading, userDataPath)}
+    >{$t("Settings_SetDataLocation")}</button>
+    <button type="button" class="fancyLink" on:click={() => void openUserDataFolder()}
+      >{$t("Settings_OpenUserDataFolder")}</button>
+  </p>
   <div class="settings-actions">
     <button type="button" class="btnicontext" on:click={() => void openStatsModal()}>
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 13h3a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1V14a1 1 0 0 1 1-1zM10.5 5.5h3a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1v-14a1 1 0 0 1 1-1zM17.5 9.5h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z"/></svg>
       {$t("Settings_ViewStats")}
     </button>
   </div>
-</SettingsGroup>
-{/if}
-
-{#if showTools}
-<SettingsGroup title={$t("Settings_Header_Program")}>
-  <SettingsField label={formatAppVersion(currentVersion)} spread />
 </SettingsGroup>
 {/if}
 

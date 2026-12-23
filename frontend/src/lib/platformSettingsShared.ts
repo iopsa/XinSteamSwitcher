@@ -63,3 +63,21 @@ export function isClosingMethodForcedPayload(raw: unknown): boolean {
   const o = raw as Record<string, unknown>;
   return o.ClosingMethodForced === true || o.closingMethodForced === true;
 }
+
+/** Tray account list bounds: 0 turns it off, 365 is the input's declared max. */
+export const TRAY_MAX_MIN = 0;
+export const TRAY_MAX_MAX = 365;
+
+/**
+ * A number input's min/max attributes do not stop typed, pasted or empty
+ * values: bind:value happily yields null, NaN, fractions and out-of-range
+ * numbers, which then got saved as-is. Clamp to an integer in range; an
+ * empty/invalid entry falls back to `fallback` (the last saved value).
+ */
+export function normalizeTrayMax(value: unknown, fallback: number): number {
+  const n = value === null || value === undefined || value === "" ? Number.NaN : Number(value);
+  if (!Number.isFinite(n)) {
+    return Math.min(TRAY_MAX_MAX, Math.max(TRAY_MAX_MIN, Math.trunc(fallback) || 0));
+  }
+  return Math.min(TRAY_MAX_MAX, Math.max(TRAY_MAX_MIN, Math.trunc(n)));
+}
