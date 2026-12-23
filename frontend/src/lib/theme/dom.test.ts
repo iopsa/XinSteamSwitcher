@@ -232,3 +232,52 @@ describe("stored theme migration to the Dark default", () => {
     expect(normalizeStoredThemeId("NoSuchTheme")).toEqual({ id: "Dark", migrated: false });
   });
 });
+
+describe("accent survives a Dark/Light flip", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    installFakeBrowserGlobals();
+    const store = new Map<string, string>();
+    Object.defineProperty(globalThis, "localStorage", {
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => void store.set(k, v),
+        removeItem: (k: string) => void store.delete(k),
+      },
+      configurable: true,
+    });
+    platformServiceMock.SetTheme.mockReset().mockResolvedValue(undefined);
+    platformServiceMock.SetThemeAccentPreset.mockReset().mockResolvedValue(undefined);
+    platformServiceMock.SetThemeAccentCustom.mockReset().mockResolvedValue(undefined);
+  });
+
+  it("carries custom, shared presets and the white/black pair, defaults otherwise", async () => {
+    const { persistence } = await loadThemeModules();
+    const { carryAccentAcrossTheme } = persistence;
+    expect(carryAccentAcrossTheme("Light", "custom", "#123456"))
+      .toEqual({ accentKey: "custom", customColor: "#123456" });
+    expect(carryAccentAcrossTheme("Dark", "cyan", ""))
+      .toEqual({ accentKey: "cyan", customColor: "" });
+    expect(carryAccentAcrossTheme("Light", "white", ""))
+      .toEqual({ accentKey: "black", customColor: "" });
+    expect(carryAccentAcrossTheme("Dark", "black", ""))
+      .toEqual({ accentKey: "white", customColor: "" });
+    expect(carryAccentAcrossTheme("Light", "no-such-accent", "#abcdef"))
+      .toEqual({ accentKey: "", customColor: "#abcdef" });
+  });
+
+  it("setUserTheme writes the carried accent back instead of clearing it", async () => {
+    const { persistence, stores } = await loadThemeModules();
+    stores.currentThemeId.set("Dark");
+    stores.currentThemeAccentKey.set("custom");
+    stores.currentThemeCustomAccentColor.set("#123456");
+
+    await persistence.setUserTheme("Light");
+
+    expect(platformServiceMock.SetThemeAccentPreset).toHaveBeenCalledWith("custom");
+    expect(platformServiceMock.SetThemeAccentCustom).toHaveBeenCalledWith("#123456");
+    expect(get(stores.currentThemeId)).toBe("Light");
+    expect(get(stores.currentThemeAccentKey)).toBe("custom");
+    expect(get(stores.currentThemeCustomAccentColor)).toBe("#123456");
+  });
+});

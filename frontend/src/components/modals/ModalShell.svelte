@@ -4,7 +4,7 @@
   import { get } from "svelte/store";
   import { fade, scale } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
-  import { DUR, motionEnabled } from "../../lib/animation";
+  import { DUR } from "../../lib/animation";
   import { modalFocus } from "../../lib/modalFocus";
   import { t } from "../../stores/i18n";
   import { modalBusy } from "../../stores/modal";
@@ -237,8 +237,8 @@
   bind:this={backdropEl}
   on:mousedown={onBackdropDown}
   role="presentation"
-  in:fade={{ duration: motionEnabled() ? DUR.fast : 0, easing: cubicOut }}
-  out:fade={{ duration: motionEnabled() ? DUR.fast : 0, easing: cubicOut }}
+  in:fade={{ duration: DUR.fast, easing: cubicOut }}
+  out:fade={{ duration: DUR.fast, easing: cubicOut }}
 >
   <div
     class="modalFG"
@@ -255,8 +255,8 @@
     style={frameReady
       ? `left:${modalFrame.left}px;top:${modalFrame.top}px;width:${modalFrame.width}px;height:${modalFrame.height}px`
       : undefined}
-    in:scale={{ start: 0.96, duration: motionEnabled() ? DUR.normal : 0, easing: cubicOut, delay: motionEnabled() ? 20 : 0 }}
-    out:scale={{ start: 0.96, duration: motionEnabled() ? DUR.fast : 0, easing: cubicOut }}
+    in:scale={{ start: 0.96, duration: DUR.normal, easing: cubicOut, delay: 20}}
+    out:scale={{ start: 0.96, duration: DUR.fast, easing: cubicOut }}
   >
     {#each fixedSize ? [] : MODAL_RESIZE_EDGES as edge (edge)}
       <div

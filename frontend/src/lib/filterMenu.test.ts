@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildFilterMenuItems } from "./filterMenu";
+import { buildFilterMenuItems, SORT_OPTIONS } from "./filterMenu";
 import { platformListSort } from "../stores/platformListSort";
 
 /** Untranslated `t` echoes the key back, so labels assert as resource keys. */
@@ -39,4 +39,16 @@ describe("buildFilterMenuItems", () => {
     expect(za?.action).toBeTypeOf("function");
   });
 
+
+  it("offers every sort kind flat for the settings dropdown", () => {
+    expect(SORT_OPTIONS.map((o) => o.kind)).toEqual([
+      "alpha_asc",
+      "alpha_desc",
+      "steam_user_asc",
+      "steam_user_desc",
+      "lastused_new_old",
+      "lastused_old_new",
+    ]);
+    expect(new Set(SORT_OPTIONS.map((o) => o.labelKey)).size).toBe(SORT_OPTIONS.length);
+  });
 });

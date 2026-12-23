@@ -235,18 +235,54 @@ export async function setUserTheme(id: string): Promise<void> {
   localStorage.setItem(THEME_STORAGE_KEY, next);
 
   if (next !== previous) {
+    // Keep the accent across the flip instead of clearing it: only the
+    // carried form (see carryAccentAcrossTheme) is written back.
+    const carried = carryAccentAcrossTheme(
+      next,
+      get(currentThemeAccentKey),
+      get(currentThemeCustomAccentColor),
+    );
     try {
-      await persistAccentState("", "");
+      await persistAccentState(carried.accentKey, carried.customColor);
     } catch (e) {
       failure ??= e;
     }
-    clearThemeAccentState();
     await applyTheme(next);
+    applyResolvedAccent(next, carried.accentKey, carried.customColor);
   }
 
   if (failure) {
     throw failure;
   }
+}
+
+/**
+ * The accent to keep when flipping Dark <-> Light. A flip used to clear the
+ * stored accent outright, so trying the other theme silently threw away a
+ * custom colour for good. Custom and Windows accents carry over as-is;
+ * presets carry when the other theme offers the same key, with the neutral
+ * White (Dark) / Black (Light) pair mapping onto each other. Anything else
+ * falls back to the new theme's default ("").
+ */
+export function carryAccentAcrossTheme(
+  nextThemeId: string,
+  accentKey: string,
+  customColor: string,
+): { accentKey: string; customColor: string } {
+  const theme = getThemeOptionById(nextThemeId);
+  const validCustomColor = normalizeHexColor(customColor) ?? "";
+  if (accentKey === CUSTOM_THEME_ACCENT_KEY && validCustomColor) {
+    return { accentKey: CUSTOM_THEME_ACCENT_KEY, customColor: validCustomColor };
+  }
+  if (accentKey === WINDOWS_THEME_ACCENT_KEY && supportsWindowsThemeAccent()) {
+    return { accentKey: WINDOWS_THEME_ACCENT_KEY, customColor: validCustomColor };
+  }
+  const counterpart = accentKey === "white" ? "black" : accentKey === "black" ? "white" : accentKey;
+  if (counterpart && counterpart !== theme.defaultAccentKey &&
+      theme.accents.some((option) => option.id === counterpart)) {
+    return { accentKey: counterpart, customColor: validCustomColor };
+  }
+  return { accentKey: "", customColor: validCustomColor };
 }
 
 export async function setUserThemeAccentPreset(accentKey: string): Promise<void> {

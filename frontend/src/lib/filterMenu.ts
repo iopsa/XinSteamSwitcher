@@ -1,7 +1,7 @@
 import { get } from "svelte/store";
 import { t } from "../stores/i18n";
 import { openSearchOverlay } from "../stores/searchOverlay";
-import { triggerPlatformSort } from "../stores/platformListSort";
+import { triggerPlatformSort, type PlatformSortKind } from "../stores/platformListSort";
 import type { MenuItemDef } from "../stores/contextMenu";
 
 type Translate = (key: string, params?: Record<string, unknown>) => string;
@@ -44,9 +44,20 @@ function alphaSortChildren(tr: Translate): MenuItemDef[] {
 }
 
 /**
- * Search and Sort By, shared by the action bar's Filter button and the right-click
- * menu on empty space in the account list.
+ * Flat sort choices for the Steam settings "Sort accounts" dropdown — the
+ * reachable path since the action bar's Filter button was removed. The
+ * nested menu below stays for context-menu use.
  */
+export const SORT_OPTIONS: { kind: PlatformSortKind; labelKey: string }[] = [
+  { kind: "alpha_asc", labelKey: "Filter_Sort_AZ" },
+  { kind: "alpha_desc", labelKey: "Filter_Sort_ZA" },
+  { kind: "steam_user_asc", labelKey: "Filter_Sort_AZ_Username" },
+  { kind: "steam_user_desc", labelKey: "Filter_Sort_ZA_Username" },
+  { kind: "lastused_new_old", labelKey: "Filter_Sort_LastUsed_NewOld" },
+  { kind: "lastused_old_new", labelKey: "Filter_Sort_LastUsed_OldNew" },
+];
+
+/** Search and Sort By, as a nested context menu. */
 export function buildFilterMenuItems(): MenuItemDef[] {
   const tr = get(t) as Translate;
   const sortChildren: MenuItemDef[] = [

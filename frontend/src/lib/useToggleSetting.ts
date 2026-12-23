@@ -3,10 +3,15 @@ import { pushToast } from "../stores/toast";
 import { formatWailsError } from "./formatWailsError";
 import { t } from "../stores/i18n";
 
-export interface ToggleController extends Readable<{ value: boolean; loading: boolean }> {
+export interface ToggleController
+  extends Readable<{ value: boolean; loading: boolean; hydrated: boolean }> {
   value: Writable<boolean>;
   loading: Writable<boolean>;
+  /** False until the backend value is known; the toggle must stay disabled. */
+  hydrated: Writable<boolean>;
   init: () => Promise<void>;
+  /** Record a value read elsewhere (e.g. a settings snapshot) as hydrated. */
+  hydrate: (value: boolean) => void;
   toggle: () => Promise<void>;
 }
 
@@ -26,14 +31,18 @@ export function createToggle(
 ): ToggleController {
   const value = writable(false);
   const loading = writable(false);
+  const hydrated = writable(false);
 
-  const store = derived([value, loading], ([$value, $loading]) => ({
+  const store = derived([value, loading, hydrated], ([$value, $loading, $hydrated]) => ({
     value: $value,
     loading: $loading,
+    hydrated: $hydrated,
   }));
 
   const toggle = async () => {
-    if (get(loading) || (guard && !guard())) return;
+    // Before hydration `value` is just the false default: flipping it would
+    // save the opposite of a state nobody has read yet.
+    if (!get(hydrated) || get(loading) || (guard && !guard())) return;
     const prev = get(value);
     const next = !prev;
     loading.set(true);
@@ -64,12 +73,19 @@ export function createToggle(
     subscribe: store.subscribe,
     value,
     loading,
+    hydrated,
     init: async () => {
       try {
         value.set(await getter());
       } catch {
         value.set(false);
+      } finally {
+        hydrated.set(true);
       }
+    },
+    hydrate: (next: boolean) => {
+      value.set(next);
+      hydrated.set(true);
     },
     toggle,
   };

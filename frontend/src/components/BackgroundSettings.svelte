@@ -47,7 +47,9 @@
   ];
 
   function platformName(): string {
-    return ($route as { platformName?: string }).platformName ?? "";
+    // Steam is the only platform; the global Appearance page has no platform
+    // in its route, and "" would make every platform-background call fail.
+    return ($route as { platformName?: string }).platformName || "Steam";
   }
 
   function showSaveError(error: unknown): void {

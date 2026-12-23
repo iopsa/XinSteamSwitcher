@@ -4,8 +4,7 @@
   import * as FilesystemService from "../../../bindings/XinSteamSwitcher/internal/filesystemservice/service.js";
   import PathPickerNode from "./PathPickerNode.svelte";
   import { normalizeDisplayPath, treeRowKey } from "../../lib/fsPaths";
-  import { motionEnabled } from "../../lib/animation";
-  import { scrollDeltaIntoView } from "../../lib/scrollIntoContainer";
+    import { scrollDeltaIntoView } from "../../lib/scrollIntoContainer";
   import { t } from "../../stores/i18n";
 
   const PATH_PICKER_TREE_CONTEXT = "path-picker-tree";
@@ -152,7 +151,7 @@
   function scrollRowIntoView(row: HTMLElement, container: HTMLElement): void {
     const delta = scrollDeltaIntoView(row.getBoundingClientRect(), container.getBoundingClientRect());
     if (delta === 0) return;
-    container.scrollBy({ top: delta, behavior: motionEnabled() ? "smooth" : "auto" });
+    container.scrollBy({ top: delta, behavior: "smooth"});
   }
 
   function syncActiveTreeitem(preferredKey = ""): void {

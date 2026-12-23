@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AccountRowProjection } from "../../components/PlatformAccountAdapter";
-import { hasActiveAccountTags, mergeGameStatsByAccount } from "./accountPageModel";
+import { hasActiveAccountTags, mergeGameStatsByAccount, sortAccountIds } from "./accountPageModel";
 
 type Row = {
   id: string;
@@ -31,5 +31,9 @@ describe("accountPageModel", () => {
       accountA: patch.accountA,
       accountB: current.accountB,
     });
+  });
+
+  it("refuses to sort an empty list so no empty order gets saved", () => {
+    expect(sortAccountIds([], () => undefined, rows, "alpha_asc")).toBeNull();
   });
 });

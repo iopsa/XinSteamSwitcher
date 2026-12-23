@@ -13,6 +13,19 @@ var (
 	cache   = map[string]map[string]string{}
 )
 
+// builtinFallbacks covers the keys native Go surfaces ask for. In a packaged
+// build the frontend resources live inside the embedded dist, not on disk
+// next to the exe, so readMessages finds nothing and T used to hand back the
+// raw key — the QR region overlay literally showed
+// "SteamGuard_QROverlay_Instruction". Keep these in step with en-US.json;
+// i18n_test.go fails if they drift.
+var builtinFallbacks = map[string]string{
+	"SteamGuard_QROverlay_Instruction": "Drag to select the area containing the Steam QR code. Press Esc to cancel.",
+	"Tray_Switch":                      "Switch to: {account}",
+	"Tray_Unlock":                      "Unlock",
+	"Tray_Exit":                        "Exit",
+}
+
 // T returns a localized string from the existing frontend resource JSON files.
 // It is intentionally small for native Go surfaces such as the tray menu.
 func T(exeDir, language, key string, vars map[string]string) string {
@@ -20,6 +33,9 @@ func T(exeDir, language, key string, vars map[string]string) string {
 	_ = language
 	messages := loadMessages(exeDir, "en-US")
 	template := messages[key]
+	if template == "" {
+		template = builtinFallbacks[key]
+	}
 	if template == "" {
 		template = key
 	}

@@ -179,9 +179,8 @@
 }
 
 /* Element+class for the reason at the top of this file: `Settings.scss` pads
-   every bare `label` and `rtl.scss` gives every one a start margin, either of
-   which walks the checkbox off the shared gutter or hangs padding off the end of
-   a row that hugs its content. A lone class loses to `html[dir="rtl"] label`. */
+   every bare `label`, which walks the checkbox off the shared gutter or hangs
+   padding off the end of a row that hugs its content. */
 .settings-toggle > .form-check label {
   margin: 0;
 }

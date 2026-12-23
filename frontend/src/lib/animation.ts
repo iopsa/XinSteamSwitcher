@@ -14,10 +14,6 @@ export const EASE = {
   default: cubicOut,
 } as const;
 
-export function motionEnabled(): boolean {
-  return true;
-}
-
 function noOpTransition(): TransitionConfig {
   return { duration: 0, css: () => "" };
 }
@@ -26,7 +22,6 @@ type MotionParams = { delay?: number; duration?: number };
 
 /** Opacity only. Scrims, backdrops, anything that must not move the layout. */
 export function fadeMotion(node: Element, params?: MotionParams): TransitionConfig {
-  if (!motionEnabled()) return noOpTransition();
   return fade(node, {
     duration: params?.duration ?? DUR.fast,
     delay: params?.delay ?? 0,
@@ -36,7 +31,6 @@ export function fadeMotion(node: Element, params?: MotionParams): TransitionConf
 
 /** Fade + slight upward drift for toasts, dropdowns, list rows. */
 export function fadeUp(node: Element, params?: MotionParams & { y?: number }): TransitionConfig {
-  if (!motionEnabled()) return noOpTransition();
   return fly(node, {
     y: params?.y ?? 10,
     duration: params?.duration ?? DUR.normal,
@@ -51,7 +45,6 @@ export function scaleFade(
   node: Element,
   params?: MotionParams & { start?: number },
 ): TransitionConfig {
-  if (!motionEnabled()) return noOpTransition();
   return scale(node, {
     start: params?.start ?? 0.96,
     duration: params?.duration ?? DUR.normal,
@@ -70,7 +63,6 @@ export function scaleFade(
  * for the duration is the difference.
  */
 export function collapse(node: Element, params?: MotionParams): TransitionConfig {
-  if (!motionEnabled()) return noOpTransition();
   const style = getComputedStyle(node);
   const opacity = Number(style.opacity);
   const height = parseFloat(style.height);
@@ -108,7 +100,7 @@ type TileParams = MotionParams & { enabled?: boolean; start?: number };
  * slide into a diagonal one.
  */
 export function tileIn(_node: Element, params?: TileParams): TransitionConfig {
-  if (!motionEnabled() || params?.enabled === false) return noOpTransition();
+  if (params?.enabled === false) return noOpTransition();
   const start = params?.start ?? 0.9;
   return {
     delay: params?.delay ?? 0,
@@ -120,7 +112,7 @@ export function tileIn(_node: Element, params?: TileParams): TransitionConfig {
 
 /** Grid tiles leaving: shrink out of the way, quicker than they arrived. */
 export function tileOut(_node: Element, params?: TileParams): TransitionConfig {
-  if (!motionEnabled() || params?.enabled === false) return noOpTransition();
+  if (params?.enabled === false) return noOpTransition();
   const start = params?.start ?? 0.9;
   return {
     delay: params?.delay ?? 0,
@@ -138,7 +130,6 @@ export function tileOut(_node: Element, params?: TileParams): TransitionConfig {
  * tiles are `baseMs` apart, later ones bunch up, and none waits past `maxMs`.
  */
 export function staggerDelay(index: number, baseMs = 38, maxMs = 420): number {
-  if (!motionEnabled()) return 0;
   const i = Math.max(index, 0);
   return Math.round(maxMs * (1 - Math.exp((-i * baseMs) / maxMs)));
 }
@@ -152,7 +143,7 @@ export function flipMotion(params?: { enabled?: boolean }): {
   duration: number | ((len: number) => number);
   easing: typeof cubicOut;
 } {
-  const on = motionEnabled() && params?.enabled !== false;
+  const on = params?.enabled !== false;
   return {
     duration: on ? (len: number) => Math.min(DUR.slow, 60 + Math.sqrt(len) * 14) : 0,
     easing: EASE.default,

@@ -14,9 +14,15 @@
     ARG_SILENT,
     closingValues,
     closingLabel,
+    normalizeTrayMax,
     overrideStates,
+    TRAY_MAX_MAX,
+    TRAY_MAX_MIN,
     withLaunchArgFlag,
   } from "../../lib/platformSettingsShared";
+  import { SORT_OPTIONS } from "../../lib/filterMenu";
+  import { triggerPlatformSort, type PlatformSortKind } from "../../stores/platformListSort";
+  import { pushToast } from "../../stores/toast";
   import SettingsGroup from "./SettingsGroup.svelte";
   import SettingsToggle from "./SettingsToggle.svelte";
   import SettingsField from "./SettingsField.svelte";
@@ -26,7 +32,8 @@
 
   export let name: string;
   export let steamSettings: Settings;
-  export let hasDesktopShortcut: boolean = false;
+  /** null until the shortcut state has been read; the toggle stays disabled. */
+  export let hasDesktopShortcut: boolean | null = null;
   export let silentOn: boolean = false;
   export let steamOfflineOn: boolean = false;
   export let closingMethodUiLocked: boolean = false;
@@ -37,6 +44,22 @@
 
   const dispatch = createEventDispatcher();
   let stateOpen = false;
+  let sortOpen = false;
+  // Last in-range TrayMax, so clearing the field restores it instead of
+  // saving null/NaN over the stored value.
+  let lastTrayMax = normalizeTrayMax(steamSettings.TrayAccNumber, 3);
+
+  function onTrayMaxChange(): void {
+    steamSettings.TrayAccNumber = normalizeTrayMax(steamSettings.TrayAccNumber, lastTrayMax);
+    lastTrayMax = steamSettings.TrayAccNumber;
+    dispatch("save");
+  }
+
+  function onSortPick(kind: PlatformSortKind): void {
+    sortOpen = false;
+    triggerPlatformSort(kind);
+    pushToast({ type: "success", message: $t("Toast_AccountsSorted"), duration: 3000 });
+  }
 
   function overrideLabel(v: number): string {
     const row = overrideStates.find((x) => x.v === v);
@@ -64,7 +87,8 @@
     {#if $capabilities.shortcuts}
       <SettingsToggle
         id="ps-desktop-shortcut"
-        checked={hasDesktopShortcut}
+        checked={hasDesktopShortcut === true}
+        disabled={hasDesktopShortcut === null}
         label={$t("Settings_Shortcut", { platform: name })}
         on:change={() => dispatch("toggleDesktopShortcut")}
       />
@@ -190,6 +214,42 @@
     />
   </div>
 
+  <SettingsField
+    label={$t("Settings_SortAccounts")}
+    note={$t("Settings_SortAccounts_Hint")}
+  >
+    <div
+      class="dropdown"
+      class:show={sortOpen}
+      use:dropdownDismiss={sortOpen}
+      on:dismiss={() => (sortOpen = false)}
+    >
+      <button type="button" class="dropdown-toggle" on:click={() => (sortOpen = !sortOpen)}>
+        {$t("Filter_SortBy")}
+        <span class="caret" aria-hidden="true"></span>
+      </button>
+      {#if sortOpen}
+        <ul
+          class="custom-dropdown-menu dropdown-menu"
+          use:viewportDropdown
+          in:scaleFade={{ start: 0.96, duration: DUR.instant }}
+          out:scaleFade={{ start: 0.98, duration: DUR.instant }}
+        >
+          {#each SORT_OPTIONS as option}
+            <li>
+              <button
+                type="button"
+                class="dropdown-item"
+                on:click={() => onSortPick(option.kind)}
+              >
+                {$t(option.labelKey)}
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </div>
+  </SettingsField>
 </SettingsGroup>
 {/if}
 
@@ -332,14 +392,20 @@
 
 {#if showSteam}
 <SettingsGroup title={$t("Settings_Header_TraySettings")}>
-  <SettingsField label={$t("Settings_TrayMax")} forId="ps-tray-max">
+  <SettingsField
+    label={$t("Settings_TrayMax")}
+    forId="ps-tray-max"
+    note={$t("Settings_TrayMax_Hint")}
+  >
     <input
       id="ps-tray-max"
       type="number"
-      min="0"
-      max="365"
+      min={TRAY_MAX_MIN}
+      max={TRAY_MAX_MAX}
+      step="1"
+      inputmode="numeric"
       bind:value={steamSettings.TrayAccNumber}
-      on:change={() => dispatch("save")}
+      on:change={onTrayMaxChange}
     />
     <SettingsToggle
       id="ps-tray-name"
