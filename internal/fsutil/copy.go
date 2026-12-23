@@ -8,7 +8,11 @@ import (
 	"XinSteamSwitcher/internal/actionlog"
 )
 
-// CopyDir recursively copies a directory tree (files + subdirs, permissions not preserved for files).
+// CopyDir recursively copies a directory tree. The copy is owner-only:
+// directories and files are restricted (chmod on Unix, protected DACL
+// on Windows) instead of inheriting the destination folder's ACL, which
+// on a shared folder exposed restored Steam config/userdata to every
+// local user. Its only caller is backup restore.
 func CopyDir(src, dst string) error {
 	return filepath.WalkDir(src, func(path string, de os.DirEntry, err error) error {
 		if err != nil {
@@ -25,14 +29,19 @@ func CopyDir(src, dst string) error {
 			if st, err := os.Lstat(t); err == nil && st.Mode()&os.ModeSymlink != 0 {
 				return &os.PathError{Op: "copydir", Path: t, Err: os.ErrInvalid}
 			}
-			return os.MkdirAll(t, 0o755)
+			if err := os.MkdirAll(t, 0o700); err != nil {
+				return err
+			}
+			_ = HardenPrivatePath(t)
+			return nil
 		}
 		if de.Type()&os.ModeSymlink != 0 {
 			return &os.PathError{Op: "copydir", Path: path, Err: os.ErrInvalid}
 		}
-		if err := os.MkdirAll(filepath.Dir(t), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(t), 0o700); err != nil {
 			return err
 		}
+		_ = HardenPrivatePath(filepath.Dir(t))
 		err = copyFileOne(path, t)
 		if err != nil {
 			return err
@@ -58,6 +67,7 @@ func copyFileOne(src, dst string) error {
 		tmp.Close()
 		os.Remove(tmpPath)
 	}
+	_ = HardenPrivatePath(tmpPath)
 	_, err = io.Copy(tmp, in)
 	if err != nil {
 		cleanup()

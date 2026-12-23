@@ -53,6 +53,12 @@ func (m *Manager) Start(ctx context.Context, request StartRequest) (Status, erro
 	lock.Lock()
 	defer lock.Unlock()
 
+	// A previous attempt may have died (or been locked out) between Steam
+	// creating the secret and PutRecord; its stash is recovered first, so
+	// this Start resumes that enrollment instead of adding a second one.
+	if err := m.recoverStashLocked(request.SteamID); err != nil {
+		return Status{}, err
+	}
 	slot, err := m.existingLocked(request.SteamID)
 	if err != nil {
 		return Status{}, err
@@ -68,6 +74,29 @@ func (m *Manager) Start(ctx context.Context, request StartRequest) (Status, erro
 	if slot.occupied && !(request.ReplaceLoginOnly && slot.kind == vaultrecord.KindLoginOnly) {
 		return Status{}, ErrAlreadyEnrolled
 	}
+
+	// Emergency stash, prepared before Steam is asked for anything: its key
+	// is sealed under the vault key now, while the vault is known unlocked,
+	// so the pending record can be persisted the instant Steam answers even
+	// if the vault locks in between. Preparing also fails fast on a locked
+	// vault, before an authenticator exists that nobody can store.
+	var stash *vault.PendingStash
+	if stashVault, ok := m.vault.(pendingStashVault); ok {
+		prepared, err := stashVault.PreparePendingStash(steamIDString(request.SteamID))
+		if err != nil {
+			return Status{}, err
+		}
+		stash = prepared
+	}
+	// Discard is a no-op for the stored case only after PutRecord succeeds;
+	// every other exit below decides explicitly, so this deferred discard
+	// runs only while nothing secret is at stake yet.
+	stashSettled := false
+	defer func() {
+		if stash != nil && !stashSettled {
+			_ = stash.Discard()
+		}
+	}()
 
 	token := append([]byte(nil), request.AccessToken...)
 	defer wipe(token)
@@ -104,10 +133,83 @@ func (m *Manager) Start(ctx context.Context, request StartRequest) (Status, erro
 		return Status{}, err
 	}
 	defer wipe(raw)
+	// Stash first, vault second: the stash write needs no vault lease, so a
+	// lock landing during the Add call cannot refuse it, and from here the
+	// secret survives a crash as well as a failed PutRecord.
+	var stashErr error
+	if stash != nil {
+		stashErr = stash.Store(raw)
+		stashSettled = stashErr == nil
+	}
 	if _, err := m.vault.PutRecord(steamIDString(request.SteamID), raw); err != nil {
-		return Status{}, err
+		if stash != nil && stashErr == nil {
+			// The secret is safe in the stash and Resume recovers it on
+			// the next unlock; say so instead of reporting a plain loss.
+			return Status{}, errors.Join(ErrPendingStashed, err)
+		}
+		return Status{}, errors.Join(stashErr, err)
+	}
+	if stash != nil {
+		_ = stash.Discard()
 	}
 	return recordStatus(&record, false), nil
+}
+
+// pendingStashVault is the emergency-stash boundary the real vault provides.
+// The memory fake in tests does not, and keeps the pre-stash behaviour.
+type pendingStashVault interface {
+	PreparePendingStash(steamID64 string) (*vault.PendingStash, error)
+	RecoverPendingStashes() ([]vault.PendingStashRecord, error)
+	DiscardPendingStash(steamID64 string) error
+}
+
+// recoverStashLocked folds any stashed pending record for this account back
+// into the vault. A stash for an account that already has a record is left
+// alone: the vault record is the newer truth, and deleting the only other
+// copy on a guess is how secrets get lost.
+func (m *Manager) recoverStashLocked(steamID uint64) error {
+	stashVault, ok := m.vault.(pendingStashVault)
+	if !ok {
+		return nil
+	}
+	records, err := stashVault.RecoverPendingStashes()
+	if err != nil && len(records) == 0 {
+		// A locked vault cannot unseal anything; the stash waits for the
+		// next unlock rather than failing the caller's own locked error.
+		if errors.Is(err, vault.ErrLocked) || errors.Is(err, vault.ErrLeaseExpired) {
+			return nil
+		}
+		return err
+	}
+	var failures []error
+	if err != nil {
+		failures = append(failures, err)
+	}
+	for _, record := range records {
+		if record.SteamID64 != steamIDString(steamID) {
+			wipe(record.Plaintext)
+			continue
+		}
+		slot, slotErr := m.existingLocked(steamID)
+		if slotErr != nil {
+			wipe(record.Plaintext)
+			failures = append(failures, slotErr)
+			continue
+		}
+		if slot.occupied && slot.kind != vaultrecord.KindLoginOnly {
+			wipe(record.Plaintext)
+			continue
+		}
+		// A login-only occupant is what this enrollment was replacing, so
+		// the stashed pending record takes its slot.
+		if _, putErr := m.vault.PutRecord(record.SteamID64, record.Plaintext); putErr != nil {
+			failures = append(failures, putErr)
+		} else if discardErr := stashVault.DiscardPendingStash(record.SteamID64); discardErr != nil {
+			failures = append(failures, discardErr)
+		}
+		wipe(record.Plaintext)
+	}
+	return errors.Join(failures...)
 }
 
 func (m *Manager) Resume(steamID uint64) (Status, error) {
@@ -117,6 +219,9 @@ func (m *Manager) Resume(steamID uint64) (Status, error) {
 	lock := m.accountLock(steamID)
 	lock.Lock()
 	defer lock.Unlock()
+	if err := m.recoverStashLocked(steamID); err != nil {
+		return Status{}, err
+	}
 	slot, err := m.existingLocked(steamID)
 	if err != nil {
 		return Status{}, err

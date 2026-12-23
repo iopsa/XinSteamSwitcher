@@ -21,6 +21,10 @@ const (
 	// Polls in a row with no Steam process before it counts as gone. Steam's
 	// own update restart starts the new process before the old one exits.
 	steamGonePolls = 2
+	// Polls of continuous Steam presence after which it counts as established:
+	// disappearing after that is the user closing it, not the handoff exit
+	// this watch exists for, and relaunching then undid a manual close.
+	steamStablePolls = 8
 )
 
 // steamLaunchWatches lets anything that closes Steam on purpose stop a pending
@@ -81,10 +85,15 @@ func watchSteamLaunch(exe string, args []string, opts winutil.StartOpts) {
 
 func relaunchIfSteamVanishes(running func() bool, relaunch func() error, sleep func(time.Duration), watch, poll time.Duration) (bool, error) {
 	gone := 0
+	stable := 0
 	for waited := time.Duration(0); waited < watch; waited += poll {
 		sleep(poll)
 		if running() {
 			gone = 0
+			stable++
+			if stable >= steamStablePolls {
+				return false, nil
+			}
 			continue
 		}
 		gone++

@@ -172,6 +172,9 @@ type steamTestEnv struct {
 
 func newSteamTestEnv(t *testing.T) *steamTestEnv {
 	t.Helper()
+	// The account list kicks off a background shortcut pass; it must not
+	// outlive the test into the next test's path singletons.
+	t.Cleanup(WaitSelfShortcutSync)
 	exeDir := t.TempDir()
 	steamDir := t.TempDir()
 	platform.ResetPathSingletonsForTest(exeDir)

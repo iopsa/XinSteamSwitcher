@@ -136,6 +136,9 @@ func (s *Service) PromoteLoginOnlyAccount(accountID, token string) (SteamGuardPr
 		AuthenticatorTime: uint64(s.authenticatorTime()), ReplaceLoginOnly: true,
 	})
 	if err != nil {
+		if errors.Is(err, enrollmentflow.ErrPendingStashed) {
+			s.upsertRegistry(accountID, registry.StatePending)
+		}
 		authflowLogger().Warn("login-only account could not be promoted",
 			"steamId64", accountID, "error", err)
 		return SteamGuardPromotion{}, err

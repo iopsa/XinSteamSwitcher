@@ -198,6 +198,8 @@ func (s *Service) DecideConfirmation(handle, decision, token string) (Confirmati
 		return ConfirmationDecisionResult{}, capability.ErrInvalidCapability
 	}
 	log.Debug("deciding Steam confirmation", "steamId64", binding.AccountID, "decision", decision)
+	s.confirmationDecisionMu.Lock()
+	defer s.confirmationDecisionMu.Unlock()
 	ctx, operation := s.beginConfirmationDecision()
 	defer s.endConfirmationDecision(operation)
 	if err := s.confirmationClient.Decide(ctx, credentials, confirmation, action); err != nil {
@@ -260,6 +262,8 @@ func (s *Service) DecideConfirmations(handles []string, decision, token string) 
 		return ConfirmationDecisionResult{}, capability.ErrInvalidCapability
 	}
 	log.Debug("deciding Steam confirmations", "steamId64", binding.AccountID, "decision", decision, "count", len(confirmations))
+	s.confirmationDecisionMu.Lock()
+	defer s.confirmationDecisionMu.Unlock()
 	ctx, operation := s.beginConfirmationDecision()
 	defer s.endConfirmationDecision(operation)
 	if err := s.confirmationClient.DecideBatch(ctx, credentials, confirmations, action); err != nil {
@@ -298,6 +302,9 @@ func (s *Service) CancelConfirmations(token string) error {
 }
 
 func (s *Service) confirmationAccount(token string) (capability.Binding, mafile.Account, error) {
+	if err := requireAppUnlocked(); err != nil {
+		return capability.Binding{}, mafile.Account{}, err
+	}
 	s.confirmationWindowMu.Lock()
 	if s.confirmationAccountID == "" || s.confirmationInstanceID == "" || s.capabilities == nil {
 		s.confirmationWindowMu.Unlock()
@@ -445,12 +452,12 @@ func (s *Service) endConfirmationOperation(operation uint64) {
 
 // beginConfirmationDecision returns the context for one Decide/DecideBatch
 // submission, on a cancel slot of its own so the list poll cannot cancel it
-// and it cannot cancel the poll. A second decision replaces the first.
+// and it cannot cancel the poll. Callers hold confirmationDecisionMu, so a
+// second decision queues behind the first rather than cancelling a
+// submission Steam may already have acted on; only window teardown
+// (resetConfirmationLocked) cancels through this slot.
 func (s *Service) beginConfirmationDecision() (context.Context, uint64) {
 	s.confirmationWindowMu.Lock()
-	if s.confirmationDecisionCancel != nil {
-		s.confirmationDecisionCancel()
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), confirmationOperationTimeout)
 	s.confirmationDecisionOperation++
 	operation := s.confirmationDecisionOperation

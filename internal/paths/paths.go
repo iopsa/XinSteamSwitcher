@@ -33,41 +33,21 @@ func DataRoot() (string, error) {
 	return dataRoot, nil
 }
 
-var (
-	settingsDirOnce sync.Once
-	settingsDir     string
-	settingsDirErr  error
-)
-
-func SettingsDir() (string, error) {
-	settingsDirOnce.Do(func() {
-		r, err := DataRoot()
-		if err != nil {
-			settingsDirErr = err
-			return
-		}
-		settingsDir = filepath.Join(r, "Settings")
-	})
-	return settingsDir, settingsDirErr
-}
-
-var (
-	logDirOnce sync.Once
-	logDir     string
-	logDirErr  error
-)
+func SettingsDir() (string, error) { return dataSubDir("Settings") }
 
 // LogDir returns the directory holding the app's on-disk logs.
-func LogDir() (string, error) {
-	logDirOnce.Do(func() {
-		r, err := DataRoot()
-		if err != nil {
-			logDirErr = err
-			return
-		}
-		logDir = filepath.Join(r, "Logs")
-	})
-	return logDir, logDirErr
+func LogDir() (string, error) { return dataSubDir("Logs") }
+
+// dataSubDir derives a fixed subdirectory of the data root on each call.
+// Caching these behind sync.Once singletons meant ResetForTest rewrote them
+// unsynchronized, racing background goroutines still resolving paths from
+// the previous test - the DATA RACE go test -race reported in internal/steam.
+func dataSubDir(name string) (string, error) {
+	r, err := DataRoot()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(r, name), nil
 }
 
 func SanitizePathSegment(name string) string {
@@ -95,95 +75,28 @@ func windowsReservedFileStem(s string) bool {
 	return false
 }
 
-var (
-	loginCacheDirOnce sync.Once
-	loginCacheDirBase string
-	loginCacheDirErr  error
-)
-
-// ResetForTest resets all cached path singletons for the given exe dir.
+// ResetForTest points the data root at a test directory. Derived dirs follow
+// DataRoot on every call, so nothing else needs resetting.
 func ResetForTest(dataDir string) {
 	InitDataRoot(dataDir)
-
-	// SettingsDir/LogDir cache off DataRoot; without resetting them they keep
-	// pointing at whichever test's data dir resolved first, while platform
-	// settings resolve from the current DataRoot - two different files.
-	settingsDir = filepath.Join(dataDir, "Settings")
-	settingsDirErr = nil
-	settingsDirOnce = sync.Once{}
-	settingsDirOnce.Do(func() {})
-
-	logDir = filepath.Join(dataDir, "Logs")
-	logDirErr = nil
-	logDirOnce = sync.Once{}
-	logDirOnce.Do(func() {})
-
-	loginCacheDirBase = filepath.Join(dataDir, "LoginCache")
-	loginCacheDirErr = nil
-	loginCacheDirOnce = sync.Once{}
-	loginCacheDirOnce.Do(func() {})
-
-	webviewCacheDir = filepath.Join(dataDir, "WebViewCache")
-	webviewCacheDirErr = nil
-	webviewCacheDirOnce = sync.Once{}
-	webviewCacheDirOnce.Do(func() {})
 }
 
 func LoginCacheDir(platformKey string) (string, error) {
-	loginCacheDirOnce.Do(func() {
-		r, err := DataRoot()
-		if err != nil {
-			loginCacheDirErr = err
-			return
-		}
-		loginCacheDirBase = filepath.Join(r, "LoginCache")
-	})
-	if loginCacheDirErr != nil {
-		return "", loginCacheDirErr
+	base, err := dataSubDir("LoginCache")
+	if err != nil {
+		return "", err
 	}
 	seg := SanitizePathSegment(platformKey)
 	if seg == "" {
 		seg = "platform"
 	}
-	return filepath.Join(loginCacheDirBase, seg), nil
+	return filepath.Join(base, seg), nil
 }
 
-var (
-	wwwrootDirOnce sync.Once
-	wwwrootDir     string
-	wwwrootDirErr  error
-)
-
-func WwwrootDir() (string, error) {
-	wwwrootDirOnce.Do(func() {
-		r, err := DataRoot()
-		if err != nil {
-			wwwrootDirErr = err
-			return
-		}
-		wwwrootDir = filepath.Join(r, "wwwroot")
-	})
-	return wwwrootDir, wwwrootDirErr
-}
-
-var (
-	webviewCacheDirOnce sync.Once
-	webviewCacheDir     string
-	webviewCacheDirErr  error
-)
+func WwwrootDir() (string, error) { return dataSubDir("wwwroot") }
 
 // WebViewCacheDir returns {DataRoot}/WebViewCache/ (WebView2 user-data folder on Windows).
-func WebViewCacheDir() (string, error) {
-	webviewCacheDirOnce.Do(func() {
-		r, err := DataRoot()
-		if err != nil {
-			webviewCacheDirErr = err
-			return
-		}
-		webviewCacheDir = filepath.Join(r, "WebViewCache")
-	})
-	return webviewCacheDir, webviewCacheDirErr
-}
+func WebViewCacheDir() (string, error) { return dataSubDir("WebViewCache") }
 
 func AccountBrowserDir() (string, error) {
 	root, err := DataRoot()

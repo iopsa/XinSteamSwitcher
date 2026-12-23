@@ -644,3 +644,25 @@ func tamperBlobCiphertext(t *testing.T, path string) {
 	blob.Ciphertext = blob.Ciphertext[:len(blob.Ciphertext)-1] + string(last)
 	writeTestJSON(t, path, blob)
 }
+
+// Audit 4 Low: AppLocked failed open on a corrupt security file, quietly
+// dropping the app lock for every bool-only caller.
+func TestAppLockedFailsClosedOnCorruptSecurityFile(t *testing.T) {
+	root := resetSecurityTest(t)
+	if AppLocked() {
+		t.Fatal("no security file should mean not locked")
+	}
+	dir := filepath.Join(root, securityDirName)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, securityFileName), []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !AppLocked() {
+		t.Fatal("corrupt security file must fail closed (locked)")
+	}
+	if err := RequireUnlocked(); err == nil {
+		t.Fatal("RequireUnlocked must refuse on a corrupt security file")
+	}
+}

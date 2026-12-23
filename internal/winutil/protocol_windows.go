@@ -53,24 +53,51 @@ func registerProtocolScheme(scheme, exePath string) error {
 	return cmdKey.SetStringValue("", fmt.Sprintf("\"%s\" \"%%1\"", exePath))
 }
 
-// UnregisterProtocol removes the per-user xss entry (and stale tcno).
-// Missing keys are success; real failures are reported, never swallowed.
-// A legacy HKCR entry from an old elevated install is cleaned best-effort:
-// a standard user cannot delete it, and the per-user entry above is the
-// one this build owns.
-func UnregisterProtocol() error {
+// UnregisterProtocol removes the per-user xss entry (and stale tcno),
+// but only when the registration belongs to exePath (or is stale): a
+// portable copy that registered xss:// for itself must keep working
+// when the installed copy syncs its own protocol-off setting, and vice
+// versa. Missing keys are success; real failures are reported, never
+// swallowed. A legacy HKCR entry from an old elevated install is
+// cleaned best-effort under the same ownership rule: a standard user
+// cannot delete it, and the per-user entry above is the one this build
+// owns.
+func UnregisterProtocol(exePath string) error {
 	var errs []error
 	for _, scheme := range []string{protocolScheme, staleProtocolScheme} {
-		for _, sub := range []string{`\shell\open\command`, `\shell\open`, `\shell`, ``} {
-			err := registry.DeleteKey(registry.CURRENT_USER, classesPath+scheme+sub)
-			if err != nil && !errors.Is(err, registry.ErrNotExist) {
-				errs = append(errs, fmt.Errorf("delete %s%s: %w", scheme, sub, err))
+		if protocolRegistrationOwned(registry.CURRENT_USER, classesPath+scheme, scheme, exePath) {
+			for _, sub := range []string{`\shell\open\command`, `\shell\open`, `\shell`, ``} {
+				err := registry.DeleteKey(registry.CURRENT_USER, classesPath+scheme+sub)
+				if err != nil && !errors.Is(err, registry.ErrNotExist) {
+					errs = append(errs, fmt.Errorf("delete %s%s: %w", scheme, sub, err))
+				}
 			}
 		}
 		// Legacy machine-wide entry: best-effort only.
-		for _, sub := range []string{`\shell\open\command`, `\shell\open`, `\shell`, ``} {
-			_ = registry.DeleteKey(registry.CLASSES_ROOT, scheme+sub)
+		if protocolRegistrationOwned(registry.CLASSES_ROOT, scheme, scheme, exePath) {
+			for _, sub := range []string{`\shell\open\command`, `\shell\open`, `\shell`, ``} {
+				_ = registry.DeleteKey(registry.CLASSES_ROOT, scheme+sub)
+			}
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// protocolRegistrationOwned reports whether the scheme registration at
+// root\keyPath may be deleted by this copy. A missing registration is
+// trivially owned (deleting it is a no-op success).
+func protocolRegistrationOwned(root registry.Key, keyPath, scheme, exePath string) bool {
+	k, err := registry.OpenKey(root, keyPath+`\shell\open\command`, registry.QUERY_VALUE)
+	if err != nil {
+		return errors.Is(err, registry.ErrNotExist)
+	}
+	defer k.Close()
+	cmd, _, err := k.GetStringValue("")
+	if err != nil {
+		return errors.Is(err, registry.ErrNotExist)
+	}
+	if scheme == staleProtocolScheme {
+		return commandOwnedByExeNames(cmd, "TcNo-Acc-Switcher.exe", "XinSteamSwitcher.exe")
+	}
+	return commandOwnedByExe(cmd, exePath)
 }

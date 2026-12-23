@@ -19,6 +19,10 @@ var (
 	ErrNoPendingEnrollment               = errors.New("Steam Guard enrollment is not pending")
 	ErrAlreadyEnrolled                   = errors.New("Steam Guard is already enrolled for this account")
 	ErrRevocationCodeAlreadyAcknowledged = errors.New("Steam Guard revocation code was already acknowledged")
+	// ErrPendingStashed marks a Start whose PutRecord failed after Steam
+	// created the secret, but whose pending record is safe in the emergency
+	// stash and will be recovered on the next unlock/Resume.
+	ErrPendingStashed = errors.New("pending enrollment stashed for recovery")
 )
 
 const DefaultRequestTimeout = 20 * time.Second

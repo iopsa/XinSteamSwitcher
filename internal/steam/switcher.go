@@ -12,6 +12,7 @@ import (
 	"XinSteamSwitcher/internal/platform"
 	"XinSteamSwitcher/internal/security"
 	"XinSteamSwitcher/internal/stats"
+	"XinSteamSwitcher/internal/swapgate"
 	"XinSteamSwitcher/internal/tray"
 	"XinSteamSwitcher/internal/winutil"
 )
@@ -27,6 +28,14 @@ const steamOfflineLaunchArg = "-offline"
 
 // SwapToAccount: empty steamID64 clears AutoLoginUser (Add New). personaState -1 uses Steam_OverrideState; < -1 skips localconfig persona edit. extraLaunchArgs append after settings argv.
 func SwapToAccount(steamID64 string, personaState int, extraLaunchArgs []string) (err error) {
+	// One swap at a time across GUI, tray and forwarded CLI, and none once a
+	// quit has begun: the quit waits on this gate instead of killing the
+	// process between closing Steam and relaunching it.
+	releaseSwap, gateErr := swapgate.Begin()
+	if gateErr != nil {
+		return gateErr
+	}
+	defer releaseSwap()
 	attempt := actionlog.BeginSwitch("Steam", steamID64)
 	attempt.Account(steamDiagnosticIDs(steamID64, "", "")...)
 	result := "incomplete"
@@ -222,6 +231,13 @@ func shouldSkipMatchingAccount(activeID64, targetID64 string, steamRunning bool)
 }
 
 func LaunchSteamOnly(extraLaunchArgs []string) error {
+	// Same gate as a swap: LaunchPlatform reaches here without the service
+	// mutex, and launching Steam mid-swap raced its close/write/relaunch.
+	releaseSwap, gateErr := swapgate.Begin()
+	if gateErr != nil {
+		return gateErr
+	}
+	defer releaseSwap()
 	if err := security.RequireUnlocked(); err != nil {
 		return err
 	}
@@ -264,6 +280,13 @@ func LaunchSteamOnly(extraLaunchArgs []string) error {
 }
 
 func LaunchSteamOnlyAs(forceAdmin bool, extraLaunchArgs []string) error {
+	// Same gate as a swap: LaunchPlatform reaches here without the service
+	// mutex, and launching Steam mid-swap raced its close/write/relaunch.
+	releaseSwap, gateErr := swapgate.Begin()
+	if gateErr != nil {
+		return gateErr
+	}
+	defer releaseSwap()
 	if err := security.RequireUnlocked(); err != nil {
 		return err
 	}

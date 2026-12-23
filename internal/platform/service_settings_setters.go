@@ -40,6 +40,9 @@ func (p *PlatformService) SetThemeAccentCustom(color string) error {
 }
 
 func (p *PlatformService) SetPlatformExePath(platformKey, exePath string) error {
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
 	if err := RequireSteamPlatform(platformKey); err != nil {
 		return err
 	}
@@ -59,6 +62,9 @@ func (p *PlatformService) SetPlatformExePath(platformKey, exePath string) error 
 }
 
 func (p *PlatformService) SetProtocolEnabled(enabled bool) error {
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
 	self, err := os.Executable()
 	if err != nil {
 		return err
@@ -79,7 +85,7 @@ func (p *PlatformService) SetProtocolEnabled(enabled bool) error {
 		if on {
 			return winutil.RegisterProtocol(self)
 		}
-		return winutil.UnregisterProtocol()
+		return winutil.UnregisterProtocol(self)
 	}
 	if err := apply(enabled); err != nil {
 		return err
@@ -107,6 +113,9 @@ func (p *PlatformService) SetStatsEnabled(enabled bool) error {
 }
 
 func (p *PlatformService) SetOfflineMode(enabled bool) error {
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
 	err := p.withSettingsWrite(func(s *AppSettings) error {
 		s.OfflineMode = enabled
 		return nil
@@ -197,6 +206,9 @@ func (p *PlatformService) SetStartProgramCentered(enabled bool) error {
 }
 
 func (p *PlatformService) SetStreamerMode(enabled bool) error {
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
 	if err := p.withSettingsWrite(func(s *AppSettings) error {
 		s.StreamerMode = enabled
 		return nil
@@ -208,6 +220,9 @@ func (p *PlatformService) SetStreamerMode(enabled bool) error {
 }
 
 func (p *PlatformService) SetAutoStreamerMode(enabled bool) error {
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
 	if err := p.withSettingsWrite(func(s *AppSettings) error {
 		s.AutoStreamerMode = enabled
 		return nil
@@ -219,6 +234,9 @@ func (p *PlatformService) SetAutoStreamerMode(enabled bool) error {
 }
 
 func (p *PlatformService) SetHideFromScreenshots(enabled bool) error {
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
 	if err := p.withSettingsWrite(func(s *AppSettings) error {
 		s.HideFromScreenshots = enabled
 		return nil

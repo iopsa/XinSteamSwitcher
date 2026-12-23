@@ -41,8 +41,11 @@ Download from the Releases page of this repository:
 - **Installer:** `XinSteamSwitcher Installer.exe` — run it and the app
   launches when done.
 - **Portable:** `XinSteamSwitcher.exe` — no install needed, just run it.
-  For portable user data, create a `XinSteamSwitcher` folder next to the
-  exe, or set a custom data path in Settings.
+  For portable user data, create an empty `XinSteamSwitcher` folder next
+  to the exe *before first run*. If `%AppData%\XinSteamSwitcher` already
+  holds data, an empty folder next to the exe is ignored (so it cannot
+  shadow your existing accounts) — move the data instead with
+  Settings → Data location, or set a custom data path there.
 
 Requirements and notes:
 

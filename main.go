@@ -14,6 +14,7 @@ import (
 	"XinSteamSwitcher/internal/cli"
 	"XinSteamSwitcher/internal/controllerinput"
 	"XinSteamSwitcher/internal/crashlog"
+	"XinSteamSwitcher/internal/filelog"
 	"XinSteamSwitcher/internal/filesystemservice"
 	"XinSteamSwitcher/internal/gamestats"
 	"XinSteamSwitcher/internal/gzipfs"
@@ -141,28 +142,33 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Singleton before InitDataPaths on the GUI/headless path: a second
-	// launch used to run the full data-path initialisation first -
-	// legacy migrations, installer-marker consumption, settings saves,
-	// vault transient cleanup - racing the running instance it was about
-	// to forward its argv to and exit. Classifying the launch needs only
-	// a catalog-free parse (Steam aliases are built in); the full parse
-	// with the platform index still happens below. List commands and the
-	// legacy-cleanup helper must run alongside a GUI, so they keep the
-	// old order, as does argv the early parse cannot classify (a custom
-	// catalog alias), which the full parse then resolves.
+	// Singleton before InitDataPaths on every path: a second launch used
+	// to run the full data-path initialisation first - legacy
+	// migrations, installer-marker consumption, settings saves, vault
+	// transient cleanup - racing the running instance it was about to
+	// forward its argv to and exit. That leak survived on the fallback
+	// path (argv the catalog-free early parse cannot classify, e.g. a
+	// custom catalog alias) and on list commands, which initialised
+	// fully before anyone checked for a running GUI. Now the singleton
+	// is always tried first: list commands and the legacy-cleanup
+	// helper, which must run alongside a GUI, proceed read-only when
+	// one is running; everything else forwards its argv and exits.
+	// Unclassified argv forwards too - the GUI parses it with the
+	// platform index, which is where a custom alias resolves anyway.
 	early, earlyErr := cli.Parse(os.Args[1:], nil)
-	needsSingleton := earlyErr == nil && !early.IsListCommand() &&
-		early.Kind != cli.KindCleanLegacyInstall && early.Kind != cli.KindHelp && !early.Help
-	if needsSingleton {
-		acquireSingletonOrForward(early)
-	}
+	alongside := earlyErr == nil && (early.IsListCommand() || early.Kind == cli.KindCleanLegacyInstall)
+	runningAlongside := acquireSingletonOrForward(early, alongside)
 
-	if err := platform.InitDataPaths(exeDir); err != nil {
-		fmt.Fprintln(os.Stderr, "init data paths:", err)
-		os.Exit(1)
-	}
-	if needsSingleton {
+	if runningAlongside {
+		if err := platform.InitDataPathsReadOnly(exeDir); err != nil {
+			fmt.Fprintln(os.Stderr, "init data paths:", err)
+			os.Exit(1)
+		}
+	} else {
+		if err := platform.InitDataPaths(exeDir); err != nil {
+			fmt.Fprintln(os.Stderr, "init data paths:", err)
+			os.Exit(1)
+		}
 		// Only the singleton holder may clear vault staging/tmp: a list
 		// command or second launch doing it deletes the running GUI's
 		// in-flight state.
@@ -183,7 +189,13 @@ func main() {
 	}
 
 	lvl := app.ResolvedLogLevel(parsed)
-	logSink, logSinkErr := app.OpenLogSink()
+	// The on-disk log is single-writer (rotation renames the file); a
+	// process running alongside the GUI logs to stderr only.
+	var logSink *filelog.Writer
+	var logSinkErr error
+	if !runningAlongside {
+		logSink, logSinkErr = app.OpenLogSink()
+	}
 	if logSink != nil {
 		defer logSink.Close()
 	}
@@ -221,13 +233,6 @@ func main() {
 	if parsed.Kind == cli.KindCleanLegacyInstall {
 		winutil.AttachParentConsole()
 		os.Exit(legacyinstall.RunCleanupCommand(exeDir))
-	}
-
-	if !needsSingleton {
-		// Fallback for argv the early parse could not classify; list and
-		// clean-legacy commands already exited above.
-		acquireSingletonOrForward(parsed)
-		security.CleanupTransientState()
 	}
 
 	// "Always run as admin" hands over to an elevated copy here, after the
@@ -280,10 +285,13 @@ func main() {
 }
 
 // acquireSingletonOrForward takes the single-instance lock, or forwards
-// argv to the running instance and exits. It never returns without the
-// lock held; the release is registered for restart handoffs and process
-// exit (the OS releases the mutex/flock either way).
-func acquireSingletonOrForward(parsed cli.Parsed) {
+// argv to the running instance and exits. The exception is alongside
+// work (list commands, the legacy-cleanup helper): when an instance is
+// already running it returns true instead of forwarding, and the caller
+// proceeds read-only. Otherwise it never returns without the lock held;
+// the release is registered for restart handoffs and process exit (the
+// OS releases the mutex/flock either way).
+func acquireSingletonOrForward(parsed cli.Parsed, alongside bool) (runningAlongside bool) {
 	// Before anything can ask whether this process is the helper, and before the
 	// breakaway, which must not move a helper that is already outside the tree.
 	if parsed.GameModeSwitch {
@@ -293,10 +301,12 @@ func acquireSingletonOrForward(parsed cli.Parsed) {
 	// Before the singleton, because the replacement needs to be the one holding
 	// it, and after the CLI commands above, which are short-lived and never
 	// close Steam.
-	if brokeAway, berr := steam.BreakAwayFromSteamLaunch(); brokeAway {
-		os.Exit(0)
-	} else if berr != nil {
-		slog.Warn("still inside Steam's process tree; closing Steam will close the switcher with it", "err", berr)
+	if !alongside {
+		if brokeAway, berr := steam.BreakAwayFromSteamLaunch(); brokeAway {
+			os.Exit(0)
+		} else if berr != nil {
+			slog.Warn("still inside Steam's process tree; closing Steam will close the switcher with it", "err", berr)
+		}
 	}
 
 	releaseSingleton, running, err := winutil.TryAcquireSingleton()
@@ -308,6 +318,9 @@ func acquireSingletonOrForward(parsed cli.Parsed) {
 		os.Exit(1)
 	}
 	if running {
+		if alongside {
+			return true
+		}
 		if ferr := ipc.ForwardArgs(os.Args[1:]); ferr != nil {
 			slog.Error("another instance is running and forwarding the command to it failed", "err", ferr)
 			os.Exit(1)
@@ -315,6 +328,7 @@ func acquireSingletonOrForward(parsed cli.Parsed) {
 		os.Exit(0)
 	}
 	winutil.RegisterSingletonReleaser(releaseSingleton)
+	return false
 }
 
 func serviceList() []application.Service {

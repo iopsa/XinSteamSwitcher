@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"XinSteamSwitcher/internal/paths"
 	"XinSteamSwitcher/internal/settingsfile"
@@ -19,6 +20,15 @@ const UserDataDirName = settingsfile.UserDataDirName
 // LegacyUserDataDirName is the pre-rename folder name, recognised only for
 // migration/fallback. Legacy data is copied verbatim, never deleted.
 const LegacyUserDataDirName = settingsfile.LegacyUserDataDirName
+
+// dataPathsReadOnly marks a process running alongside the singleton
+// holder (a list command while the GUI is up): it resolves paths and
+// reads, but must not migrate, seed, save settings, or consume installer
+// markers racing the running instance.
+var dataPathsReadOnly atomic.Bool
+
+// DataPathsReadOnly reports whether this process initialised read-only.
+func DataPathsReadOnly() bool { return dataPathsReadOnly.Load() }
 
 var (
 	resolvedUserDataMu  sync.RWMutex
@@ -104,7 +114,11 @@ func migrateLegacyUserDataDir(src, dst string) error {
 			target = filepath.Join(dst, settingsfile.FileName)
 		}
 		if de.IsDir() {
-			return os.MkdirAll(target, 0o755)
+			if err := os.MkdirAll(target, 0o700); err != nil {
+				return err
+			}
+			_ = hardenPrivatePath(target)
+			return nil
 		}
 		if !de.Type().IsRegular() {
 			return nil // symlinks/devices are not copied; legacy tree remains as fallback
@@ -112,7 +126,7 @@ func migrateLegacyUserDataDir(src, dst string) error {
 		if _, err := os.Stat(target); err == nil {
 			return nil // never overwrite anything already in the new folder
 		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 			return err
 		}
 		info, err := de.Info()
@@ -138,6 +152,9 @@ func copyFileVerbatim(src, dst string, perm os.FileMode) error {
 	}
 	tmpPath := tmp.Name()
 	cleanup := func() { _ = tmp.Close(); _ = os.Remove(tmpPath) }
+	// Owner-only before contents land (Windows ACL inheritance), like
+	// copyUserDataFile; the legacy tree holds the same vault.
+	_ = hardenPrivatePath(tmpPath)
 	if _, err := io.Copy(tmp, in); err != nil {
 		cleanup()
 		return err
@@ -150,7 +167,7 @@ func copyFileVerbatim(src, dst string, perm os.FileMode) error {
 		_ = os.Remove(tmpPath)
 		return err
 	}
-	if perm != 0 {
+	if perm != 0 && perm&0o077 == 0 {
 		_ = os.Chmod(tmpPath, perm)
 	}
 	if err := os.Rename(tmpPath, dst); err != nil {
@@ -170,33 +187,77 @@ func migratedOrLegacy(src, dst string) string {
 	return dst
 }
 
+func migrateOrLegacyMode(src, dst string, allowMigrate bool) string {
+	if !allowMigrate {
+		return src
+	}
+	return migratedOrLegacy(src, dst)
+}
+
+// validAbsDataPath reports whether p is a usable absolute folder path for
+// user data: non-empty, absolute (a Windows drive path counts even when
+// inspected on another OS, e.g. a settings file carried across), and not a
+// volume root. A relative or empty stored path used to resolve against
+// the process working directory, silently turning whatever folder the
+// app was launched from into the user-data folder (vault included).
+func validAbsDataPath(p string) (string, bool) {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return "", false
+	}
+	if !filepath.IsAbs(p) && !isWindowsDriveAbs(p) {
+		return "", false
+	}
+	p = filepath.Clean(p)
+	if p == "." || isVolumeRoot(p) {
+		return "", false
+	}
+	return p, true
+}
+
+func isWindowsDriveAbs(p string) bool {
+	return len(p) >= 3 && p[1] == ':' && (p[2] == '\\' || p[2] == '/') &&
+		((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z'))
+}
+
 // ResolveUserDataDir picks the effective user data folder from settings,
 // portable auto-detect, or AppData default. A stored path pointing at a
 // legacy default folder (persisted portable/AppData from before the rename)
 // is migrated to its XinSteamSwitcher counterpart; any other custom path is
 // used exactly as stored and never moved automatically.
 func ResolveUserDataDir(exeDir string, s AppSettings) (string, error) {
+	return resolveUserDataDirMode(exeDir, s, true)
+}
+
+// resolveUserDataDirMode is ResolveUserDataDir with the legacy-folder
+// migration copies switchable off, for a process that runs alongside the
+// singleton holder (list commands) and must not write anything.
+func resolveUserDataDirMode(exeDir string, s AppSettings, allowMigrate bool) (string, error) {
 	exeDir = filepath.Clean(exeDir)
-	if p := strings.TrimSpace(s.UserDataPath); p != "" {
-		p = filepath.Clean(p)
-		if strings.EqualFold(p, LegacyPortableUserDataDir(exeDir)) {
-			return migratedOrLegacy(p, PortableUserDataDir(exeDir)), nil
-		}
-		if legacy, err := LegacyDefaultUserDataDir(); err == nil && strings.EqualFold(p, filepath.Clean(legacy)) {
-			if dst, err := DefaultUserDataDir(); err == nil {
-				return migratedOrLegacy(p, dst), nil
-			}
-		}
-		// A stored absolute portable path from before the exe was moved (or
-		// from an older build that persisted it) points at a folder that is
-		// gone or empty while real data sits next to the current exe or in
-		// AppData. Honouring it would start the app on a fresh empty folder
-		// and strand that data, so fall through to auto-detection instead.
-		if strings.EqualFold(filepath.Base(p), UserDataDirName) && !dirHasEntries(p) &&
-			(dirHasEntries(PortableUserDataDir(exeDir)) || appDataHasEntries()) {
-			// fall through
+	if raw := strings.TrimSpace(s.UserDataPath); raw != "" {
+		p, valid := validAbsDataPath(raw)
+		if !valid {
+			log.Printf("ignoring invalid stored userDataPath %q; using auto-detection", raw)
 		} else {
-			return p, nil
+			if strings.EqualFold(p, LegacyPortableUserDataDir(exeDir)) {
+				return migrateOrLegacyMode(p, PortableUserDataDir(exeDir), allowMigrate), nil
+			}
+			if legacy, err := LegacyDefaultUserDataDir(); err == nil && strings.EqualFold(p, filepath.Clean(legacy)) {
+				if dst, err := DefaultUserDataDir(); err == nil {
+					return migrateOrLegacyMode(p, dst, allowMigrate), nil
+				}
+			}
+			// A stored absolute portable path from before the exe was moved (or
+			// from an older build that persisted it) points at a folder that is
+			// gone or empty while real data sits next to the current exe or in
+			// AppData. Honouring it would start the app on a fresh empty folder
+			// and strand that data, so fall through to auto-detection instead.
+			if strings.EqualFold(filepath.Base(p), UserDataDirName) && !dirHasEntries(p) &&
+				(dirHasEntries(PortableUserDataDir(exeDir)) || appDataHasEntries()) {
+				// fall through
+			} else {
+				return p, nil
+			}
 		}
 	}
 
@@ -226,20 +287,20 @@ func ResolveUserDataDir(exeDir string, s AppSettings) (string, error) {
 	// marker from the README, but only when no populated AppData (new or
 	// legacy) folder exists for it to shadow.
 	if dirHasEntries(portable) {
-		if isDir(legacyPortable) {
+		if allowMigrate && isDir(legacyPortable) {
 			// Merge anything the rename migration has not carried over yet.
 			_ = migrateLegacyUserDataDir(legacyPortable, portable)
 		}
 		return portable, nil
 	}
 	if dirHasEntries(legacyPortable) && !dirHasEntries(dst) {
-		return migratedOrLegacy(legacyPortable, portable), nil
+		return migrateOrLegacyMode(legacyPortable, portable, allowMigrate), nil
 	}
 	if dirHasEntries(dst) || dirHasEntries(legacyDefault) {
 		if legacyDefault != "" && isDir(legacyDefault) && !dirHasEntries(dst) {
-			return migratedOrLegacy(legacyDefault, dst), nil
+			return migrateOrLegacyMode(legacyDefault, dst, allowMigrate), nil
 		}
-		if legacyDefault != "" && isDir(legacyDefault) {
+		if allowMigrate && legacyDefault != "" && isDir(legacyDefault) {
 			_ = migrateLegacyUserDataDir(legacyDefault, dst)
 		}
 		return dst, nil
@@ -248,7 +309,7 @@ func ResolveUserDataDir(exeDir string, s AppSettings) (string, error) {
 		return portable, nil
 	}
 	if isDir(legacyPortable) {
-		return migratedOrLegacy(legacyPortable, portable), nil
+		return migrateOrLegacyMode(legacyPortable, portable, allowMigrate), nil
 	}
 	return dst, nil
 }
@@ -271,10 +332,10 @@ func ResolveDestinationFromPicker(picked string) string {
 	if picked == "" {
 		return ""
 	}
-	picked = filepath.Clean(picked)
-	if picked == "." || picked == string(filepath.Separator) {
+	if _, valid := validAbsDataPath(picked); !valid {
 		return ""
 	}
+	picked = filepath.Clean(picked)
 	// A picked folder that already is a user-data folder - new or legacy -
 	// is used as-is, so existing data is never nested or stranded.
 	if strings.EqualFold(filepath.Base(picked), UserDataDirName) ||
@@ -284,8 +345,37 @@ func ResolveDestinationFromPicker(picked string) string {
 	return filepath.Join(picked, UserDataDirName)
 }
 
+// InitDataPathsReadOnly resolves paths without writing anything, for a
+// process that runs alongside the singleton holder. Settings are parsed
+// in memory only (corrupt files yield recovered defaults, unquarantined),
+// legacy folders are read where they sit, and no installer markers are
+// consumed.
+func InitDataPathsReadOnly(exeDir string) error {
+	exeDir = filepath.Clean(exeDir)
+	dataPathsReadOnly.Store(true)
+	s, settingsPath := loadSettingsReadOnly(exeDir)
+	dir, err := resolveUserDataDirMode(exeDir, s, false)
+	if err != nil {
+		return err
+	}
+	settingsCache.mu.Lock()
+	settingsCache.exeDir = exeDir
+	settingsCache.path = settingsPath
+	settingsCache.settings = cloneAppSettings(s)
+	settingsCache.loaded = true
+	settingsCache.mu.Unlock()
+	resolvedUserDataMu.Lock()
+	resolvedUserDataDir = dir
+	resolvedExeDir = exeDir
+	pathsInitialized = true
+	resolvedUserDataMu.Unlock()
+	paths.InitDataRoot(dir)
+	return nil
+}
+
 // InitDataPaths resolves and caches the user data directory. Call once at startup before other path consumers.
 func InitDataPaths(exeDir string) error {
+	dataPathsReadOnly.Store(false)
 	exeDir = filepath.Clean(exeDir)
 	s, settingsPath, err := loadSettingsFromDiskAt(exeDir)
 	if err != nil {
@@ -317,6 +407,13 @@ func InitDataPaths(exeDir string) error {
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
+	}
+	// An existing folder (shared custom location, portable folder on a
+	// shared drive) keeps its ACL; restrict it so the vault inside is
+	// not readable by other local users. Best effort: exotic
+	// filesystems without ACLs must not block startup.
+	if err := hardenPrivatePath(dir); err != nil {
+		log.Printf("user data folder %q permissions could not be restricted: %v", dir, err)
 	}
 
 	// Never persist the portable folder as an absolute UserDataPath: the

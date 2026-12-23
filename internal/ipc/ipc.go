@@ -24,6 +24,12 @@ type ArgsEnvelope struct {
 	Argv      []string `json:"argv,omitempty"`
 	Challenge string   `json:"challenge,omitempty"`
 	Proof     string   `json:"proof,omitempty"`
+	// ClientProof authenticates the forwarding client to the GUI:
+	// HMAC(secret, "client:"+nonce) for the challenge nonce. The pipe
+	// DACL only proves same-user; any same-user process could otherwise
+	// feed the GUI arbitrary argv (account switches included) without
+	// ever reading the per-user secret.
+	ClientProof string `json:"clientProof,omitempty"`
 }
 
 // Message limits: a forwarded command line is a handful of short flags.
@@ -84,6 +90,13 @@ func proofFor(secret, nonce []byte) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
+func clientProofFor(secret, nonce []byte) string {
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte("client:"))
+	mac.Write(nonce)
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
 // writeEnvelope authenticates the server, then forwards argv. If the
 // proof does not verify (a squatter on the pipe name, or a pre-handshake
 // GUI), argv is never sent.
@@ -112,13 +125,17 @@ func writeEnvelope(conn net.Conn, argv []string) error {
 	if subtle.ConstantTimeCompare([]byte(reply.Proof), []byte(want)) != 1 {
 		return errors.New("ipc: running instance failed authentication; argv not sent")
 	}
-	return writeLine(conn, ArgsEnvelope{Argv: append([]string(nil), argv...)})
+	return writeLine(conn, ArgsEnvelope{
+		Argv:        append([]string(nil), argv...),
+		ClientProof: clientProofFor(secret, nonce),
+	})
 }
 
-// readEnvelope is the server side. A challenge is answered with the proof
-// and the argv line is read next. A bare argv line is still accepted for
-// pre-handshake clients forwarding to this GUI; the pipe DACL / socket
-// permissions already restrict those to the same user.
+// readEnvelope is the server side. The handshake is mandatory and mutual:
+// the client challenges, the GUI proves it holds the per-user secret, and
+// the argv line must carry the client's own proof for the same nonce. A
+// bare argv line (pre-handshake clients, or any same-user process that
+// has not read the secret) is rejected, never dispatched.
 func readEnvelope(conn net.Conn) ([]string, error) {
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	r := bufio.NewReader(io.LimitReader(conn, 2*(maxMessageBytes+1)))
@@ -126,25 +143,91 @@ func readEnvelope(conn net.Conn) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if env.Challenge != "" {
-		nonce, err := hex.DecodeString(env.Challenge)
-		if err != nil || len(nonce) == 0 || len(nonce) > 64 {
-			return nil, errors.New("ipc: invalid challenge")
-		}
-		secret, err := loadOrCreateSecret()
-		if err != nil {
-			return nil, err
-		}
-		if err := writeLine(conn, ArgsEnvelope{Proof: proofFor(secret, nonce)}); err != nil {
-			return nil, err
-		}
-		env, err = readLine(r)
-		if err != nil {
-			return nil, err
-		}
+	if env.Challenge == "" {
+		return nil, errors.New("ipc: unauthenticated argv rejected")
+	}
+	nonce, err := hex.DecodeString(env.Challenge)
+	if err != nil || len(nonce) == 0 || len(nonce) > 64 {
+		return nil, errors.New("ipc: invalid challenge")
+	}
+	secret, err := loadOrCreateSecret()
+	if err != nil {
+		return nil, err
+	}
+	if err := writeLine(conn, ArgsEnvelope{Proof: proofFor(secret, nonce)}); err != nil {
+		return nil, err
+	}
+	env, err = readLine(r)
+	if err != nil {
+		return nil, err
+	}
+	want := clientProofFor(secret, nonce)
+	if subtle.ConstantTimeCompare([]byte(env.ClientProof), []byte(want)) != 1 {
+		return nil, errors.New("ipc: client failed authentication; argv rejected")
 	}
 	if err := validateArgv(env.Argv); err != nil {
 		return nil, err
 	}
 	return env.Argv, nil
+}
+
+// forwardToPaths forwards argv to the first pipe path that completes the
+// handshake, retrying dial failures until the deadline: the singleton is
+// taken before the GUI starts listening, so a second launch can race the
+// pipe appearing (the Unix socket path already retried; Windows did not,
+// and the forwarded command was simply lost). A path that connected but
+// failed the handshake is not retried - argv was never sent, so trying
+// the next path (a legacy GUI) is safe, but re-dialling the same
+// squatter/old build only repeats the failure.
+func forwardToPaths(paths []string, dial func(string) (net.Conn, error), argv []string, timeout, pause time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	handshakeFailed := make(map[string]bool, len(paths))
+	var lastErr error
+	for {
+		pending := false
+		for _, path := range paths {
+			if handshakeFailed[path] {
+				continue
+			}
+			conn, err := dial(path)
+			if err != nil {
+				lastErr = err
+				pending = true
+				continue
+			}
+			err = writeEnvelope(conn, argv)
+			_ = conn.Close()
+			if err == nil {
+				return nil
+			}
+			handshakeFailed[path] = true
+			lastErr = err
+		}
+		if !pending || time.Now().After(deadline) {
+			return lastErr
+		}
+		time.Sleep(pause)
+	}
+}
+
+// pipeNameForUser is the per-user Windows pipe name. Named pipes are
+// machine-wide while the singleton mutex was per-session, so a second
+// Windows user (or the same user in another session) either collided
+// with the first user's pipe or forwarded into it and failed the
+// handshake. Scoping the pipe to the user SID aligns it with the
+// per-user singleton and vault: each user gets their own GUI and pipe.
+func pipeNameForUser(sid string) string {
+	var b []byte
+	for _, r := range sid {
+		switch {
+		case r >= 'A' && r <= 'Z', r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-':
+			b = append(b, byte(r))
+		default:
+			b = append(b, '-')
+		}
+	}
+	if len(b) == 0 {
+		return `\\.\pipe\XinSteamSwitcher`
+	}
+	return `\\.\pipe\XinSteamSwitcher-` + string(b)
 }

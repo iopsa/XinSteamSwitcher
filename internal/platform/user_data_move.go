@@ -83,8 +83,11 @@ func pathWithin(child, parent string) bool {
 func validateUserDataMove(current, dest, exeDir string) error {
 	current = filepath.Clean(strings.TrimSpace(current))
 	dest = filepath.Clean(strings.TrimSpace(dest))
-	if dest == "" || dest == "." || !filepath.IsAbs(dest) {
+	if _, valid := validAbsDataPath(dest); !valid {
 		return errors.New("destination must be an absolute folder path")
+	}
+	if _, valid := validAbsDataPath(current); !valid {
+		return errors.New("current user data location must be an absolute folder path")
 	}
 	if err := ValidateDeleteTargetPath(dest); err != nil {
 		return fmt.Errorf("unsafe destination: %w", err)
@@ -94,13 +97,15 @@ func validateUserDataMove(current, dest, exeDir string) error {
 	} else if !st.IsDir() {
 		return errors.New("current user data location is not a folder")
 	}
-	if pathWithin(dest, current) {
+	// Canonicalised: a junction/symlink/short-name alias of the current
+	// folder (or of a folder containing it) must not slip past.
+	if canonicalPathWithin(dest, current) {
 		return errors.New("destination is inside the current user data folder")
 	}
-	if pathWithin(current, dest) {
+	if canonicalPathWithin(current, dest) {
 		return errors.New("destination contains the current user data folder; moving would delete the destination during cleanup")
 	}
-	if exeDir != "" && pathWithin(filepath.Clean(exeDir), dest) && !settingsfile.IsDefaultUserDataDir(dest, exeDir) {
+	if exeDir != "" && canonicalPathWithin(filepath.Clean(exeDir), dest) && !settingsfile.IsDefaultUserDataDir(dest, exeDir) {
 		// Copying user data over the install folder (or an ancestor of it)
 		// mixes data with program files; the portable folder next to the
 		// exe is the one sanctioned neighbour and is a default dir.
@@ -108,7 +113,7 @@ func validateUserDataMove(current, dest, exeDir string) error {
 			return errors.New("destination contains the application folder")
 		}
 	}
-	if home, err := os.UserHomeDir(); err == nil && strings.EqualFold(dest, filepath.Clean(home)) {
+	if home, err := os.UserHomeDir(); err == nil && strings.EqualFold(canonicalForCompare(dest), canonicalForCompare(home)) {
 		return errors.New("destination is the home folder itself; pick a folder inside it")
 	}
 	// A non-empty destination that is not already a user-data folder would
@@ -185,16 +190,17 @@ func MoveUserDataTo(picked string) error {
 // FinalizeUserDataMove merges any remaining files from the old folder, then removes it.
 // Call after the previous process instance has exited (singleton acquired).
 func FinalizeUserDataMove(exeDir, from, to string) {
-	from = filepath.Clean(strings.TrimSpace(from))
-	to = filepath.Clean(strings.TrimSpace(to))
-	if from == "" || from == "." || to == "" || to == "." || strings.EqualFold(from, to) {
+	var validFrom, validTo bool
+	from, validFrom = validAbsDataPath(from)
+	to, validTo = validAbsDataPath(to)
+	if !validFrom || !validTo || strings.EqualFold(canonicalForCompare(from), canonicalForCompare(to)) {
 		return
 	}
 	if st, err := os.Stat(from); err != nil || !st.IsDir() {
 		clearUserDataMovePending(exeDir)
 		return
 	}
-	if pathWithin(to, from) || pathWithin(from, to) {
+	if canonicalPathWithin(to, from) || canonicalPathWithin(from, to) {
 		log.Printf("userdata move finalize: refusing nested move %q -> %q", from, to)
 		clearUserDataMovePending(exeDir)
 		return
@@ -205,7 +211,15 @@ func FinalizeUserDataMove(exeDir, from, to string) {
 		return
 	}
 	destIsCustom := !settingsfile.IsDefaultUserDataDir(to, exeDir)
-	if err := copyUserDataTree(from, to, destIsCustom, nil); err != nil {
+	// Missing-files-only merge, never an overwrite: the initial copy
+	// already carried everything across atomically before the restart,
+	// so a file that exists at the destination is either that copy or
+	// newer data the app has written since (vault, settings). A failed
+	// finalize retried on the next launch used to copy the old folder
+	// over that newer data and then delete the old folder, silently
+	// rolling the user back. Files only the old folder has (written
+	// after the initial copy) still come across.
+	if err := copyUserDataTreeMode(from, to, destIsCustom, false, nil); err != nil {
 		// Keep the old folder (and the pending marker) when the merge did
 		// not complete: deleting it here would destroy the only copy of
 		// whatever failed to copy. The next launch retries.
@@ -243,7 +257,12 @@ func resolveUserDataMoveCleanup(exeDir, cliFrom, cliTo string) (from, to string,
 	cliFrom = strings.TrimSpace(cliFrom)
 	cliTo = strings.TrimSpace(cliTo)
 	if cliFrom != "" {
-		return filepath.Clean(cliFrom), filepath.Clean(cliTo), true
+		from, validFrom := validAbsDataPath(cliFrom)
+		to, validTo := validAbsDataPath(cliTo)
+		if !validFrom || !validTo {
+			return "", "", false
+		}
+		return from, to, true
 	}
 	pending, found := loadUserDataMovePending(exeDir)
 	if !found {
@@ -265,10 +284,11 @@ func userDataMovePendingPath() (string, error) {
 }
 
 func writeUserDataMovePending(exeDir, from, to string) error {
-	from = filepath.Clean(strings.TrimSpace(from))
-	to = filepath.Clean(strings.TrimSpace(to))
-	if from == "" || to == "" {
-		return errors.New("empty userdata move pending paths")
+	var validFrom, validTo bool
+	from, validFrom = validAbsDataPath(from)
+	to, validTo = validAbsDataPath(to)
+	if !validFrom || !validTo {
+		return errors.New("userdata move pending paths must be absolute")
 	}
 	payload, err := json.Marshal(userDataMovePending{From: from, To: to})
 	if err != nil {
@@ -331,11 +351,14 @@ func loadUserDataMovePending(exeDir string) (userDataMovePending, bool) {
 	if err := json.Unmarshal(b, &p); err != nil {
 		return userDataMovePending{}, false
 	}
-	p.From = filepath.Clean(strings.TrimSpace(p.From))
-	p.To = filepath.Clean(strings.TrimSpace(p.To))
-	if p.From == "" {
+	// filepath.Clean("") is ".", which used to pass the empty check and
+	// resolve user data to the process working directory.
+	from, validFrom := validAbsDataPath(p.From)
+	to, validTo := validAbsDataPath(p.To)
+	if !validFrom || !validTo {
 		return userDataMovePending{}, false
 	}
+	p.From, p.To = from, to
 	return p, true
 }
 
@@ -419,6 +442,12 @@ func moveUserDataToResolved(dest string) error {
 	}
 	if err := os.MkdirAll(dest, 0o700); err != nil {
 		return fmt.Errorf("create destination: %w", err)
+	}
+	// An existing destination folder keeps its ACL: on a shared folder
+	// the copied vault would be readable by every local user. Restrict
+	// the root (inheritable on Windows) before anything lands in it.
+	if err := hardenPrivatePath(dest); err != nil {
+		log.Printf("userdata move: could not restrict destination permissions on %q: %v", dest, err)
 	}
 	if _, err := backupOverwrittenDestFiles(current, dest); err != nil {
 		return err
@@ -525,6 +554,13 @@ func countUserDataCopyFiles(src string) (int, error) {
 type userDataCopyProgressFn func(done int)
 
 func copyUserDataTree(src, dst string, skipSettingsFile bool, onProgress userDataCopyProgressFn) error {
+	return copyUserDataTreeMode(src, dst, skipSettingsFile, true, onProgress)
+}
+
+// copyUserDataTreeMode copies the tree; with overwrite=false existing
+// destination files are left untouched (finalize merge, see
+// FinalizeUserDataMove).
+func copyUserDataTreeMode(src, dst string, skipSettingsFile, overwrite bool, onProgress userDataCopyProgressFn) error {
 	done := 0
 	return filepath.WalkDir(src, func(path string, de os.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -557,7 +593,13 @@ func copyUserDataTree(src, dst string, skipSettingsFile bool, onProgress userDat
 			if st, err := os.Lstat(target); err == nil && st.Mode()&os.ModeSymlink != 0 {
 				return fmt.Errorf("destination contains a symlinked folder: %s", target)
 			}
-			return os.MkdirAll(target, 0o755)
+			if err := os.MkdirAll(target, 0o700); err != nil {
+				return err
+			}
+			// 0o700 is meaningless on Windows: set the owner-only DACL
+			// so a shared destination folder cannot expose the copy.
+			_ = hardenPrivatePath(target)
+			return nil
 		}
 		if de.Type()&os.ModeSymlink != 0 {
 			// Not carried across, and cleanup deletes the old folder:
@@ -565,7 +607,16 @@ func copyUserDataTree(src, dst string, skipSettingsFile bool, onProgress userDat
 			// junction, the only pointer to its target).
 			return fmt.Errorf("user data contains a symlink that cannot be moved automatically: %s (remove it or move the data manually)", path)
 		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		if !overwrite {
+			if _, err := os.Lstat(target); err == nil {
+				done++
+				if onProgress != nil {
+					onProgress(done)
+				}
+				return nil
+			}
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 			return err
 		}
 		if err := copyUserDataFile(path, target); err != nil {
@@ -644,11 +695,16 @@ func backupOverwrittenDestFiles(src, dest string) (string, error) {
 		return "", nil
 	}
 	backupDir := filepath.Join(dest, userDataMoveBackupPrefix+time.Now().Format("20060102-150405"))
+	if err := os.MkdirAll(backupDir, 0o700); err != nil {
+		return "", err
+	}
+	_ = hardenPrivatePath(backupDir)
 	for _, rel := range rels {
 		target := filepath.Join(backupDir, rel)
 		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 			return "", err
 		}
+		_ = hardenPrivatePath(filepath.Dir(target))
 		if err := copyUserDataFile(filepath.Join(dest, rel), target); err != nil {
 			return "", fmt.Errorf("back up destination file %s before overwrite: %w", rel, err)
 		}
@@ -671,6 +727,12 @@ func copyUserDataFile(src, dst string) error {
 	cleanup := func() {
 		tmp.Close()
 		os.Remove(tmpPath)
+	}
+	// Restrict before the contents land: the temp file inherits the
+	// destination folder's ACL, which on a shared folder would expose
+	// the vault copy to other local users, and the rename keeps it.
+	if err := hardenPrivatePath(tmpPath); err != nil {
+		log.Printf("userdata copy: could not restrict permissions on %q: %v", tmpPath, err)
 	}
 	if _, err := io.Copy(tmp, in); err != nil {
 		cleanup()

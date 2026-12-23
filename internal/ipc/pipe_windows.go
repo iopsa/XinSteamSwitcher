@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"os/user"
 	"time"
 
 	"XinSteamSwitcher/internal/crashlog"
@@ -16,39 +17,36 @@ import (
 	"github.com/Microsoft/go-winio"
 )
 
-// PipePath is the Windows named pipe used for forwarding argv to the running
-// GUI. LegacyPipePath is the pre-rename pipe: the GUI listens on both and
-// forwarding tries both, so a shortcut reaching a new process still lands
-// in a running legacy GUI (and vice versa) instead of starting a
-// second instance against the same Steam/vault.
+// PipePath is the pre-per-user machine-wide pipe, kept as a fallback so
+// a second launch still lands in a running older GUI. LegacyPipePath is
+// the pre-rename pipe, same idea. The primary pipe is per-user (see
+// pipeNameForUser).
 const (
 	PipePath       = `\\.\pipe\XinSteamSwitcher`
 	LegacyPipePath = `\\.\pipe\TcNo-Acc-Switcher`
 )
 
-// ForwardArgs connects to the running instance and forwards raw command-line args.
-func ForwardArgs(argv []string) error {
-	var lastErr error
-	// The running GUI may predate the rename and listen on the legacy
-	// pipe. A handshake failure on one pipe (squatter, old build) is
-	// safe to retry on the other: argv is only sent after the server
-	// proves it holds the per-user secret.
-	for _, path := range []string{PipePath, LegacyPipePath} {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		conn, err := winio.DialPipeContext(ctx, path)
-		cancel()
-		if err != nil {
-			lastErr = fmt.Errorf("pipe dial: %w", err)
-			continue
-		}
-		err = writeEnvelope(conn, argv)
-		_ = conn.Close()
-		if err == nil {
-			return nil
-		}
-		lastErr = err
+func userPipePath() string {
+	if u, err := user.Current(); err == nil {
+		return pipeNameForUser(u.Uid)
 	}
-	return lastErr
+	return PipePath
+}
+
+// ForwardArgs connects to the running instance and forwards raw
+// command-line args, retrying while the GUI is still starting (the
+// singleton is held before the pipe exists).
+func ForwardArgs(argv []string) error {
+	paths := []string{userPipePath(), PipePath, LegacyPipePath}
+	return forwardToPaths(paths, func(path string) (net.Conn, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		defer cancel()
+		conn, err := winio.DialPipeContext(ctx, path)
+		if err != nil {
+			return nil, fmt.Errorf("pipe dial: %w", err)
+		}
+		return conn, nil
+	}, argv, 3*time.Second, 100*time.Millisecond)
 }
 
 // StartGUIServer listens for forwarded argv until the returned stop is
@@ -67,15 +65,21 @@ func StartGUIServer(handler func(argv []string)) (func(), error) {
 		InputBufferSize:    maxMessageBytes,
 		OutputBufferSize:   maxMessageBytes,
 	}
-	l, err := winio.ListenPipe(PipePath, cfg)
+	l, err := winio.ListenPipe(userPipePath(), cfg)
 	if err != nil {
 		return nil, err
 	}
 	listeners := []net.Listener{l}
-	if legacy, err := winio.ListenPipe(LegacyPipePath, cfg); err != nil {
-		log.Printf("ipc legacy pipe listen: %v", err)
-	} else {
-		listeners = append(listeners, legacy)
+	// Older GUIs/second launches use the machine-wide and legacy names;
+	// claim them best-effort so forwarding from an older build still
+	// lands here. Another user holding one is not fatal: their pipe is
+	// theirs, and this user's primary pipe above is what matters.
+	for _, path := range []string{PipePath, LegacyPipePath} {
+		if extra, err := winio.ListenPipe(path, cfg); err != nil {
+			log.Printf("ipc pipe listen %s: %v", path, err)
+		} else {
+			listeners = append(listeners, extra)
+		}
 	}
 	stopCh := make(chan struct{})
 	for _, listener := range listeners {

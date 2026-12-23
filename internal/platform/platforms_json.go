@@ -50,8 +50,11 @@ func LoadPlatformsJSON(exeDir string) ([]byte, error) {
 	}
 	platformsJSONCache.mu.RUnlock()
 
-	if err := seedEmbeddedPlatforms(exeDir); err != nil {
-		return nil, err
+	readOnly := dataPathsReadOnly.Load()
+	if !readOnly {
+		if err := seedEmbeddedPlatforms(exeDir); err != nil {
+			return nil, err
+		}
 	}
 	s, err := loadSettings(exeDir)
 	if err != nil {
@@ -60,14 +63,22 @@ func LoadPlatformsJSON(exeDir string) ([]byte, error) {
 	basePath := resolvePlatformsPath(exeDir, s)
 	base, err := os.ReadFile(basePath)
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", basePath, err)
+		if readOnly && errors.Is(err, os.ErrNotExist) && len(embeddedPlatformsJSON) > 0 {
+			// Alongside the running instance: use the embedded catalog
+			// in memory instead of seeding it to disk.
+			base = embeddedPlatformsJSON
+		} else {
+			return nil, fmt.Errorf("read %s: %w", basePath, err)
+		}
 	}
 	if s.PlatformsJSONPath == "" {
 		if merged, changed, err := addEmbeddedSteamPlatform(base, embeddedPlatformsJSON); err != nil {
 			return nil, fmt.Errorf("restore embedded Steam platform: %w", err)
 		} else if changed {
-			if err := atomicWriteBytes(basePath, merged, 0o644); err != nil {
-				return nil, fmt.Errorf("write %s: %w", basePath, err)
+			if !readOnly {
+				if err := atomicWriteBytes(basePath, merged, 0o644); err != nil {
+					return nil, fmt.Errorf("write %s: %w", basePath, err)
+				}
 			}
 			base = merged
 		}

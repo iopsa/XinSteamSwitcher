@@ -77,21 +77,26 @@ func DefaultSearchDirs(exeDir string) []string {
 	return dirs
 }
 
-// Discover finds an existing settings file. The new portable folder is
-// checked first, then the legacy portable folder, then new/legacy AppData,
-// then the per-user bootstrap folder (custom user-data location), then the
-// exe dir (where older builds kept the custom-location settings file; it is
-// migrated to the bootstrap folder on load). In each folder the new
-// settings filename wins over the legacy one.
+// Discover finds an existing settings file. The per-user bootstrap folder
+// is checked first: its presence means user data lives at a custom
+// location and it holds the authoritative settings, so a stale (or
+// corrupt) file left in a portable/AppData folder must never shadow it -
+// loading the stale file used to overwrite the healthy custom settings
+// and strand the custom folder. Moving back to a default location
+// removes the bootstrap file on save, so it cannot go stale that way.
+// Then the new portable folder, legacy portable, new/legacy AppData, and
+// finally the exe dir (where older builds kept the custom-location
+// settings file; it is migrated to the bootstrap folder on load). In each
+// folder the new settings filename wins over the legacy one.
 func Discover(exeDir string) (path string, ok bool) {
 	exeDir = filepath.Clean(exeDir)
-	for _, dir := range DefaultSearchDirs(exeDir) {
-		if p, found := fileInDir(dir); found {
+	if bootstrap, err := BootstrapDir(); err == nil {
+		if p, found := fileInDir(bootstrap); found {
 			return p, true
 		}
 	}
-	if bootstrap, err := BootstrapDir(); err == nil {
-		if p, found := fileInDir(bootstrap); found {
+	for _, dir := range DefaultSearchDirs(exeDir) {
+		if p, found := fileInDir(dir); found {
 			return p, true
 		}
 	}

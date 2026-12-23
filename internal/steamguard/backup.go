@@ -41,6 +41,9 @@ func (s *Service) CreateVerifiedBackup(steamGuardPassword, appPassword string) (
 // parameters, which re-derives every factor of the slot, so the same keyfile or
 // backup key opens the copy as opens the original.
 func (s *Service) CreateVerifiedBackupWithFactors(steamGuardPassword, appPassword, keyfilePath, backupKey string) (string, error) {
+	if err := requireAppUnlocked(); err != nil {
+		return "", err
+	}
 	creds, err := buildVaultCredentials(steamGuardPassword, keyfilePath, backupKey)
 	if err != nil {
 		return "", err
@@ -224,6 +227,12 @@ func copyBackupTree(source, destination string) error {
 			return ErrInvalidBackupDestination
 		}
 		if rel == "." {
+			return nil
+		}
+		// The pending-enrollment stash is sealed under the live vault key;
+		// the backup's rekey would orphan it, and a restored copy must not
+		// resurrect a half-finished enrollment.
+		if !strings.Contains(rel, string(filepath.Separator)) && vault.IsPendingStashName(rel) {
 			return nil
 		}
 		target := filepath.Join(destination, rel)

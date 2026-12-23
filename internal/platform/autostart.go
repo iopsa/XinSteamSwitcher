@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"XinSteamSwitcher/internal/winutil"
 
@@ -52,16 +53,14 @@ func SyncAutostartPreference(app *application.App, enabled, elevated bool) error
 func removeLegacyAutostartEntries() {
 	switch runtime.GOOS {
 	case "windows":
-		for _, name := range []string{winutil.LegacyRunValueNameStartupTray, legacyAutostartIdentifier} {
-			_ = winutil.RegistryWrite(`HKCU\Software\Microsoft\Windows\CurrentVersion\Run:`+name, "")
-		}
+		winutil.ClearLegacyRunEntries()
 	case "linux":
 		if cfg, err := os.UserConfigDir(); err == nil {
-			_ = os.Remove(filepath.Join(cfg, "autostart", legacyAutostartIdentifier+".desktop"))
+			removeLegacyAutostartFile(filepath.Join(cfg, "autostart", legacyAutostartIdentifier+".desktop"))
 		}
 	case "darwin":
 		if home, err := os.UserHomeDir(); err == nil {
-			_ = os.Remove(filepath.Join(home, "Library", "LaunchAgents", legacyAutostartIdentifier+".plist"))
+			removeLegacyAutostartFile(filepath.Join(home, "Library", "LaunchAgents", legacyAutostartIdentifier+".plist"))
 		}
 	}
 }
@@ -127,4 +126,19 @@ func syncWindowsAutostartFallback(enabled bool) error {
 		return err
 	}
 	return winutil.SetRunAtStartupTray(filepath.Clean(self), enabled)
+}
+
+// removeLegacyAutostartFile deletes a pre-rename autostart file only
+// when its contents still reference the legacy or renamed app; a file
+// some other program placed under that name is left alone.
+func removeLegacyAutostartFile(path string) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	text := string(data)
+	if strings.Contains(text, "TcNo") || strings.Contains(text, "XinSteamSwitcher") ||
+		strings.Contains(text, "xinsteamswitcher") {
+		_ = os.Remove(path)
+	}
 }

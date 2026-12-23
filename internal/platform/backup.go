@@ -111,6 +111,7 @@ func (p *PlatformService) BackupPlatform(platformKey string, everything bool) (B
 	if err := os.MkdirAll(backupDir, 0o700); err != nil {
 		return BackupResult{}, err
 	}
+	_ = hardenPrivatePath(backupDir)
 	now := time.Now()
 	archive := filepath.Join(
 		backupDir,
@@ -156,6 +157,7 @@ func (p *PlatformService) OpenPlatformBackupFolder(platformKey string) error {
 	if err := os.MkdirAll(backupDir, 0o700); err != nil {
 		return err
 	}
+	_ = hardenPrivatePath(backupDir)
 	return OpenPathInFileManager(backupDir)
 }
 
@@ -222,11 +224,15 @@ func (p *PlatformService) RestoreLatestPlatformBackup(platformKey string) (Backu
 		return BackupResult{}, err
 	}
 
+	_ = hardenPrivatePath(backupDir)
 	restoreRoot, err := os.MkdirTemp(backupDir, "restore-*")
 	if err != nil {
 		return BackupResult{}, err
 	}
 	defer func() { _ = os.RemoveAll(restoreRoot) }()
+	// Extracted Steam config/userdata inherits the backup folder ACL;
+	// restrict the temp root (inheritable on Windows) before extraction.
+	_ = hardenPrivatePath(restoreRoot)
 
 	// Steam owns config/userdata while it runs and rewrites them on exit,
 	// so a restore underneath it is silently undone (or half-applied).
@@ -253,9 +259,18 @@ func (p *PlatformService) RestoreLatestPlatformBackup(platformKey string) (Backu
 			time.Now().Format("2006-01-02_15-04-05"), time.Now().UnixNano()),
 	)
 	if _, _, err := writeSafetyBackupArchive(safetyArchive, mappings); err != nil {
+		// Repeated failed restores each left a full safety snapshot;
+		// retention applies on failure paths too, not only success.
+		pruneSafetyBackups(backupDir, safeBackupPlatformName(platformKey), safetyBackupRetention)
 		return BackupResult{}, fmt.Errorf("safety backup before restore failed, nothing was overwritten: %w", err)
 	}
+	// Prune on every exit from here, not just success: repeated failed
+	// restores each left a full safety snapshot behind, growing without
+	// bound. Retention keeps the newest few including this one, so the
+	// rollback below still has its archive.
+	defer pruneSafetyBackups(backupDir, safeBackupPlatformName(platformKey), safetyBackupRetention)
 	if err := requireSteamStoppedForRestore(d); err != nil {
+		pruneSafetyBackups(backupDir, safeBackupPlatformName(platformKey), safetyBackupRetention)
 		return BackupResult{}, err
 	}
 	guard := func() error { return requireSteamStoppedForRestore(d) }
@@ -263,15 +278,14 @@ func (p *PlatformService) RestoreLatestPlatformBackup(platformKey string) (Backu
 		// A half-applied restore is worse than none: put the pre-restore
 		// state back from the safety archive before reporting failure.
 		if rbErr := rollbackRestore(safetyArchive, backupDir, mappings); rbErr != nil {
+			// Keep this safety archive for manual recovery; prune only
+			// older ones beyond retention.
+			pruneSafetyBackupsKeeping(backupDir, safeBackupPlatformName(platformKey), safetyBackupRetention, safetyArchive)
 			return BackupResult{}, fmt.Errorf("restore failed (%w) and rolling back from %s also failed: %v", err, safetyArchive, rbErr)
 		}
+		pruneSafetyBackups(backupDir, safeBackupPlatformName(platformKey), safetyBackupRetention)
 		return BackupResult{}, fmt.Errorf("restore failed and was rolled back from %s: %w", safetyArchive, err)
 	}
-
-	// Safety archives are full config/userdata snapshots; keeping every
-	// one forever grows without bound and multiplies copies of sensitive
-	// files. Keep the newest few, including the one just written.
-	pruneSafetyBackups(backupDir, safeBackupPlatformName(platformKey), safetyBackupRetention)
 
 	return BackupResult{
 		ArchivePath:      archive,
@@ -287,6 +301,13 @@ const safetyBackupRetention = 3
 // pruneSafetyBackups deletes all but the newest keep SafetyBackup archives
 // for the platform. Best effort: a file that cannot be removed is left.
 func pruneSafetyBackups(backupDir, safePlatform string, keep int) {
+	pruneSafetyBackupsKeeping(backupDir, safePlatform, keep, "")
+}
+
+// pruneSafetyBackupsKeeping is pruneSafetyBackups with one archive that
+// must survive regardless of age (the safety snapshot a failed rollback
+// left for manual recovery).
+func pruneSafetyBackupsKeeping(backupDir, safePlatform string, keep int, keepPath string) {
 	entries, err := os.ReadDir(backupDir)
 	if err != nil {
 		return
@@ -309,8 +330,15 @@ func pruneSafetyBackups(backupDir, safePlatform string, keep int) {
 		candidates = append(candidates, candidate{filepath.Join(backupDir, entry.Name()), fi.ModTime()})
 	}
 	sort.Slice(candidates, func(i, j int) bool { return candidates[i].mod.After(candidates[j].mod) })
-	for _, c := range candidates[min(keep, len(candidates)):] {
-		_ = os.Remove(c.path)
+	kept := 0
+	for _, c := range candidates {
+		if keepPath != "" && strings.EqualFold(c.path, keepPath) {
+			continue
+		}
+		kept++
+		if kept > keep {
+			_ = os.Remove(c.path)
+		}
 	}
 }
 
@@ -444,6 +472,7 @@ func writeBackupArchiveMode(archivePath string, mappings []backupMapping, includ
 	if err != nil {
 		return 0, 0, err
 	}
+	_ = hardenPrivatePath(tmpPath)
 	complete := false
 	defer func() {
 		_ = f.Close()
@@ -590,6 +619,7 @@ func rollbackRestore(safetyArchive, backupDir string, mappings []backupMapping) 
 		return err
 	}
 	defer func() { _ = os.RemoveAll(root) }()
+	_ = hardenPrivatePath(root)
 	if _, _, err := extractZipSafely(safetyArchive, root); err != nil {
 		return err
 	}
@@ -753,6 +783,7 @@ func extractZipSafely(zipPath, destDir string) (int, int64, error) {
 		if err := os.MkdirAll(filepath.Dir(outPath), 0o700); err != nil {
 			return 0, 0, err
 		}
+		_ = hardenPrivatePath(filepath.Dir(outPath))
 		rc, err := f.Open()
 		if err != nil {
 			return 0, 0, err
@@ -901,7 +932,10 @@ func restoreExtractedBackup(restoreRoot string, mappings []backupMapping, includ
 			if err != nil {
 				return err
 			}
-			extracted[filepath.Clean(rel)] = struct{}{}
+			// Case-insensitive: on Windows CONFIG.VDF and config.vdf
+			// are the same file, so a case-sensitive set marked the
+			// just-restored file stale and the prune deleted it.
+			extracted[strings.ToLower(filepath.Clean(rel))] = struct{}{}
 			return nil
 		})
 		if err != nil {
@@ -935,7 +969,7 @@ func restoreExtractedBackup(restoreRoot string, mappings []backupMapping, includ
 			if err != nil {
 				return err
 			}
-			if _, ok := extracted[filepath.Clean(rel)]; ok {
+			if _, ok := extracted[strings.ToLower(filepath.Clean(rel))]; ok {
 				return nil
 			}
 			if shouldIncludeBackupFile(path, includeSet, ignoreSet, everything) {

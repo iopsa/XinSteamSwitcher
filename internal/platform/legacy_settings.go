@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"XinSteamSwitcher/internal/settingsfile"
 )
@@ -111,6 +112,20 @@ func installerMarkerDirs() []string {
 	return dirs
 }
 
+// installerMarkerContent returns the marker's contents (its token) and
+// whether it exists in any marker folder.
+func installerMarkerContent(name string) (string, bool, error) {
+	for _, dir := range installerMarkerDirs() {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err == nil {
+			return string(data), true, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", false, err
+		}
+	}
+	return "", false, nil
+}
+
 func installerMarkerPresent(name string) (bool, error) {
 	for _, dir := range installerMarkerDirs() {
 		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
@@ -134,11 +149,19 @@ func clearInstallerMarkers(names ...string) {
 // markers. The installer checkbox used to write them where nothing read
 // them, so the choice silently did nothing.
 func applyOfflineInstallerPreference(settings *AppSettings, settingsExisted bool) (bool, error) {
-	if yes, err := installerMarkerPresent("OfflineMode.yes"); err != nil {
+	if token, yes, err := installerMarkerContent("OfflineMode.yes"); err != nil {
 		return false, err
 	} else if yes {
+		token = strings.TrimSpace(token)
+		if token != "" && token == settings.InstallerOfflineMarker {
+			// Already applied for this user; the marker may be
+			// undeletable in ProgramData, and re-applying would undo
+			// the user turning offline mode off in the app.
+			return false, nil
+		}
 		// An explicitly checked box is a choice made in this install.
 		settings.OfflineMode = true
+		settings.InstallerOfflineMarker = token
 		return true, nil
 	}
 	if no, err := installerMarkerPresent("OfflineMode.no"); err != nil {

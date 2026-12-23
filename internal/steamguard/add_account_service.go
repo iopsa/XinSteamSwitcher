@@ -45,6 +45,9 @@ type pendingAdd struct {
 // Begin/Submit/Poll calls below. It is single-use: the attempt is discarded as
 // soon as Steam authorises it or the caller cancels.
 func (s *Service) NewAddAccountAttempt() (string, error) {
+	if err := requireAppUnlocked(); err != nil {
+		return "", err
+	}
 	raw := make([]byte, pendingAddDigits/2)
 	if _, err := rand.Read(raw); err != nil {
 		return "", err
