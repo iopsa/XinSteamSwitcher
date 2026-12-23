@@ -90,7 +90,10 @@ func newPlacementFinisher(app *application.App, win *application.WebviewWindow, 
 	return func() {
 		mu.Lock()
 		defer mu.Unlock()
-		if saved.HasSize() && !fitted {
+		// Even without a saved placement: the framework default size can
+		// exceed a small desktop (854x480, 640x480), and the window must
+		// start inside the work area there.
+		if !fitted {
 			fitted = fitWindowToScreens(app, win)
 		}
 		// Only once something has put the window on screen: maximising a window
@@ -116,7 +119,7 @@ func fitWindowToScreens(app *application.App, win *application.WebviewWindow) bo
 	if bounds.Width <= 0 || bounds.Height <= 0 {
 		return false
 	}
-	if fitted, changed := fitWindowBounds(bounds, areas, mainWindowMinWidth, mainWindowMinHeight); changed {
+	if fitted, changed := fitWindowBounds(bounds, areas); changed {
 		win.SetBounds(fitted)
 	}
 	return true
@@ -139,7 +142,7 @@ func screenWorkAreas(app *application.App) []application.Rect {
 // fitWindowBounds returns bounds trimmed to the work area they mostly sit on and
 // nudged far enough into it to stay reachable. changed is false when the window
 // is already somewhere usable, which is the normal case.
-func fitWindowBounds(bounds application.Rect, areas []application.Rect, minWidth, minHeight int) (application.Rect, bool) {
+func fitWindowBounds(bounds application.Rect, areas []application.Rect) (application.Rect, bool) {
 	if len(areas) == 0 {
 		return bounds, false
 	}
@@ -153,13 +156,23 @@ func fitWindowBounds(bounds application.Rect, areas []application.Rect, minWidth
 	}
 
 	fitted := bounds
-	fitted.Width = min(bounds.Width, max(target.Width, minWidth))
-	fitted.Height = min(bounds.Height, max(target.Height, minHeight))
+	// Never larger than the work area, even when the work area is smaller
+	// than the window minimum (640x480): the minimum is clamped to the
+	// screen separately, so shrinking below it is allowed there.
+	fitted.Width = min(bounds.Width, target.Width)
+	fitted.Height = min(bounds.Height, target.Height)
 	if overlap == 0 {
 		// None of the window is on a screen any more, so nothing about the old
 		// position is worth keeping.
 		fitted.X = target.X + (target.Width-fitted.Width)/2
 		fitted.Y = target.Y + (target.Height-fitted.Height)/2
+		return fitted, fitted != bounds
+	}
+	if target.Width <= 1024 || target.Height <= 600 {
+		// On a small desktop there is no spare room to hang off an edge:
+		// keep the whole window inside the work area.
+		fitted.X = clampInt(fitted.X, target.X, target.X+target.Width-fitted.Width)
+		fitted.Y = clampInt(fitted.Y, target.Y, target.Y+target.Height-fitted.Height)
 		return fitted, fitted != bounds
 	}
 	fitted.X = clampInt(fitted.X, target.X+minVisibleWindowWidth-fitted.Width, target.X+target.Width-minVisibleWindowWidth)

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -20,6 +21,10 @@ func (w *scaleStartupWindow) OnWindowEvent(event events.WindowEventType, handler
 		w.ready = handler
 	}
 	return func() {}
+}
+
+func (w *scaleStartupWindow) GetScreen() (*application.Screen, error) {
+	return nil, errors.New("no screen in test")
 }
 
 func (w *scaleStartupWindow) SetMinSize(width, height int) application.Window {
@@ -78,7 +83,7 @@ func TestGameModeZoom(t *testing.T) {
 		want        float64
 	}{
 		{name: "ROG Ally and most 1080p handhelds", screenWidth: 1920, want: 2},
-		// A flat 2x here would leave 640 CSS pixels, under the 760 the layout needs.
+		// A flat 2x here would leave 640 CSS pixels, under the 720 the layout needs.
 		{name: "Steam Deck", screenWidth: 1280, want: 1280.0 / gameModeCSSWidth},
 		{name: "4K television, capped", screenWidth: 3840, want: 2},
 		{name: "small panel never shrinks the UI", screenWidth: 800, want: 1},
@@ -99,5 +104,28 @@ func TestGameModeZoomNeverGoesBelowOne(t *testing.T) {
 		if got := gameModeZoom(width); got < 1 {
 			t.Fatalf("gameModeZoom(%d) = %v, want at least 1", width, got)
 		}
+	}
+}
+
+func TestClampedMainWindowMinSize(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		zoom       float64
+		workArea   application.Rect
+		wantWidth  int
+		wantHeight int
+	}{
+		{"large desktop", 1, application.Rect{Width: 1920, Height: 1040}, mainWindowMinWidth, mainWindowMinHeight},
+		{"854x480 desktop", 1, application.Rect{Width: 854, Height: 440}, mainWindowMinWidth, 440},
+		{"640x480 desktop", 1, application.Rect{Width: 640, Height: 440}, 640, 440},
+		{"scaled on small desktop", 2, application.Rect{Width: 640, Height: 440}, 640, 440},
+		{"unknown work area", 1, application.Rect{}, mainWindowMinWidth, mainWindowMinHeight},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			width, height := clampedMainWindowMinSize(tc.zoom, tc.workArea)
+			if width != tc.wantWidth || height != tc.wantHeight {
+				t.Fatalf("min = %dx%d, want %dx%d", width, height, tc.wantWidth, tc.wantHeight)
+			}
+		})
 	}
 }

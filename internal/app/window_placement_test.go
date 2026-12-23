@@ -126,6 +126,20 @@ func TestFitWindowBounds(t *testing.T) {
 			wantChanged: true,
 		},
 		{
+			name:        "854x480 desktop",
+			bounds:      application.Rect{X: 96, Y: 96, Width: 800, Height: 600},
+			areas:       []application.Rect{{X: 0, Y: 0, Width: 854, Height: 440}},
+			want:        application.Rect{X: 54, Y: 0, Width: 800, Height: 440},
+			wantChanged: true,
+		},
+		{
+			name:        "640x480 desktop",
+			bounds:      application.Rect{X: 96, Y: 96, Width: 760, Height: 520},
+			areas:       []application.Rect{{X: 0, Y: 0, Width: 640, Height: 440}},
+			want:        application.Rect{X: 0, Y: 0, Width: 640, Height: 440},
+			wantChanged: true,
+		},
+		{
 			name:   "no screens known",
 			bounds: application.Rect{X: 5000, Y: 5000, Width: 1200, Height: 800},
 			areas:  nil,
@@ -133,7 +147,7 @@ func TestFitWindowBounds(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, changed := fitWindowBounds(tc.bounds, tc.areas, mainWindowMinWidth, mainWindowMinHeight)
+			got, changed := fitWindowBounds(tc.bounds, tc.areas)
 			if got != tc.want || changed != tc.wantChanged {
 				t.Fatalf("fitWindowBounds = %+v, %v; want %+v, %v", got, changed, tc.want, tc.wantChanged)
 			}

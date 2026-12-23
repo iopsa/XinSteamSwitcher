@@ -63,8 +63,11 @@ func ResolvedLogLevel(p cli.Parsed) slog.Level {
 }
 
 const (
-	mainWindowMinWidth  = 760
-	mainWindowMinHeight = 520
+	// 720x440 fits an 854x480 desktop's work area (480 minus the taskbar);
+	// applyInterfaceScale clamps it further on smaller screens such as
+	// 640x480 so the minimum never exceeds the monitor.
+	mainWindowMinWidth  = 720
+	mainWindowMinHeight = 440
 )
 
 func mainWindowOptions(guiSettings platform.AppSettings, parsed cli.Parsed) application.WebviewWindowOptions {

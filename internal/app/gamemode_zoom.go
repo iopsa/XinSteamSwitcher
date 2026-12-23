@@ -13,7 +13,7 @@ import (
 
 // gameModeCSSWidth is the width the UI is scaled to present, in CSS pixels.
 //
-// The layout needs 760px; 960 keeps a margin above that while making everything
+// The layout needs 720px; 960 keeps a margin above that while making everything
 // roughly twice the size on a 1080p handheld, where a 1:1 UI is unusable.
 const gameModeCSSWidth = 960
 
@@ -45,17 +45,32 @@ func applyInterfaceScale(win application.Window, scale float64) {
 	}
 	gameMode := platform.InGamescopeSession()
 	width := 0
-	if scale == 0 && gameMode {
-		screen, err := win.GetScreen()
-		if err == nil && screen != nil {
-			width = screen.Size.Width
-		} else {
-			slog.Warn("game mode: could not read the screen, scaling to 2x", "err", err)
-		}
+	var workArea application.Rect
+	if screen, err := win.GetScreen(); err == nil && screen != nil {
+		width = screen.Size.Width
+		workArea = screen.WorkArea
+	} else if scale == 0 && gameMode {
+		slog.Warn("game mode: could not read the screen, scaling to 2x", "err", err)
 	}
 	zoom := mainWindowZoom(scale, gameMode, width)
-	win.SetMinSize(int(math.Round(mainWindowMinWidth*zoom)), int(math.Round(mainWindowMinHeight*zoom)))
+	minWidth, minHeight := clampedMainWindowMinSize(zoom, workArea)
+	win.SetMinSize(minWidth, minHeight)
 	win.SetZoom(zoom)
+}
+
+// clampedMainWindowMinSize scales the minimum with the interface zoom but
+// never lets it exceed the monitor's work area: on a 640x480 desktop the
+// window must be allowed to shrink to the screen instead of hanging off it.
+func clampedMainWindowMinSize(zoom float64, workArea application.Rect) (int, int) {
+	width := int(math.Round(mainWindowMinWidth * zoom))
+	height := int(math.Round(mainWindowMinHeight * zoom))
+	if workArea.Width > 0 {
+		width = min(width, workArea.Width)
+	}
+	if workArea.Height > 0 {
+		height = min(height, workArea.Height)
+	}
+	return max(width, 1), max(height, 1)
 }
 
 func mainWindowZoom(scale float64, gameMode bool, screenWidth int) float64 {
