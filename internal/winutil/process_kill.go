@@ -342,12 +342,16 @@ func stopWindowsService(name string) error {
 }
 
 func taskKillIM(name string, force bool) error {
-	args := []string{"/C", "taskkill"}
+	taskkill, err := systemBinaryPath("taskkill.exe")
+	if err != nil {
+		return err
+	}
+	var args []string
 	if force {
 		args = append(args, "/F")
 	}
 	args = append(args, "/T", "/IM", name)
-	cmd := exec.Command("cmd.exe", args...)
+	cmd := exec.Command(taskkill, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	out, err := cmd.CombinedOutput()
 	if err != nil {

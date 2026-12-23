@@ -23,8 +23,6 @@ import (
 	"net"
 	"sync"
 	"time"
-
-	"XinSteamSwitcher/internal/crashlog"
 )
 
 // ArgsEnvelope is one line-delimited JSON message to the GUI process.
@@ -139,6 +137,9 @@ func clientProofFor(secret, nonce []byte) string {
 // ackProofFor binds the acknowledgement to this challenge and to the
 // exact argv received, so an ACK cannot be replayed for another command.
 func ackProofFor(secret, nonce []byte, argv []string) string {
+	if argv == nil {
+		argv = []string{}
+	}
 	encoded, _ := json.Marshal(argv)
 	digest := sha256.Sum256(encoded)
 	return proofWithLabel(secret, ackProofLabel, nonce, digest[:])
@@ -308,9 +309,18 @@ func (l *rateLimiter) allow() bool {
 // Concurrency is bounded, authenticated dispatch is rate-limited, and a
 // persistent accept error backs off instead of spinning a CPU core
 // logging the same failure (audit5 Low: accept-loop spin).
+// The rate limit and handshake concurrency bound are process-wide,
+// not per listener: the GUI listens on up to three pipe names, and
+// a per-pipe limiter let a flooder multiply both bounds by the
+// number of pipes (audit6 Medium).
+var (
+	sharedLimiter = newRateLimiter()
+	sharedConnSem = make(chan struct{}, maxConcurrentConns)
+)
+
 func serveListener(l net.Listener, handler func(argv []string) bool, stopCh <-chan struct{}, isClosed func(error) bool) {
-	limiter := newRateLimiter()
-	sem := make(chan struct{}, maxConcurrentConns)
+	limiter := sharedLimiter
+	sem := sharedConnSem
 	backoff := 10 * time.Millisecond
 	for {
 		c, err := l.Accept()
@@ -351,7 +361,19 @@ func serveListener(l net.Listener, handler func(argv []string) bool, stopCh <-ch
 }
 
 func handleConn(conn net.Conn, handler func(argv []string) bool, limiter *rateLimiter) {
-	defer crashlog.Capture()
+	ackSent := false
+	defer func() {
+		if r := recover(); r != nil {
+			// A panicking handler used to leave the forwarder
+			// waiting for an ACK that never came (and the
+			// command's fate unknown). Answer with an error
+			// envelope instead, unless the ACK already went out.
+			log.Printf("ipc handler panicked: %v", r)
+			if !ackSent {
+				_ = writeLine(conn, ArgsEnvelope{Error: "internal error handling the command"})
+			}
+		}
+	}()
 	defer conn.Close()
 	res, err := readEnvelopeFull(conn)
 	if err != nil {
@@ -366,6 +388,7 @@ func handleConn(conn net.Conn, handler func(argv []string) bool, limiter *rateLi
 		_ = writeLine(conn, ArgsEnvelope{Error: "command queue is full; try again in a moment"})
 		return
 	}
+	ackSent = true
 	_ = writeLine(conn, ArgsEnvelope{
 		Ack:      true,
 		AckProof: ackProofFor(res.secret, res.nonce, res.argv),

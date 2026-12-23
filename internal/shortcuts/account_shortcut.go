@@ -55,7 +55,7 @@ func CreateAccountShortcut(platformKey, uniqueID, displayName, stateSuffix, stat
 	// silently overwrite the first account's. Fall back to a
 	// login/id-qualified name, then a numbered one. An existing file that
 	// is not a shortcut to us at all is likewise left alone.
-	if _, err := os.Stat(outPath); err == nil {
+	if _, err := os.Lstat(outPath); err == nil {
 		qualifier := shellShortcutStem(accountLogin)
 		if qualifier == "" {
 			qualifier = shellShortcutStem(uniqueID)
@@ -73,7 +73,7 @@ func CreateAccountShortcut(platformKey, uniqueID, displayName, stateSuffix, stat
 			if shortcutAlreadyMatches(p, self, argv, icon) {
 				return ShortcutResult{Path: p, AlreadyExisted: true}, nil
 			}
-			if _, err := os.Stat(p); os.IsNotExist(err) {
+			if _, err := os.Lstat(p); os.IsNotExist(err) {
 				outPath = p
 				found = true
 				break

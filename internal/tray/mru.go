@@ -234,6 +234,15 @@ func SyncPlatformUsers(platformKey string, argNames map[string]string, maxAccoun
 			continue
 		}
 		valid[arg] = strings.TrimSpace(name)
+		// By account as well as exact arg: a legacy entry
+		// (+steam:<id>, +s:<id>:<persona>) for a still-known account
+		// matched nothing here and was dropped by the sync, so the
+		// account silently vanished from the tray instead of being
+		// rewritten in canonical form. Forget already matched by
+		// account; the sync now agrees with it.
+		if id, ok := steamIDFromTrayArg(arg); ok {
+			valid["+s:"+id] = strings.TrimSpace(name)
+		}
 	}
 
 	trayUsersMu.Lock()
@@ -255,6 +264,12 @@ func SyncPlatformUsers(platformKey string, argNames map[string]string, maxAccoun
 	seen := map[string]struct{}{}
 	for _, u := range list {
 		arg := strings.TrimSpace(u.Arg)
+		// Canonicalise a legacy spelling to +s:<id> for the lookup
+		// and the stored entry, deduping by account so a legacy and
+		// a canonical entry for one account collapse to one row.
+		if id, ok := steamIDFromTrayArg(arg); ok {
+			arg = "+s:" + id
+		}
 		name, ok := valid[arg]
 		if !ok {
 			continue

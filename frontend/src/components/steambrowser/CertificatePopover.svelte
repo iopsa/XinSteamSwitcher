@@ -9,6 +9,12 @@
    */
   import { createEventDispatcher } from "svelte";
   import { t } from "../../stores/i18n";
+  import { get } from "svelte/store";
+  import { securityGateClosed } from "../../stores/security";
+
+  function onWindowKeydown(e: KeyboardEvent): void {
+    if (e.key === "Escape" && !get(securityGateClosed)) dispatch("close");
+  }
   import type { Certificate } from "../../../bindings/XinSteamSwitcher/internal/steambrowser/models.js";
 
   export let certificate: Certificate | null = null;
@@ -27,7 +33,7 @@
   }
 </script>
 
-<svelte:window on:keydown={(e) => e.key === "Escape" && dispatch("close")} />
+<svelte:window on:keydown={onWindowKeydown} />
 
 <div class="cert" role="region" aria-label={$t("SteamBrowser_Cert_Title")}>
   <header class="cert__head">

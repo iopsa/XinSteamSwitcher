@@ -25,7 +25,7 @@
   import { actionBarStatus } from './stores/fileDrop'
   import { t } from "./stores/i18n";
   import * as PlatformService from "../bindings/XinSteamSwitcher/internal/platform/platformservice.js";
-  import { pushToast } from "./stores/toast";
+  import { pushToast, setToastsHeldForLock } from "./stores/toast";
   import { formatToastWithError } from "./lib/formatWailsError";
   import { registerSvgRenderBridge } from "./lib/svgRenderBridge";
   import { runLegacyInstallPromptIfNeeded } from "./lib/legacyInstallPrompt";
@@ -48,6 +48,7 @@
     listInterruptedRestores,
     loadSecurityStatus,
     repairInterruptedRestore,
+    securityGateClosed,
     securityStatus,
     securityStatusLoaded,
   } from "./stores/security";
@@ -97,10 +98,30 @@
   $: showActionBar = $route.page === "platform";
 
   // Locking must not leave a context menu or the search overlay live over
-  // (or keyboard-reachable under) the lock screen.
-  $: if ($securityStatusLoaded && $securityStatus.appLocked) {
-    if (get(contextMenu)) closeContextMenu();
-    if (get(searchOverlayCtrl).open) closeSearchOverlay();
+  // (or keyboard-reachable under) the lock screen. The boot gate counts
+  // too: until the status load lands the app is treated as locked.
+  // Toasts are held for the same reason - they must neither expire unseen
+  // under the lock nor leak account names over it.
+  $: {
+    setToastsHeldForLock($securityGateClosed);
+    if ($securityGateClosed) {
+      if (get(contextMenu)) closeContextMenu();
+      if (get(searchOverlayCtrl).open) closeSearchOverlay();
+    }
+  }
+
+  // Navigation must not leave page-scoped overlays behind: a search or
+  // context menu opened on the accounts page used to survive the trip to
+  // Settings and greet the user, stale query and all, on return - and its
+  // actions still pointed at the page that was left.
+  let lastRouteKey = "";
+  $: {
+    const routeKey = $route.page + ("platformName" in $route ? $route.platformName : "");
+    if (lastRouteKey && routeKey !== lastRouteKey) {
+      if (get(contextMenu)) closeContextMenu();
+      if (get(searchOverlayCtrl).open) closeSearchOverlay();
+    }
+    lastRouteKey = routeKey;
   }
 
   // Content sitting straight on the wallpaper needs a text colour chosen for that
@@ -262,7 +283,7 @@
   }
 
   function onGlobalKeydownCapture(e: KeyboardEvent): void {
-    if (get(securityStatus).appLocked) {
+    if (get(securityGateClosed)) {
       return;
     }
     const r = get(route);
@@ -313,7 +334,7 @@
   }
 
   function canHandleGlobalNavInput(target: EventTarget | null): boolean {
-    if (get(securityStatus).appLocked) {
+    if (get(securityGateClosed)) {
       return false;
     }
     if (get(activeModal) || get(contextMenu)) {
@@ -356,7 +377,9 @@
   }
 
   onMount(() => {
-    void loadSecurityStatus();
+    // Failure leaves the fail-closed gate up with a retry; it is not an
+    // unhandled rejection and never an unlocked app.
+    void loadSecurityStatus().catch(() => {});
     // Resolves after the first paint; the html class it sets is what censors the
     // account lists, so hydrate it before any of them can mount.
     let offStreamerMode: (() => void) | undefined;

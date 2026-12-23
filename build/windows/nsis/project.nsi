@@ -108,6 +108,7 @@ Var CheckLaunch
 Var CheckLaunchState
 Var CheckOfflineMode
 Var CheckOfflineModeState
+Var MarkerSafe
 !define CUSTOM_PAGE_ID 101
 
 Function PostInstallPageCreate
@@ -177,30 +178,37 @@ FunctionEnd
 ; Refuse to install/uninstall over a running instance: overwriting or
 ; deleting a locked exe half-fails and leaves a broken mix of versions.
 ; Opening the exe for append fails while it is executing.
-Function CheckAppNotRunning
-  IfFileExists "$INSTDIR\${PRODUCT_EXECUTABLE}" 0 done
+; A process whose image is this folder's exe (current or legacy name)
+; blocks install/uninstall. Checking only in .onInit missed a folder
+; changed on the directory page and an app started after the wizard
+; opened, so sections re-check (audit6 Medium). The append-open test
+; remains as fallback when PowerShell cannot answer; it alone also
+; misread a read-only exe as "running".
+!macro CheckAppNotRunningImpl Who
+  System::Call 'Kernel32::SetEnvironmentVariable(t "XSS_CHECK_INSTDIR", t "$INSTDIR")'
+  ExecWait `"$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "try { $$p=Get-Process -Name XinSteamSwitcher,TcNo-Acc-Switcher -ErrorAction SilentlyContinue | Where-Object { $$_.Path -eq (Join-Path $$env:XSS_CHECK_INSTDIR '${PRODUCT_EXECUTABLE}') -or $$_.Path -eq (Join-Path $$env:XSS_CHECK_INSTDIR 'TcNo-Acc-Switcher.exe') }; if ($$p) { exit 2 }; exit 0 } catch { exit 1 }"` $0
+  ${If} $0 == 2
+    MessageBox MB_OK|MB_ICONEXCLAMATION "XinSteamSwitcher is currently running. Close it (including the tray icon) and run ${Who} again."
+    Abort
+  ${EndIf}
+  ${If} $0 != 0
+  ${AndIf} ${FileExists} "$INSTDIR\${PRODUCT_EXECUTABLE}"
     ClearErrors
     FileOpen $0 "$INSTDIR\${PRODUCT_EXECUTABLE}" a
-    IfErrors running
+    ${If} ${Errors}
+      MessageBox MB_OK|MB_ICONEXCLAMATION "XinSteamSwitcher is currently running. Close it (including the tray icon) and run ${Who} again."
+      Abort
+    ${EndIf}
     FileClose $0
-    Goto done
-  running:
-    MessageBox MB_OK|MB_ICONEXCLAMATION "XinSteamSwitcher is currently running. Close it (including the tray icon) and run this again."
-    Abort
-  done:
+  ${EndIf}
+!macroend
+
+Function CheckAppNotRunning
+  !insertmacro CheckAppNotRunningImpl "this installer"
 FunctionEnd
 
 Function un.CheckAppNotRunning
-  IfFileExists "$INSTDIR\${PRODUCT_EXECUTABLE}" 0 done
-    ClearErrors
-    FileOpen $0 "$INSTDIR\${PRODUCT_EXECUTABLE}" a
-    IfErrors running
-    FileClose $0
-    Goto done
-  running:
-    MessageBox MB_OK|MB_ICONEXCLAMATION "XinSteamSwitcher is currently running. Close it (including the tray icon) and run the uninstaller again."
-    Abort
-  done:
+  !insertmacro CheckAppNotRunningImpl "the uninstaller"
 FunctionEnd
 
 Function .onInit
@@ -238,9 +246,13 @@ FunctionEnd
 ;Rename fails outright if the target exists, hence the Delete. The relative
 ;jump skips exactly the two instructions below it.
 !macro SetAsideLegacyFile FileName
-  IfFileExists "$INSTDIR\${FileName}" 0 +3
+  ${If} ${FileExists} "$INSTDIR\${FileName}"
     Delete "$INSTDIR\${FileName}.old"
     Rename "$INSTDIR\${FileName}" "$INSTDIR\${FileName}.old"
+    ${If} ${FileExists} "$INSTDIR\${FileName}"
+      DetailPrint "Warning: ${FileName} could not be set aside; it may shadow the shipped catalog."
+    ${EndIf}
+  ${EndIf}
 !macroend
 
 Function CleanLegacyInstall
@@ -381,6 +393,17 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+; Delete $AppData\${SM_Folder}\<name> only when it is a plain file.
+!macro DeleteMarkerIfPlain Name
+  System::Call 'kernel32::GetFileAttributes(t "$AppData\${SM_Folder}\${Name}")i .r0'
+  ${If} $0 != -1
+    IntOp $1 $0 & 0x400
+    ${If} $1 == 0
+      Delete "$AppData\${SM_Folder}\${Name}"
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 ;--------------------------------
 ;Installer Sections
 
@@ -391,6 +414,9 @@ Section "Main files" InstSec
   SectionIn RO
   SetRegView 64
   SetShellVarContext all
+  ; The directory page may have changed $INSTDIR since .onInit, and
+  ; the app may have started meanwhile.
+  Call CheckAppNotRunning
 
   SetOutPath "$INSTDIR"
 
@@ -477,17 +503,36 @@ Section "Main files" InstSec
   ; user. The marker carries a timestamp token; the app records the
   ; token it applied, so a marker it cannot delete from ProgramData
   ; does not re-apply on every launch.
-  CreateDirectory "$AppData\${SM_Folder}"
-  ; Legacy anonymous-stats markers from older installers: remove them.
-  ; Statistics are local-only and are never sent anywhere.
-  Delete "$AppData\${SM_Folder}\SendAnonymousStats.yes"
-  Delete "$AppData\${SM_Folder}\SendAnonymousStats.no"
-  Delete "$AppData\${SM_Folder}\OfflineMode.yes"
-  Delete "$AppData\${SM_Folder}\OfflineMode.no"
+  ; Junction-squat gate (audit6 Medium): %ProgramData% is
+  ; world-creatable, so a low-privilege user can pre-create
+  ; $AppData\${SM_Folder} (or a marker file in it) as a junction/
+  ; symlink to somewhere else and this elevated installer would
+  ; delete/write through it. A reparse point anywhere in the marker
+  ; path means: touch nothing there.
+  StrCpy $MarkerSafe 1
+  System::Call 'kernel32::GetFileAttributes(t "$AppData\${SM_Folder}")i .r0'
+  ${If} $0 != -1
+    IntOp $1 $0 & 0x400
+    ${If} $1 != 0
+      StrCpy $MarkerSafe 0
+    ${EndIf}
+  ${EndIf}
+  ${If} $MarkerSafe == 1
+    CreateDirectory "$AppData\${SM_Folder}"
+    ; Legacy anonymous-stats markers from older installers: remove
+    ; them, but only plain files - never through a planted link.
+    !insertmacro DeleteMarkerIfPlain "SendAnonymousStats.yes"
+    !insertmacro DeleteMarkerIfPlain "SendAnonymousStats.no"
+    !insertmacro DeleteMarkerIfPlain "OfflineMode.yes"
+    !insertmacro DeleteMarkerIfPlain "OfflineMode.no"
+  ${Else}
+    DetailPrint "Warning: $AppData\${SM_Folder} is a link, not a folder; the Offline Mode preference marker was not written."
+  ${EndIf}
   ; Only a checked box writes a marker. Writing OfflineMode.no for an
   ; unchecked box reset offline mode on every upgrade for users who had
   ; enabled it in the app.
   ${If} $CheckOfflineModeState <> 0
+  ${AndIf} $MarkerSafe == 1
     ${GetTime} "" "L" $0 $1 $2 $3 $4 $5 $6
     ClearErrors
     FileOpen $7 "$AppData\${SM_Folder}\OfflineMode.yes" w
@@ -559,19 +604,41 @@ SectionEnd
 
 Function un.onInit
   SetRegView 64
+  ; Ownership: this uninstaller only removes the install the registry
+  ; says it belongs to (audit6 Medium). A copied/moved uninstaller
+  ; run from another folder used to delete same-named files there
+  ; and strip the real install's registration.
+  ReadRegStr $0 HKLM "${UNINST_PATH}" "InstallLocation"
+  ReadRegStr $1 HKLM "${UNINST_PATH}" "UninstallString"
+  ${If} $0 != "$INSTDIR"
+  ${OrIf} $1 != '"$INSTDIR\${UNINSTALL_EXE}"'
+    MessageBox MB_OK|MB_ICONSTOP "This uninstaller does not belong to the XinSteamSwitcher install in $INSTDIR, so nothing was removed. Run the uninstaller from the installed folder, or reinstall XinSteamSwitcher and uninstall again."
+    Abort
+  ${EndIf}
   Call un.CheckAppNotRunning
 FunctionEnd
 
 Section "Uninstall"
   SetRegView 64
   SetShellVarContext all
+  Call un.CheckAppNotRunning
 
   ; Remove only files this installer/app is known to have placed here.
   ; RMDir /r "$INSTDIR" also deleted anything else the user kept in the
   ; folder, including a portable XinSteamSwitcher data folder with the
   ; Steam Guard vault in it.
   Delete "$INSTDIR\${PRODUCT_EXECUTABLE}"
+  ; Delete results are checked (audit6 Medium): a locked/read-only
+  ; exe used to survive while the registry entry and shortcuts were
+  ; stripped anyway, leaving a broken install nothing could remove.
+  ${If} ${FileExists} "$INSTDIR\${PRODUCT_EXECUTABLE}"
+    MessageBox MB_OK|MB_ICONSTOP "XinSteamSwitcher could not be removed: $INSTDIR\${PRODUCT_EXECUTABLE} could not be deleted. Close the app, check the folder is writable, and run the uninstaller again. Nothing else was removed."
+    Abort
+  ${EndIf}
   Delete "$INSTDIR\${UNINSTALL_EXE}"
+  ${If} ${FileExists} "$INSTDIR\${UNINSTALL_EXE}"
+    DetailPrint "Warning: the uninstaller file could not be deleted and was left in $INSTDIR."
+  ${EndIf}
   Delete "$INSTDIR\CrashDump.json"
   Delete "$INSTDIR\Platforms.json.old"
   Delete "$INSTDIR\GameStats.json.old"
@@ -594,16 +661,16 @@ Section "Uninstall"
   ; holds accounts and the Steam Guard vault, and uninstalling the app
   ; must not destroy them. Only the installer's own one-shot markers
   ; (per-user and the all-users copies older installers wrote) go.
-  Delete "$AppData\${SM_Folder}\OfflineMode.yes"
-  Delete "$AppData\${SM_Folder}\OfflineMode.no"
-  Delete "$AppData\${SM_Folder}\SendAnonymousStats.yes"
-  Delete "$AppData\${SM_Folder}\SendAnonymousStats.no"
+  !insertmacro DeleteMarkerIfPlain "OfflineMode.yes"
+  !insertmacro DeleteMarkerIfPlain "OfflineMode.no"
+  !insertmacro DeleteMarkerIfPlain "SendAnonymousStats.yes"
+  !insertmacro DeleteMarkerIfPlain "SendAnonymousStats.no"
   RMDir "$AppData\${SM_Folder}"
   SetShellVarContext current
-  Delete "$AppData\${SM_Folder}\OfflineMode.yes"
-  Delete "$AppData\${SM_Folder}\OfflineMode.no"
-  Delete "$AppData\${SM_Folder}\SendAnonymousStats.yes"
-  Delete "$AppData\${SM_Folder}\SendAnonymousStats.no"
+  !insertmacro DeleteMarkerIfPlain "OfflineMode.yes"
+  !insertmacro DeleteMarkerIfPlain "OfflineMode.no"
+  !insertmacro DeleteMarkerIfPlain "SendAnonymousStats.yes"
+  !insertmacro DeleteMarkerIfPlain "SendAnonymousStats.no"
   ; Autostart entries (Run values, current and legacy names) would
   ; otherwise keep launching a deleted exe at every sign-in - but only
   ; delete the ones pointing at this install; a portable copy's entry
@@ -621,7 +688,7 @@ Section "Uninstall"
   ; inject into the command (audit5 Low).
   System::Call 'Kernel32::SetEnvironmentVariable(t "XSS_UNINSTALL_DESKTOP", t "$DESKTOP")'
   System::Call 'Kernel32::SetEnvironmentVariable(t "XSS_UNINSTALL_INSTDIR", t "$INSTDIR")'
-  ExecWait `powershell.exe -NoProfile -NonInteractive -Command "try { $$sh=New-Object -ComObject WScript.Shell; foreach ($$lnk in @((Join-Path $$env:XSS_UNINSTALL_DESKTOP '${LNK_NAME}'),(Join-Path $$env:XSS_UNINSTALL_DESKTOP 'TcNo Account Switcher.lnk'))) { if (Test-Path -LiteralPath $$lnk) { $$t=$$sh.CreateShortcut($$lnk).TargetPath; if ($$t -eq (Join-Path $$env:XSS_UNINSTALL_INSTDIR '${PRODUCT_EXECUTABLE}') -or $$t -eq (Join-Path $$env:XSS_UNINSTALL_INSTDIR 'TcNo-Acc-Switcher.exe')) { Remove-Item -LiteralPath $$lnk -Force } } } } catch { exit 1 }"` $0
+  ExecWait `"$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "try { $$sh=New-Object -ComObject WScript.Shell; foreach ($$lnk in @((Join-Path $$env:XSS_UNINSTALL_DESKTOP '${LNK_NAME}'),(Join-Path $$env:XSS_UNINSTALL_DESKTOP 'TcNo Account Switcher.lnk'))) { if (Test-Path -LiteralPath $$lnk) { $$t=$$sh.CreateShortcut($$lnk).TargetPath; if ($$t -eq (Join-Path $$env:XSS_UNINSTALL_INSTDIR '${PRODUCT_EXECUTABLE}') -or $$t -eq (Join-Path $$env:XSS_UNINSTALL_INSTDIR 'TcNo-Acc-Switcher.exe')) { Remove-Item -LiteralPath $$lnk -Force } } } } catch { exit 1 }"` $0
   ${If} $0 != 0
     DetailPrint "Warning: the per-user Desktop shortcut could not be checked for removal."
   ${EndIf}
@@ -632,20 +699,23 @@ Section "Uninstall"
   ; The folders are shared by every copy and every account on the
   ; machine; unregistering everything in them took out other copies'
   ; (and other users') autostart with this uninstall.
-  ExecWait `powershell.exe -NoProfile -NonInteractive -Command "try { Get-ScheduledTask -TaskPath '\XinSteamSwitcher\' -ErrorAction SilentlyContinue | Where-Object { ($$_.Actions | ForEach-Object { $$_.Execute }) -contains (Join-Path $$env:XSS_UNINSTALL_INSTDIR '${PRODUCT_EXECUTABLE}') } | Unregister-ScheduledTask -Confirm:$$false } catch { exit 1 }"` $0
+  ExecWait `"$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "try { Get-ScheduledTask -TaskPath '\XinSteamSwitcher\' -ErrorAction SilentlyContinue | Where-Object { ($$_.Actions | ForEach-Object { $$_.Execute }) -contains (Join-Path $$env:XSS_UNINSTALL_INSTDIR '${PRODUCT_EXECUTABLE}') } | Unregister-ScheduledTask -Confirm:$$false } catch { exit 1 }"` $0
   ${If} $0 != 0
     DetailPrint "Warning: the elevated-start scheduled task could not be checked for removal."
   ${EndIf}
-  ExecWait `powershell.exe -NoProfile -NonInteractive -Command "try { Get-ScheduledTask -TaskPath '\TcNo Account Switcher\' -ErrorAction SilentlyContinue | Where-Object { (($$_.Actions | ForEach-Object { $$_.Execute }) -contains (Join-Path $$env:XSS_UNINSTALL_INSTDIR 'TcNo-Acc-Switcher.exe')) -or (($$_.Actions | ForEach-Object { $$_.Execute }) -contains (Join-Path $$env:XSS_UNINSTALL_INSTDIR '${PRODUCT_EXECUTABLE}')) } | Unregister-ScheduledTask -Confirm:$$false } catch { exit 1 }"` $0
+  ExecWait `"$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "try { Get-ScheduledTask -TaskPath '\TcNo Account Switcher\' -ErrorAction SilentlyContinue | Where-Object { (($$_.Actions | ForEach-Object { $$_.Execute }) -contains (Join-Path $$env:XSS_UNINSTALL_INSTDIR 'TcNo-Acc-Switcher.exe')) -or (($$_.Actions | ForEach-Object { $$_.Execute }) -contains (Join-Path $$env:XSS_UNINSTALL_INSTDIR '${PRODUCT_EXECUTABLE}')) } | Unregister-ScheduledTask -Confirm:$$false } catch { exit 1 }"` $0
 
   ;Remove start shortcuts
   Delete "$SMPROGRAMS\${SM_Folder}\${LNK_NAME}"
   Delete "$SMPROGRAMS\${SM_Folder}\${UNINSTALL_LNK_NAME}"
+  ${If} ${FileExists} "$SMPROGRAMS\${SM_Folder}\${LNK_NAME}"
+    DetailPrint "Warning: the Start Menu shortcut could not be deleted."
+  ${EndIf}
   RMDir "$SMPROGRAMS\${SM_Folder}"
   ;Remove desktop shortcut (all-users Desktop; only when it targets
   ;this install, same check as the per-user one above)
   System::Call 'Kernel32::SetEnvironmentVariable(t "XSS_UNINSTALL_DESKTOP", t "$DESKTOP")'
-  ExecWait `powershell.exe -NoProfile -NonInteractive -Command "try { $$sh=New-Object -ComObject WScript.Shell; $$lnk=Join-Path $$env:XSS_UNINSTALL_DESKTOP '${LNK_NAME}'; if (Test-Path -LiteralPath $$lnk) { if ($$sh.CreateShortcut($$lnk).TargetPath -eq (Join-Path $$env:XSS_UNINSTALL_INSTDIR '${PRODUCT_EXECUTABLE}')) { Remove-Item -LiteralPath $$lnk -Force } } } catch { exit 1 }"` $0
+  ExecWait `"$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "try { $$sh=New-Object -ComObject WScript.Shell; $$lnk=Join-Path $$env:XSS_UNINSTALL_DESKTOP '${LNK_NAME}'; if (Test-Path -LiteralPath $$lnk) { if ($$sh.CreateShortcut($$lnk).TargetPath -eq (Join-Path $$env:XSS_UNINSTALL_INSTDIR '${PRODUCT_EXECUTABLE}')) { Remove-Item -LiteralPath $$lnk -Force } } } catch { exit 1 }"` $0
   ${If} $0 != 0
     DetailPrint "Warning: the Desktop shortcut could not be checked for removal."
   ${EndIf}
@@ -660,6 +730,10 @@ Section "Uninstall"
     DeleteRegKey HKCU "${REG_APP_PATH}"
   ${EndIf}
   DeleteRegKey HKLM "${UNINST_PATH}"
+  ReadRegStr $0 HKLM "${UNINST_PATH}" "DisplayName"
+  ${If} $0 != ""
+    DetailPrint "Warning: the Add/Remove Programs entry could not be deleted."
+  ${EndIf}
   ;Remove protocol entries only when they point at this install, so a
   ;portable copy that registered xss:// for itself keeps working.
   ReadRegStr $0 HKCU "Software\Classes\xss\shell\open\command" ""

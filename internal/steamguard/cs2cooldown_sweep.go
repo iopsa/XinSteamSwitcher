@@ -561,9 +561,15 @@ func (s *Service) storeRanks(steamID64 string, result gcpd.Result, primeState st
 // an account that no longer exists. A locked or unreadable vault counts
 // as absent for applying a tag (the next sweep revises it); removing a
 // tag is always allowed, since that only cleans up.
-func (s *Service) vaultStillHasAccount(steamID64 string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// vaultStillHasAccountLocked is vaultStillHasAccount with s.mu held.
+// The tag syncs hold s.mu across the check and the tag write: checked
+// and released first, a Forget landing between the two deleted the
+// record and its tag assignments, and the write then re-applied a
+// managed tag for an account that no longer exists - an orphan no
+// later sweep visits to remove. Holding s.mu makes Forget's record
+// deletion wait until the tag is written, after which its own tag
+// removal takes it back off.
+func (s *Service) vaultStillHasAccountLocked(steamID64 string) bool {
 	v, err := s.requireVaultLocked()
 	if err != nil || v.IsLocked() {
 		return false
@@ -581,7 +587,9 @@ func (s *Service) vaultStillHasAccount(steamID64 string) bool {
 }
 
 func (s *Service) syncCooldownTag(steamID64 string, result gcpd.Result) {
-	if result.HasCooldown && !s.vaultStillHasAccount(steamID64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if result.HasCooldown && !s.vaultStillHasAccountLocked(steamID64) {
 		return
 	}
 	expiry := ""
@@ -615,7 +623,9 @@ func (s *Service) syncPrimeTags(steamID64, state string, collectPrime bool) {
 	case PrimeStateNonPrime:
 		active = accounttags.ManagedTagCS2NonPrime
 	}
-	if active != "" && !s.vaultStillHasAccount(steamID64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if active != "" && !s.vaultStillHasAccountLocked(steamID64) {
 		active = ""
 	}
 	if err := accounttags.SetExclusiveManagedTags(

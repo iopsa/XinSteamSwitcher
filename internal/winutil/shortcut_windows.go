@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 
+	"XinSteamSwitcher/internal/fsutil"
+
 	"github.com/go-ole/go-ole"
 	"github.com/go-ole/go-ole/oleutil"
 )
@@ -23,6 +25,11 @@ func WriteShortcutLnk(shortcutPath, targetExe, arguments, workingDir, descriptio
 	}
 	// Never MkdirAll the parent: after OneDrive Known Folder Move %UserProfile%\Desktop is gone, and
 	// re-creating it lets the COM save succeed into a folder no shell surface ever shows.
+	if st, err := os.Lstat(shortcutPath); err == nil && !st.Mode().IsRegular() {
+		// A symlink/FIFO/device squatting the shortcut name: COM
+		// Save would write through it onto its target.
+		return fmt.Errorf("shortcut path is not a regular file: %s", shortcutPath)
+	}
 	dir := filepath.Dir(shortcutPath)
 	st, err := os.Stat(dir)
 	if err != nil {
@@ -127,7 +134,7 @@ func ReadLnkShortcut(lnkPath string) (target string, arguments string, iconLocat
 	if lnkPath == "" {
 		return "", "", "", fmt.Errorf("empty shortcut path")
 	}
-	b, err := os.ReadFile(lnkPath)
+	b, err := fsutil.ReadFileLimit(lnkPath, 1<<20)
 	if err != nil {
 		return "", "", "", err
 	}

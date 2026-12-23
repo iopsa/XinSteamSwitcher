@@ -13,10 +13,16 @@ import (
 	"sync"
 	"time"
 
+	"XinSteamSwitcher/internal/fsutil"
 	"XinSteamSwitcher/internal/settingsfile"
 )
 
 const settingsFileName = settingsfile.FileName
+
+// maxSettingsBytes bounds a settings read: the file is a few KB of
+// JSON, and an unbounded read of a planted multi-GB (or FIFO) file
+// hung/OOMed startup before parsing could reject it (audit6).
+const maxSettingsBytes = 8 << 20
 
 // AppSettings is stored as indented JSON in the user data folder (default
 // locations) or in the per-user bootstrap folder when user data is custom.
@@ -352,7 +358,7 @@ func loadSettingsFromDiskAt(exeDir string) (AppSettings, string, error) {
 		}
 		return defaultSettings(), "", nil
 	}
-	data, err := os.ReadFile(path)
+	data, err := fsutil.ReadFileLimit(path, maxSettingsBytes)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return defaultSettings(), "", nil
@@ -426,7 +432,7 @@ func loadSettingsFromDiskAt(exeDir string) (AppSettings, string, error) {
 // readSettingsFile parses one settings file without any migration or
 // recovery side effects.
 func readSettingsFile(path string) (AppSettings, error) {
-	data, err := os.ReadFile(path)
+	data, err := fsutil.ReadFileLimit(path, maxSettingsBytes)
 	if err != nil {
 		return AppSettings{}, err
 	}
@@ -457,7 +463,7 @@ func loadSettingsReadOnly(exeDir string) (AppSettings, string) {
 		return valid, validPath
 	}
 	recovered := defaultSettings()
-	if data, rErr := os.ReadFile(path); rErr == nil {
+	if data, rErr := fsutil.ReadFileLimit(path, maxSettingsBytes); rErr == nil {
 		recovered.UserDataPath = salvageUserDataPath(data)
 	}
 	return recovered, path
@@ -610,7 +616,7 @@ var removedSettingsKeys = map[string]bool{
 // a newer build, or a hand edit) through a save instead of silently
 // deleting them. Known keys always come from the struct being saved.
 func mergeUnknownSettingsKeys(path string, data []byte) []byte {
-	existing, err := os.ReadFile(path)
+	existing, err := fsutil.ReadFileLimit(path, maxSettingsBytes)
 	if err != nil || len(existing) == 0 {
 		return data
 	}

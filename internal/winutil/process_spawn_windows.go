@@ -251,7 +251,20 @@ func resolveExecutablePath(exe string) (string, error) {
 	if strings.ContainsAny(exe, `\/`) {
 		return exe, nil
 	}
-	return exec.LookPath(exe)
+	if isSystemBinaryName(exe) {
+		return systemBinaryPath(exe)
+	}
+	resolved, err := exec.LookPath(exe)
+	if err != nil {
+		return "", err
+	}
+	// A relative LookPath result means the current directory matched:
+	// never launch a same-named binary planted beside the shortcut
+	// or working folder the app was started from.
+	if !filepath.IsAbs(resolved) {
+		return "", errors.New("refusing to launch " + exe + " from the current directory")
+	}
+	return resolved, nil
 }
 
 // buildDetachedCommandLine produces a lpCommandLine whose argv[0] is the executable, matching

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"XinSteamSwitcher/internal/crashlog"
+	"XinSteamSwitcher/internal/fsutil"
 	"XinSteamSwitcher/internal/settingsfile"
 	"XinSteamSwitcher/internal/swapgate"
 	"XinSteamSwitcher/internal/winutil"
@@ -45,6 +46,12 @@ type userDataMoveManifestEntry struct {
 	Size        int64  `json:"size"`
 	SHA256      string `json:"sha256"`
 	ModUnixNano int64  `json:"modUnixNano,omitempty"`
+	// CopiedUnixNano is when the initial copy landed at the
+	// destination. Finalize compares it with the destination file's
+	// mtime to tell a corrupted copy (mtime still the copy time,
+	// hash no longer matches) from newer data the app wrote after
+	// the move (mtime later, hash legitimately different).
+	CopiedUnixNano int64 `json:"copiedUnixNano,omitempty"`
 }
 
 type userDataMovePending struct {
@@ -262,7 +269,13 @@ func FinalizeUserDataMove(exeDir, from, to string) {
 	if !validFrom || !validTo || strings.EqualFold(canonicalForCompare(from), canonicalForCompare(to)) {
 		return
 	}
-	if st, err := os.Stat(from); err != nil || !st.IsDir() {
+	if st, err := os.Lstat(from); err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+		// A symlinked old folder is never merged from or deleted:
+		// its target may be a folder the move never owned.
+		if err == nil {
+			log.Printf("userdata move finalize: %q is not a plain folder; leaving it alone", from)
+			return
+		}
 		clearUserDataMovePending(exeDir)
 		return
 	}
@@ -278,11 +291,23 @@ func FinalizeUserDataMove(exeDir, from, to string) {
 	}
 	destIsCustom := !settingsfile.IsDefaultUserDataDir(to, exeDir)
 	manifest := map[string]userDataMoveManifestEntry{}
+	pendingMatches := false
 	if pending, found := loadUserDataMovePending(exeDir); found &&
 		strings.EqualFold(pending.From, from) && strings.EqualFold(pending.To, to) {
+		pendingMatches = true
 		for _, entry := range pending.Manifest {
 			manifest[strings.ToLower(entry.Rel)] = entry
 		}
+	}
+	// The destination gets the same scrutiny as the source
+	// (audit6 Medium): CLI flags alone used to aim the merge - and
+	// then the old folder's deletion - at any absolute folder,
+	// including Documents or the install folder. A legitimate
+	// destination is the pending marker's committed folder, a
+	// default location, or a folder that already holds user data.
+	if err := validateFinalizeDestination(exeDir, to, pendingMatches); err != nil {
+		log.Printf("userdata move finalize: refusing destination %q: %v (old folder kept)", to, err)
+		return
 	}
 	recorded := make([]userDataMoveManifestEntry, 0, len(manifest))
 	for _, entry := range manifest {
@@ -337,6 +362,38 @@ func FinalizeUserDataMove(exeDir, from, to string) {
 		}
 	}
 	go removeOldUserDataDirAfterExit(exeDir, from)
+}
+
+func validateFinalizeDestination(exeDir, to string, pendingMatches bool) error {
+	if err := ValidateDeleteTargetPath(to); err != nil {
+		return err
+	}
+	st, err := os.Lstat(to)
+	if err != nil {
+		return err
+	}
+	if st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
+		return errors.New("destination is not a plain folder")
+	}
+	if home, err := os.UserHomeDir(); err == nil &&
+		strings.EqualFold(canonicalForCompare(to), canonicalForCompare(home)) {
+		return errors.New("destination is the home folder itself")
+	}
+	if exeDir != "" && canonicalPathWithin(filepath.Clean(exeDir), to) &&
+		!strings.EqualFold(to, PortableUserDataDir(exeDir)) {
+		return errors.New("destination contains the application folder")
+	}
+	if pendingMatches || settingsfile.IsDefaultUserDataDir(to, exeDir) || looksLikeUserDataDir(to) {
+		return nil
+	}
+	// A custom destination holds no settings file (it lives in the
+	// bootstrap folder), so recognise it by the data it carries.
+	for _, marker := range []string{"Authenticators", "SteamGuard", "AccountBrowser", "Backups", "Statistics.json"} {
+		if _, err := os.Stat(filepath.Join(to, marker)); err == nil {
+			return nil
+		}
+	}
+	return errors.New("destination does not look like a user data folder and no pending move names it")
 }
 
 // RunUserDataMoveCleanup resolves pending cleanup from CLI flags or the sidecar file, then finalizes.
@@ -444,11 +501,11 @@ func loadUserDataMovePending(exeDir string) (userDataMovePending, bool) {
 	var b []byte
 	var err error
 	if path, pathErr := userDataMovePendingPath(); pathErr == nil {
-		b, err = os.ReadFile(path)
+		b, err = fsutil.ReadFileLimit(path, 64<<20)
 	}
 	if len(b) == 0 {
 		// Legacy location beside the exe, written by older builds.
-		b, err = os.ReadFile(filepath.Join(filepath.Clean(exeDir), userDataMovePendingFileName))
+		b, err = fsutil.ReadFileLimit(filepath.Join(filepath.Clean(exeDir), userDataMovePendingFileName), 64<<20)
 	}
 	if err != nil {
 		return userDataMovePending{}, false
@@ -780,9 +837,47 @@ func copyUserDataTreeOpts(src, dst string, opts userDataCopyOptions) error {
 			// junction, the only pointer to its target).
 			return fmt.Errorf("user data contains a symlink that cannot be moved automatically: %s (remove it or move the data manually)", path)
 		}
+		if !de.Type().IsRegular() {
+			// FIFO/device/socket: opening can block forever, and
+			// cleanup would delete the old folder regardless.
+			return fmt.Errorf("user data contains a non-regular file that cannot be moved automatically: %s", path)
+		}
 		relKey := strings.ToLower(filepath.ToSlash(rel))
 		if !opts.overwrite {
-			if _, err := os.Lstat(target); err == nil {
+			if tst, err := os.Lstat(target); err == nil {
+				// An existing destination only counts when it is a
+				// plain readable file (audit6 High): a symlink,
+				// folder or FIFO at the target used to satisfy
+				// "already copied", after which finalize deleted
+				// the old folder - the only real copy.
+				if tst.Mode()&os.ModeSymlink != 0 || !tst.Mode().IsRegular() {
+					return fmt.Errorf("destination %s is not a plain file; old folder kept", target)
+				}
+				if opts.finalize {
+					if entry, ok := opts.manifest[relKey]; ok {
+						srcSize, srcHash, herr := hashUserDataFile(path)
+						if herr == nil && srcSize == entry.Size && srcHash == entry.SHA256 {
+							dstSize, dstHash, derr := hashUserDataFile(target)
+							if derr != nil {
+								return fmt.Errorf("verify destination %s: %w (old folder kept)", target, derr)
+							}
+							if dstSize != entry.Size || dstHash != entry.SHA256 {
+								// Hash mismatch with the copy-time
+								// mtime is a corrupted copy: fall
+								// through and re-copy from the old
+								// folder. A later mtime is newer
+								// data written after the move and
+								// must not be rolled back. Legacy
+								// manifests carry no copy time, so
+								// they keep the newer-data reading.
+								if entry.CopiedUnixNano > 0 &&
+									tst.ModTime().UnixNano() <= entry.CopiedUnixNano+int64(2*time.Second) {
+									goto copyFile
+								}
+							}
+						}
+					}
+				}
 				done++
 				if opts.onProgress != nil {
 					opts.onProgress(done)
@@ -809,21 +904,29 @@ func copyUserDataTreeOpts(src, dst string, opts userDataCopyOptions) error {
 		}
 		if opts.resume {
 			if entry, ok := opts.manifest[relKey]; ok {
-				if st, err := os.Stat(target); err == nil && st.Size() == entry.Size {
-					if size, hash, herr := hashUserDataFile(path); herr == nil &&
-						size == entry.Size && hash == entry.SHA256 {
-						if opts.record != nil {
-							opts.record(entry)
+				// Verify the destination's contents, not just its
+				// size (audit6 High): a same-size corrupted or
+				// swapped target resumed as "already copied" and
+				// the old folder was then deleted.
+				if tst, err := os.Lstat(target); err == nil && tst.Mode().IsRegular() && tst.Size() == entry.Size {
+					if dstSize, dstHash, derr := hashUserDataFile(target); derr == nil &&
+						dstSize == entry.Size && dstHash == entry.SHA256 {
+						if size, hash, herr := hashUserDataFile(path); herr == nil &&
+							size == entry.Size && hash == entry.SHA256 {
+							if opts.record != nil {
+								opts.record(entry)
+							}
+							done++
+							if opts.onProgress != nil {
+								opts.onProgress(done)
+							}
+							return nil
 						}
-						done++
-						if opts.onProgress != nil {
-							opts.onProgress(done)
-						}
-						return nil
 					}
 				}
 			}
 		}
+	copyFile:
 		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 			return err
 		}
@@ -834,6 +937,7 @@ func copyUserDataTreeOpts(src, dst string, opts userDataCopyOptions) error {
 		if opts.record != nil {
 			entry := userDataMoveManifestEntry{
 				Rel: filepath.ToSlash(rel), Size: size, SHA256: hash,
+				CopiedUnixNano: time.Now().UnixNano(),
 			}
 			if info, ierr := de.Info(); ierr == nil {
 				entry.ModUnixNano = info.ModTime().UnixNano()
@@ -849,6 +953,11 @@ func copyUserDataTreeOpts(src, dst string, opts userDataCopyOptions) error {
 }
 
 func hashUserDataFile(path string) (int64, string, error) {
+	if st, err := os.Lstat(path); err != nil {
+		return 0, "", err
+	} else if !st.Mode().IsRegular() {
+		return 0, "", fmt.Errorf("%s is not a regular file", path)
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return 0, "", err
@@ -960,6 +1069,14 @@ func copyUserDataFile(src, dst string) error {
 // copyUserDataFileHashed copies and returns the size/SHA-256 of the
 // bytes copied, for the move manifest.
 func copyUserDataFileHashed(src, dst string) (int64, string, error) {
+	if st, err := os.Lstat(src); err != nil {
+		return 0, "", err
+	} else if !st.Mode().IsRegular() {
+		return 0, "", fmt.Errorf("%s is not a regular file", src)
+	}
+	if st, err := os.Lstat(dst); err == nil && st.IsDir() {
+		return 0, "", fmt.Errorf("destination %s is a folder", dst)
+	}
 	in, err := os.Open(src)
 	if err != nil {
 		return 0, "", err
@@ -978,7 +1095,8 @@ func copyUserDataFileHashed(src, dst string) (int64, string, error) {
 	// destination folder's ACL, which on a shared folder would expose
 	// the vault copy to other local users, and the rename keeps it.
 	if err := hardenPrivatePath(tmpPath); err != nil {
-		log.Printf("userdata copy: could not restrict permissions on %q: %v", tmpPath, err)
+		cleanup()
+		return 0, "", fmt.Errorf("restrict permissions on %q: %w", tmpPath, err)
 	}
 	h := sha256.New()
 	size, err := io.Copy(io.MultiWriter(tmp, h), in)
@@ -998,5 +1116,15 @@ func copyUserDataFileHashed(src, dst string) (int64, string, error) {
 		cleanup()
 		return 0, "", err
 	}
-	return size, hex.EncodeToString(h.Sum(nil)), nil
+	// Verify what actually landed at the destination before the
+	// caller records it as copied (and eventually deletes the old
+	// folder): the stream hash only proves what was read.
+	dstSize, dstHash, err := hashUserDataFile(dst)
+	if err != nil {
+		return 0, "", fmt.Errorf("verify copied file %s: %w", dst, err)
+	}
+	if dstSize != size || dstHash != hex.EncodeToString(h.Sum(nil)) {
+		return 0, "", fmt.Errorf("copied file %s does not match the source (destination corrupted or swapped)", dst)
+	}
+	return size, dstHash, nil
 }

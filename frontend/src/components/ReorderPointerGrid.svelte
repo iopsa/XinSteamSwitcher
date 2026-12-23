@@ -117,7 +117,15 @@
     const dy = edgeScrollDelta(lastDragPointer.y, rect.top, rect.bottom);
     const dx = edgeScrollDelta(lastDragPointer.x, rect.left, rect.right);
     if (dx !== 0 || dy !== 0) {
-      listEl.scrollBy(dx, dy);
+      // jsdom (and any webview without Element.scrollBy) must not throw
+      // out of the rAF loop as an unhandled error; scroll offsets are the
+      // same movement without the convenience method.
+      if (typeof listEl.scrollBy === "function") {
+        listEl.scrollBy(dx, dy);
+      } else {
+        listEl.scrollLeft += dx;
+        listEl.scrollTop += dy;
+      }
       // The tiles moved under a stationary pointer: re-hit-test so the gap
       // follows the scroll instead of waiting for the next pointermove.
       hitTestDragOver(lastDragPointer.x, lastDragPointer.y);
@@ -199,6 +207,7 @@
 
   function hitTestDragOver(clientX: number, clientY: number): void {
     if (draggingId === null || !listEl) return;
+    if (typeof document.elementFromPoint !== "function") return;
     const el = document.elementFromPoint(clientX, clientY);
     const cell = el?.closest("[data-dnd-cell]");
     if (!cell || !listEl.contains(cell)) return;
@@ -262,6 +271,15 @@
     document.body.style.userSelect = "none";
     document.body.dataset.dragging = "true";
     lastDragPointer = { x: e.clientX, y: e.clientY };
+    // Capture on the list (the dragged cell is swapped for a gap): the
+    // pointerup then still arrives after a release outside the window,
+    // instead of the drag being cancelled by mouseleave the moment the
+    // pointer crosses the window edge during edge autoscroll.
+    try {
+      listEl?.setPointerCapture?.(pd.pointerId);
+    } catch {
+      // Pointer already gone; the buttons=0 move guard still ends it.
+    }
     startAutoScroll();
   }
 
@@ -481,7 +499,7 @@
     const cell = Array.from(listEl.querySelectorAll<HTMLElement>("[data-dnd-cell][data-dnd-name]"))
       .find((candidate) => candidate.dataset.dndName === id);
     cell?.focus({ preventScroll: true });
-    cell?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    cell?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }
 
   function moveCellFocus(e: KeyboardEvent, id: string): boolean {
@@ -538,19 +556,16 @@
     window.addEventListener("pointercancel", cancel);
     window.addEventListener("keydown", key, true);
     const blur = () => cancelDrag();
-    // Pointer left the document entirely (released over another window/app):
-    // same wedge as blur, without the blur.
-    const docLeave = (e: MouseEvent) => {
-      if (!e.relatedTarget) cancelDrag();
-    };
-    document.addEventListener("mouseleave", docLeave);
+    // No mouseleave cancel: leaving the window mid-drag (edge autoscroll,
+    // overshoot) is not a release. Pointer capture delivers the real
+    // pointerup, and a buttons=0 move on re-entry cancels a drag whose
+    // release happened outside.
     const visibility = () => {
       if (document.hidden) cancelDrag();
     };
     window.addEventListener("blur", blur);
     document.addEventListener("visibilitychange", visibility);
     teardown = () => {
-      document.removeEventListener("mouseleave", docLeave);
       window.removeEventListener("blur", blur);
       document.removeEventListener("visibilitychange", visibility);
       window.removeEventListener("touchmove", touchMove);

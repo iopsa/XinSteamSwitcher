@@ -67,8 +67,7 @@ func commandOwnedByExeNames(cmd string, names ...string) bool {
 			return true
 		}
 	}
-	if _, err := os.Stat(target); err != nil && os.IsNotExist(err) {
-		return true
-	}
+	// A missing target with some other program's name is that
+	// program's stale registration, not ours to clean up.
 	return false
 }

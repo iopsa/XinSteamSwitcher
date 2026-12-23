@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -203,6 +204,13 @@ func backupArchiveTime(name string, mod time.Time) time.Time {
 	if len(parts) >= 4 {
 		if t, err := time.ParseInLocation("2006-01-02_15-04-05",
 			parts[len(parts)-3]+"_"+parts[len(parts)-2], time.Local); err == nil {
+			// Same-second archives order by the UnixNano suffix:
+			// second precision alone made "latest" (and pruning)
+			// pick whichever same-second file the directory
+			// listing happened to return first (audit6 Medium).
+			if nano, nerr := strconv.ParseInt(parts[len(parts)-1], 10, 64); nerr == nil && nano > 0 {
+				t = t.Add(time.Duration(nano % int64(time.Second)))
+			}
 			return t
 		}
 	}
@@ -329,6 +337,13 @@ func (p *PlatformService) RestoreLatestPlatformBackup(platformKey string) (Backu
 			time.Now().Format("2006-01-02_15-04-05"), time.Now().UnixNano()),
 	)
 	_, _, safetySkipped, err := writeSafetyBackupArchiveReport(safetyArchive, mappings)
+	if err == nil && len(safetySkipped) > 0 {
+		// A partial safety snapshot cannot roll back what it missed:
+		// restoring over (or pruning) an unsnapshotted file would lose
+		// it for good if the restore then failed. Abort before
+		// anything is overwritten (audit6 High).
+		err = fmt.Errorf("safety backup is partial (%d path(s) skipped, first: %s)", len(safetySkipped), safetySkipped[0])
+	}
 	if err != nil {
 		// Repeated failed restores each left a full safety snapshot;
 		// retention applies on failure paths too, not only success.
@@ -349,7 +364,7 @@ func (p *PlatformService) RestoreLatestPlatformBackup(platformKey string) (Backu
 	if err != nil {
 		// A half-applied restore is worse than none: put the pre-restore
 		// state back from the safety archive before reporting failure.
-		if rbErr := rollbackRestore(safetyArchive, backupDir, mappings); rbErr != nil {
+		if rbErr := rollbackRestorePreserving(safetyArchive, backupDir, mappings, safetySkipped); rbErr != nil {
 			// Keep this safety archive for manual recovery; prune only
 			// older ones beyond retention.
 			pruneSafetyBackupsKeeping(backupDir, safeBackupPlatformName(platformKey), safetyBackupRetention, safetyArchive)
@@ -359,7 +374,7 @@ func (p *PlatformService) RestoreLatestPlatformBackup(platformKey string) (Backu
 		return BackupResult{}, fmt.Errorf("restore failed and was rolled back from %s: %w", safetyArchive, err)
 	}
 
-	skipped := append(append([]string{}, safetySkipped...), restoreSkipped...)
+	skipped := restoreSkipped
 	result := BackupResult{
 		ArchivePath:      archive,
 		Files:            files,
@@ -603,8 +618,12 @@ func writeBackupArchiveMode(archivePath string, mappings []backupMapping, includ
 			}
 			n, err := addFileToZip(zw, m.sourcePath, m.archiveRel)
 			if err != nil {
-				skipped = append(skipped, m.sourcePath)
-				continue
+				if errors.Is(err, errBackupEntrySkipped) {
+					skipped = append(skipped, m.sourcePath)
+					continue
+				}
+				_ = zw.Close()
+				return 0, 0, nil, err
 			}
 			files++
 			bytesWritten += n
@@ -637,8 +656,11 @@ func writeBackupArchiveMode(archivePath string, mappings []backupMapping, includ
 			zipPath := filepath.Join(m.archiveRel, rel)
 			n, err := addFileToZip(zw, path, zipPath)
 			if err != nil {
-				skipped = append(skipped, path)
-				return nil
+				if errors.Is(err, errBackupEntrySkipped) {
+					skipped = append(skipped, path)
+					return nil
+				}
+				return err
 			}
 			files++
 			bytesWritten += n
@@ -714,6 +736,14 @@ func countMappedRestoreFiles(restoreRoot string, mappings []backupMapping) int {
 // come back. A mapping absent from the safety archive did not exist before
 // the restore, so its target is removed.
 func rollbackRestore(safetyArchive, backupDir string, mappings []backupMapping) error {
+	return rollbackRestorePreserving(safetyArchive, backupDir, mappings, nil)
+}
+
+// rollbackRestorePreserving is rollbackRestore that never prunes or
+// removes a path the safety snapshot did not capture (preserve holds
+// absolute target paths): mirroring an incomplete snapshot used to
+// delete exactly the files it had failed to snapshot (audit6 High).
+func rollbackRestorePreserving(safetyArchive, backupDir string, mappings []backupMapping, preserve []string) error {
 	root, err := os.MkdirTemp(backupDir, "rollback-*")
 	if err != nil {
 		return err
@@ -723,9 +753,16 @@ func rollbackRestore(safetyArchive, backupDir string, mappings []backupMapping) 
 	if _, _, err := extractZipSafely(safetyArchive, root); err != nil {
 		return err
 	}
+	preserveSet := make(map[string]struct{}, len(preserve))
+	for _, path := range preserve {
+		preserveSet[strings.ToLower(filepath.Clean(path))] = struct{}{}
+	}
 	for _, m := range mappings {
 		from := filepath.Join(root, filepath.FromSlash(m.archiveRel))
 		if _, err := os.Stat(from); os.IsNotExist(err) {
+			if _, keep := preserveSet[strings.ToLower(filepath.Clean(m.sourcePath))]; keep {
+				continue
+			}
 			if err := ValidateDeleteTargetPath(m.sourcePath); err != nil {
 				return err
 			}
@@ -737,7 +774,7 @@ func rollbackRestore(safetyArchive, backupDir string, mappings []backupMapping) 
 	// An empty safety archive is a successful rollback to "nothing was
 	// there": the removals above already did the work, and the mirror
 	// pass reporting ErrBackupEmpty must not turn that into a failure.
-	if err := restoreExtractedBackup(root, mappings, nil, nil, true, nil); err != nil &&
+	if _, err := restoreExtractedBackupPreserving(root, mappings, nil, nil, true, nil, preserveSet); err != nil &&
 		!errors.Is(err, ErrBackupEmpty) {
 		return err
 	}
@@ -748,6 +785,11 @@ func newDeflateBestWriter(w io.Writer) (io.WriteCloser, error) {
 	return flate.NewWriter(w, flate.BestCompression)
 }
 
+// errBackupEntrySkipped marks a source that could not be read: the
+// entry is left out of the archive entirely and reported partial,
+// never written as a truncated entry under a valid-looking header.
+var errBackupEntrySkipped = errors.New("backup entry skipped")
+
 func addFileToZip(zw *zip.Writer, srcPath, archivePath string) (int64, error) {
 	archivePath = filepath.ToSlash(filepath.Clean(archivePath))
 	if strings.HasPrefix(archivePath, "/") || strings.HasPrefix(archivePath, "../") || archivePath == "." {
@@ -756,27 +798,65 @@ func addFileToZip(zw *zip.Writer, srcPath, archivePath string) (int64, error) {
 	if err := validateArchiveComponents(archivePath); err != nil {
 		return 0, err
 	}
-	info, err := os.Stat(srcPath)
+	// Open and spool the source BEFORE any zip header exists
+	// (audit6 High): CreateHeader used to run first, so an open/copy
+	// failure left a partial entry in the archive while the caller
+	// counted the file as merely "skipped" - a restore then applied
+	// the truncated file as if it were the backup. The spool is a
+	// temp file, not memory: config/userdata files can be large.
+	in, err := os.Open(srcPath)
 	if err != nil {
+		return 0, fmt.Errorf("%w: %v", errBackupEntrySkipped, err)
+	}
+	defer in.Close()
+	info, err := in.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return 0, fmt.Errorf("%w: %s is not a regular file", errBackupEntrySkipped, srcPath)
+	}
+	spool, err := os.CreateTemp("", "xss-backup-entry-*")
+	if err != nil {
+		return 0, err
+	}
+	spoolPath := spool.Name()
+	defer os.Remove(spoolPath)
+	if err := hardenPrivatePath(spoolPath); err != nil {
+		_ = spool.Close()
+		return 0, err
+	}
+	n, err := io.Copy(spool, in)
+	if err != nil {
+		_ = spool.Close()
+		return 0, fmt.Errorf("%w: %v", errBackupEntrySkipped, err)
+	}
+	if _, err := spool.Seek(0, io.SeekStart); err != nil {
+		_ = spool.Close()
 		return 0, err
 	}
 	hdr, err := zip.FileInfoHeader(info)
 	if err != nil {
+		_ = spool.Close()
 		return 0, err
 	}
 	hdr.Name = archivePath
 	hdr.Method = zip.Deflate
+	hdr.UncompressedSize64 = uint64(n)
 	w, err := zw.CreateHeader(hdr)
 	if err != nil {
+		_ = spool.Close()
 		return 0, err
 	}
-	in, err := os.Open(srcPath)
-	if err != nil {
+	written, err := io.Copy(w, spool)
+	_ = spool.Close()
+	if err != nil || written != n {
+		// The header is already in the archive; a failure here can
+		// only be answered by discarding the whole archive, which
+		// the caller does for any non-skip error.
+		if err == nil {
+			err = io.ErrShortWrite
+		}
 		return 0, err
 	}
-	defer in.Close()
-	n, err := io.Copy(w, in)
-	return n, err
+	return n, nil
 }
 
 func latestBackupZip(backupDir, safePlatform string) (string, error) {
@@ -785,52 +865,139 @@ func latestBackupZip(backupDir, safePlatform string) (string, error) {
 		return "", err
 	}
 	prefix := "Backup_" + safePlatform + "_"
-	var newest string
-	var newestTime time.Time
+	type candidate struct {
+		path string
+		when time.Time
+		name string
+	}
+	var candidates []candidate
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
 		}
 		name := entry.Name()
-		if !strings.HasSuffix(strings.ToLower(name), ".zip") {
-			continue
-		}
-		if !strings.HasPrefix(name, prefix) {
+		if !strings.HasSuffix(strings.ToLower(name), ".zip") || !strings.HasPrefix(name, prefix) {
 			continue
 		}
 		fi, err := entry.Info()
 		if err != nil {
 			continue
 		}
-		// An empty or unreadable archive is not a restore candidate: it
-		// would shadow the last good backup and restore nothing.
-		if !zipHasFiles(filepath.Join(backupDir, name)) {
-			continue
+		candidates = append(candidates, candidate{
+			filepath.Join(backupDir, name), backupArchiveTime(name, fi.ModTime()), name,
+		})
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		if !candidates[i].when.Equal(candidates[j].when) {
+			return candidates[i].when.After(candidates[j].when)
 		}
-		when := backupArchiveTime(name, fi.ModTime())
-		if newest == "" || when.After(newestTime) {
-			newestTime = when
-			newest = filepath.Join(backupDir, name)
+		return candidates[i].name > candidates[j].name
+	})
+	// Newest first, but a corrupt archive is not a restore candidate:
+	// it used to shadow the last good backup, and the restore then
+	// failed (or worse, half-applied) instead of using the older
+	// intact archive (audit6 Medium). Verification reads each entry
+	// so a bad CRC is caught here, not mid-restore.
+	for _, c := range candidates {
+		if zipArchiveUsable(c.path) {
+			return c.path, nil
 		}
 	}
-	if newest == "" {
-		return "", errors.New("no backup archive found")
-	}
-	return newest, nil
+	return "", errors.New("no backup archive found")
 }
 
-func zipHasFiles(zipPath string) bool {
+// zipArchiveUsable reports whether the archive holds at least one
+// regular file entry and every entry passes the same shape checks
+// extraction applies (safe names, no duplicates, size limits) with a
+// readable, CRC-valid body.
+func zipArchiveUsable(zipPath string) bool {
 	zr, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return false
 	}
 	defer zr.Close()
-	for _, f := range zr.File {
-		if !f.FileInfo().IsDir() {
-			return true
-		}
+	if len(zr.File) > maxZipEntries {
+		return false
 	}
-	return false
+	seen := make(map[string]struct{}, len(zr.File))
+	files := 0
+	var total uint64
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		if !f.FileInfo().Mode().IsRegular() || f.UncompressedSize64 > maxZipFileBytes {
+			return false
+		}
+		total += f.UncompressedSize64
+		if total > maxZipTotalBytes {
+			return false
+		}
+		if err := validateArchiveComponents(f.Name); err != nil {
+			return false
+		}
+		key := strings.ToLower(filepath.Clean(filepath.FromSlash(f.Name)))
+		if _, dup := seen[key]; dup {
+			return false
+		}
+		seen[key] = struct{}{}
+		rc, err := f.Open()
+		if err != nil {
+			return false
+		}
+		_, copyErr := io.Copy(io.Discard, io.LimitReader(rc, maxZipFileBytes+1))
+		_ = rc.Close()
+		if copyErr != nil {
+			return false
+		}
+		files++
+	}
+	return files > 0
+}
+
+func zipHasFiles(zipPath string) bool { return zipArchiveUsable(zipPath) }
+
+// copyRestoreFileAtomic streams one extracted file onto its target
+// via a temp file in the target folder (the extracted file can be
+// far too large to ReadFile whole).
+func copyRestoreFileAtomic(from, target string) error {
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	if st, err := in.Stat(); err != nil {
+		return err
+	} else if !st.Mode().IsRegular() {
+		return fmt.Errorf("restore source is not a regular file: %s", from)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(target), "restore-")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := func() { _ = tmp.Close(); _ = os.Remove(tmpPath) }
+	if err := hardenPrivatePath(tmpPath); err != nil {
+		cleanup()
+		return err
+	}
+	if _, err := io.Copy(tmp, in); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Rename(tmpPath, target); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
 }
 
 // Extraction limits: a backup archive is config/userdata, so anything
@@ -987,6 +1154,13 @@ func restoreExtractedBackup(restoreRoot string, mappings []backupMapping, includ
 // because they are symlinks/junctions or could not be removed: those
 // are left untouched and the restore is partial, not failed outright.
 func restoreExtractedBackupReport(restoreRoot string, mappings []backupMapping, include, ignore []string, everything bool, guard func() error) ([]string, error) {
+	return restoreExtractedBackupPreserving(restoreRoot, mappings, include, ignore, everything, guard, nil)
+}
+
+// restoreExtractedBackupPreserving additionally never prunes a target
+// path in preserve (lower-cased absolute paths the safety snapshot
+// missed, so rollback must leave them exactly as they are).
+func restoreExtractedBackupPreserving(restoreRoot string, mappings []backupMapping, include, ignore []string, everything bool, guard func() error, preserve map[string]struct{}) ([]string, error) {
 	includeSet := normalizeExtensionSet(include)
 	ignoreSet := normalizeExtensionSet(ignore)
 	applied := 0
@@ -1016,14 +1190,10 @@ func restoreExtractedBackupReport(restoreRoot string, mappings []backupMapping, 
 				skipped = append(skipped, m.sourcePath)
 				continue
 			}
-			data, err := os.ReadFile(from)
-			if err != nil {
+			if err := os.MkdirAll(filepath.Dir(m.sourcePath), 0o700); err != nil {
 				return skipped, err
 			}
-			if err := os.MkdirAll(filepath.Dir(m.sourcePath), 0o755); err != nil {
-				return skipped, err
-			}
-			if err := fsutil.WriteFileAtomic(m.sourcePath, data, 0o600); err != nil {
+			if err := copyRestoreFileAtomic(from, m.sourcePath); err != nil {
 				return skipped, err
 			}
 			applied++
@@ -1095,6 +1265,9 @@ func restoreExtractedBackupReport(restoreRoot string, mappings []backupMapping, 
 				return err
 			}
 			if _, ok := extracted[strings.ToLower(filepath.Clean(rel))]; ok {
+				return nil
+			}
+			if _, keep := preserve[strings.ToLower(filepath.Clean(path))]; keep {
 				return nil
 			}
 			if shouldIncludeBackupFile(path, includeSet, ignoreSet, everything) {

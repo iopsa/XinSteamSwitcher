@@ -97,6 +97,23 @@ func (s *Service) lockGenerationCurrent(gen uint64) bool {
 	return s.lockGeneration == gen
 }
 
+// registerIfCurrent adds sess only if gen is still the live generation,
+// atomically against CloseAll's bump: checking first and adding after
+// left a gap in which CloseAll bumped the generation, swept a registry
+// this session was not in yet, and the add then landed a signed-in
+// window behind the lock. Holding s.mu across check-and-add means
+// CloseAll either ran first (generation mismatch, refused) or runs
+// after (its sweep sees the registered session and closes it).
+func (s *Service) registerIfCurrent(gen uint64, sess *session) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lockGeneration != gen {
+		return false
+	}
+	s.sessions.add(sess)
+	return true
+}
+
 // NewService builds the service. dataPath is the user data folder every
 // account's profile lives under.
 func NewService(source SessionSource, dataPath string, devTools bool) *Service {
@@ -255,7 +272,14 @@ func (s *Service) openOnMainThread(id string, gen uint64, credentials WebSession
 		return errClosedWhileOpening
 	}
 
-	if !s.lockGenerationCurrent(gen) {
+	if !s.registerIfCurrent(gen, &session{
+		id:        id,
+		steamID64: credentials.SteamID64,
+		account:   credentials.AccountName,
+		site:      site,
+		profile:   profile,
+		view:      view,
+	}) {
 		// CloseAll ran while the view was being built (it cannot see a
 		// session that is not registered yet). Tear down instead of
 		// registering a signed-in window behind the lock.
@@ -264,14 +288,6 @@ func (s *Service) openOnMainThread(id string, gen uint64, credentials WebSession
 		window.Close()
 		return errClosedWhileOpening
 	}
-	s.sessions.add(&session{
-		id:        id,
-		steamID64: credentials.SteamID64,
-		account:   credentials.AccountName,
-		site:      site,
-		profile:   profile,
-		view:      view,
-	})
 
 	window.OnWindowEvent(events.Common.WindowDidResize, func(*application.WindowEvent) {
 		s.layout(id)
@@ -385,12 +401,17 @@ func (s *Service) publish(sessionID string, state ViewState) {
 // which would need a modal token the page cannot have. The system browser stays
 // as the fallback for a window that could not be opened at all.
 func (s *Service) handleNewWindow(sessionID, url string) {
+	// Generation first, parent lookup second: capturing it after the
+	// lookup let a CloseAll landing between the two hand the linked
+	// window the post-lock generation, so it opened behind the lock
+	// off a parent the lock had already closed.
+	gen := s.currentLockGeneration()
 	current, err := s.sessions.get(sessionID)
 	if err != nil {
 		return
 	}
 	go func() {
-		if _, err := s.openLinked(current, url); err != nil {
+		if _, err := s.openLinked(current, url, gen); err != nil {
 			logger().Warn("a linked window could not be opened; handing it to the system browser",
 				"window", sessionID, "host", Classify(url).Host, "error", err)
 			if app := application.Get(); app != nil && app.Browser != nil {
@@ -500,6 +521,15 @@ func (s *Service) CloseAll() {
 		}
 		view := closing.view
 		name := windowName(id)
+		if application.Get() == nil {
+			// No app (shutdown already past it, or a test): the
+			// registry removal above is the lock-relevant part, and
+			// InvokeAsync on a nil app panics.
+			if view != nil {
+				view.Close()
+			}
+			continue
+		}
 		application.InvokeAsync(func() {
 			if view != nil {
 				view.Close()
@@ -535,7 +565,7 @@ func (s *Service) command(sessionID string, run func(View) error) error {
 // the session by naming the same profile. That keeps the modal token as the only
 // way to start a session: a page can cause another window onto an account the
 // user already opened, never onto one they did not.
-func (s *Service) openLinked(from *session, url string) (string, error) {
+func (s *Service) openLinked(from *session, url string, gen uint64) (string, error) {
 	if appclient.IsOfflineMode() {
 		return "", appclient.ErrOfflineMode
 	}
@@ -544,7 +574,6 @@ func (s *Service) openLinked(from *session, url string) (string, error) {
 		return "", err
 	}
 	credentials := WebSession{SteamID64: from.steamID64, AccountName: from.account}
-	gen := s.currentLockGeneration()
 	var openErr error
 	application.InvokeSync(func() {
 		openErr = s.openOnMainThread(id, gen, credentials, from.site, url, from.profile, nil)

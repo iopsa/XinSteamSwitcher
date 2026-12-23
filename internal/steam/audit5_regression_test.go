@@ -27,7 +27,7 @@ func TestLaunchWatchStablePollsAreContinuous(t *testing.T) {
 		state := states[i]
 		i++
 		return state
-	}, func() error { calls++; return nil }, func(time.Duration) {}, 30*time.Second, time.Second)
+	}, func() bool { return true }, func() error { calls++; return nil }, func(time.Duration) {}, 30*time.Second, time.Second)
 	if err != nil || !relaunched || calls != 1 {
 		t.Fatalf("relaunched=%t calls=%d err=%v, want one relaunch", relaunched, calls, err)
 	}
@@ -40,14 +40,14 @@ func TestShortcutMemoRecordsDirection(t *testing.T) {
 	forgetSyncedSelfShortcuts()
 	t.Cleanup(forgetSyncedSelfShortcuts)
 	path := "userdata/1/config/shortcuts.vdf"
-	selfShortcutSynced.Store(path, true)
+	selfShortcutSynced.Store(path, shortcutMemoFor(path, true))
 	if !skipSyncedFor(true)(path) {
 		t.Fatal("file synced enabled should be skipped by an enabling pass")
 	}
 	if skipSyncedFor(false)(path) {
 		t.Fatal("file synced enabled must not be skipped by a disabling pass")
 	}
-	selfShortcutSynced.Store(path, false)
+	selfShortcutSynced.Store(path, shortcutMemoFor(path, false))
 	if skipSyncedFor(true)(path) {
 		t.Fatal("file synced disabled must not be skipped by an enabling pass")
 	}

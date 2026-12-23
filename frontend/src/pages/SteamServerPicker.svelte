@@ -7,6 +7,7 @@
   import { t } from "../stores/i18n";
   import { offlineMode } from "../stores/offlineMode";
   import { activeModal, openAlert, openConfirm } from "../stores/modal";
+  import { securityGateClosed } from "../stores/security";
   import { pushToast } from "../stores/toast";
   import { formatToastWithError } from "../lib/formatWailsError";
   import { collapse, DUR } from "../lib/animation";
@@ -225,7 +226,7 @@
   }
 
   function onWindowKeyDown(e: KeyboardEvent): void {
-    if (get(activeModal)) return;
+    if (get(activeModal) || get(securityGateClosed)) return;
 
     if (e.key === "Escape") {
       if (query) {

@@ -70,11 +70,13 @@ type blockingDecisionClient struct {
 	mu        sync.Mutex
 	cancelled []bool
 	calls     int
+	tokens    []string
 }
 
-func (c *blockingDecisionClient) Decide(ctx context.Context, _ confirmationapi.Credentials, _ confirmationapi.Confirmation, _ confirmationapi.Decision) error {
+func (c *blockingDecisionClient) Decide(ctx context.Context, creds confirmationapi.Credentials, _ confirmationapi.Confirmation, _ confirmationapi.Decision) error {
 	c.mu.Lock()
 	c.calls++
+	c.tokens = append(c.tokens, creds.AccessToken)
 	first := c.calls == 1
 	c.mu.Unlock()
 	if first {

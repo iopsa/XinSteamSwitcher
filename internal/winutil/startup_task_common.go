@@ -1,6 +1,7 @@
 package winutil
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 )
@@ -52,3 +53,8 @@ func sanitizeTaskNameComponent(s string) string {
 	}
 	return strings.TrimSpace(b.String())
 }
+
+// ErrAutostartCleanupIncomplete marks a registration that succeeded
+// while an alias task could not be cleaned up. Callers must not
+// treat it as "no task" and add a Run entry beside the task.
+var ErrAutostartCleanupIncomplete = errors.New("autostart alias cleanup incomplete")

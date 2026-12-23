@@ -9,6 +9,7 @@
   import { sanitizeHtml } from "../lib/sanitizeHtml";
   import { pushToast } from "../stores/toast";
   import { activeModal } from "../stores/modal";
+  import { securityGateClosed } from "../stores/security";
   import { RunAdvancedClearingAction } from "../../bindings/XinSteamSwitcher/internal/steam/steamservice.js";
   import "../styles/Settings.scss";
 
@@ -131,7 +132,7 @@
 
   function onWindowKeyDown(e: KeyboardEvent): void {
     if (e.key !== "Escape") return;
-    if (get(activeModal)) return;
+    if (get(activeModal) || get(securityGateClosed)) return;
     onClose();
   }
 </script>

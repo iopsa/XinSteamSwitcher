@@ -6,6 +6,7 @@
     import { activeModal } from '../stores/modal'
     import { contextMenu } from '../stores/contextMenu'
     import { searchOverlayCtrl } from '../stores/searchOverlay'
+    import { securityGateClosed } from '../stores/security'
     import { Window } from "@wailsio/runtime";
     import { gameMode } from '../stores/osCapabilities'
 
@@ -35,7 +36,10 @@
     const possibleAnimations = ['X', 'Y', 'Z']
     let backSpin = ''
     let backTransition = ''
-    $: backDisabled = !!$activeModal
+    // The lock overlay covers the page, not this title bar: without this
+    // the back button stayed clickable/keyboard-reachable over the lock
+    // and navigated the page underneath it.
+    $: backDisabled = !!$activeModal || $securityGateClosed
     $: backPromptHidden = backDisabled || !!$contextMenu || $searchOverlayCtrl.open || escapeOwnedPopupOpen
     $: titleLabel = (() => {
         if ($route.page === "settings") {

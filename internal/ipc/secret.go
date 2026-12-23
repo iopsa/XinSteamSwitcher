@@ -41,7 +41,7 @@ func readSecret(path string) ([]byte, error) {
 	} else if !st.Mode().IsRegular() {
 		return nil, errors.New("ipc: stored secret is not a regular file")
 	}
-	b, err := os.ReadFile(path)
+	b, err := fsutil.ReadFileLimit(path, 1024)
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +89,9 @@ func loadOrCreateSecret() ([]byte, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	_ = fsutil.HardenPrivatePath(dir)
+	if err := fsutil.HardenPrivatePath(dir); err != nil {
+		return nil, fmt.Errorf("ipc: restrict secret folder: %w", err)
+	}
 	secret := make([]byte, 32)
 	if _, err := rand.Read(secret); err != nil {
 		return nil, err
@@ -116,6 +118,9 @@ func loadOrCreateSecret() ([]byte, error) {
 		_ = os.Remove(path)
 		return nil, err
 	}
-	_ = fsutil.HardenPrivatePath(path)
+	if err := fsutil.HardenPrivatePath(path); err != nil {
+		_ = os.Remove(path)
+		return nil, fmt.Errorf("ipc: restrict secret file: %w", err)
+	}
 	return secret, nil
 }

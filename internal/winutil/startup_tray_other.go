@@ -16,3 +16,6 @@ func RunEntryOwnedByOther(exePath string) bool { return false }
 
 // ClearLegacyRunEntries is a no-op outside Windows.
 func ClearLegacyRunEntries() {}
+
+// StartupTrayTaskOwnedByOther is always false outside Windows.
+func StartupTrayTaskOwnedByOther(exePath string) (bool, error) { return false, nil }

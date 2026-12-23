@@ -1143,6 +1143,26 @@ func (s *Service) CopyCode(steamID64, token string) error {
 		view.Code = ""
 		return err
 	}
+	// The app gate alone does not cover a vault Lock Now landing in
+	// the gap: it revokes capabilities and clears the clipboard under
+	// clipboardMu, the app stays unlocked, and this write then put a
+	// live code back behind the vault lock. Re-authorize against the
+	// vault as it is now - locked vault, rotated generation, or a
+	// revoked lease all refuse. Lock order clipboardMu -> s.mu is
+	// safe: revokeLeases releases s.mu before taking clipboardMu.
+	s.mu.Lock()
+	v, err = s.requireVaultLocked()
+	if err == nil {
+		err = s.authorizeModalLocked(v, steamID64, token)
+	}
+	if err == nil && v.IsLocked() {
+		err = vault.ErrLocked
+	}
+	s.mu.Unlock()
+	if err != nil {
+		view.Code = ""
+		return err
+	}
 	err = clipboard.Copy(view.Code, lifetime)
 	view.Code = ""
 	return err

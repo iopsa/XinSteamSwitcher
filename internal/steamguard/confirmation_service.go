@@ -205,9 +205,20 @@ func (s *Service) DecideConfirmation(handle, decision, token string) (Confirmati
 	// close and queued behind another submission used to be sent to
 	// Steam anyway once its turn came. The row must also still be the
 	// open window's row - teardown clears the map.
-	if _, _, err := s.confirmationAccount(token); err != nil {
+	_, freshAccount, err := s.confirmationAccount(token)
+	if err != nil {
 		log.Warn("confirmation decision refused after queueing", "steamId64", binding.AccountID, "decision", decision, "error", err)
 		return ConfirmationDecisionResult{}, err
+	}
+	// Credentials rebuilt from the fresh account, not the pre-queue
+	// snapshot: a session refreshed (or lapsed) while this decision
+	// queued behind another left the captured access token stale, and
+	// Steam answered reauth for a decision the stored session could
+	// have made - or, worse, the snapshot outlived a re-login.
+	credentials, err = confirmationCredentials(freshAccount, binding.AccountID)
+	if err != nil {
+		log.Warn("confirmation credentials unusable after queueing", "operation", "decide", "steamId64", binding.AccountID, "error", err)
+		return ConfirmationDecisionResult{State: "reauth"}, nil
 	}
 	s.confirmationWindowMu.Lock()
 	current, stillOpen := s.confirmationRows[handle]
@@ -284,9 +295,17 @@ func (s *Service) DecideConfirmations(handles []string, decision, token string) 
 	defer s.confirmationDecisionMu.Unlock()
 	// Same post-queue revalidation as the single decision: app lock,
 	// capability, generation, and every row still open.
-	if _, _, err := s.confirmationAccount(token); err != nil {
+	_, freshAccount, err := s.confirmationAccount(token)
+	if err != nil {
 		log.Warn("confirmation batch refused after queueing", "steamId64", binding.AccountID, "decision", decision, "error", err)
 		return ConfirmationDecisionResult{}, err
+	}
+	// Fresh credentials for the same reason as the single decision:
+	// the pre-queue snapshot's token may have rotated while queued.
+	credentials, err = confirmationCredentials(freshAccount, binding.AccountID)
+	if err != nil {
+		log.Warn("confirmation credentials unusable after queueing", "operation", "decide-batch", "steamId64", binding.AccountID, "error", err)
+		return ConfirmationDecisionResult{State: "reauth"}, nil
 	}
 	s.confirmationWindowMu.Lock()
 	for i, handle := range trimmed {

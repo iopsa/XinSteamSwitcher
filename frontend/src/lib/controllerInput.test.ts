@@ -86,6 +86,12 @@ vi.mock("../stores/security", () => ({
       return () => {};
     },
   },
+  securityGateClosed: {
+    subscribe: (run: (value: boolean) => void) => {
+      run(securityMock.status.appLocked);
+      return () => {};
+    },
+  },
 }));
 import {
   CONTROLLER_ACTION_EVENT,

@@ -316,12 +316,41 @@ func (s *SteamService) migrateExePathFromAppSettings(exeDir string, st *Settings
 	})
 }
 
-func (s *SteamService) GetSteamAccounts() ([]AccountDTO, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+// gateThenLock / gateThenRLock run the app-lock gate before queueing on
+// s.mu, then again once it is held. Mutex-first meant a locked call
+// queued behind a whole swap (s.mu is held for its duration) before
+// being refused; gate-only-before meant a call that passed, queued,
+// and ran after the lock landed. The pair refuses fast and stays
+// refused. On error no lock is held.
+func (s *SteamService) gateThenLock() error {
 	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if err := security.RequireUnlocked(); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	return nil
+}
+
+func (s *SteamService) gateThenRLock() error {
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
+	s.mu.RLock()
+	if err := security.RequireUnlocked(); err != nil {
+		s.mu.RUnlock()
+		return err
+	}
+	return nil
+}
+
+func (s *SteamService) GetSteamAccounts() ([]AccountDTO, error) {
+	if err := s.gateThenRLock(); err != nil {
 		return nil, err
 	}
+	defer s.mu.RUnlock()
 	list, err := s.GetSteamAccountsList()
 	if err != nil {
 		return nil, err
@@ -342,11 +371,10 @@ func (s *SteamService) GetSteamAccounts() ([]AccountDTO, error) {
 }
 
 func (s *SteamService) SaveSteamAccountOrder(ids []string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := security.RequireUnlocked(); err != nil {
+	if err := s.gateThenLock(); err != nil {
 		return err
 	}
+	defer s.mu.Unlock()
 	exeDir, err := platform.ResolveExeDir()
 	if err != nil {
 		return err
@@ -394,19 +422,17 @@ func (s *SteamService) SaveSteamAccountOrder(ids []string) error {
 }
 
 func (s *SteamService) GetSteamSettings() (Settings, error) {
-	if err := security.RequireUnlocked(); err != nil {
+	if err := s.gateThenRLock(); err != nil {
 		return Settings{}, err
 	}
-	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return LoadSettings()
 }
 
 func (s *SteamService) SaveSteamSettings(st Settings) error {
-	if err := security.RequireUnlocked(); err != nil {
+	if err := s.gateThenLock(); err != nil {
 		return err
 	}
-	s.mu.Lock()
 	defer s.mu.Unlock()
 	// Merge onto the current file under the settings lock instead of writing
 	// the UI's whole snapshot: fields the settings page does not edit -
@@ -464,11 +490,10 @@ func collectInfoEnabled() error {
 }
 
 func (s *SteamService) RefreshVACStatus() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := security.RequireUnlocked(); err != nil {
+	if err := s.gateThenLock(); err != nil {
 		return err
 	}
+	defer s.mu.Unlock()
 	if err := collectInfoEnabled(); err != nil {
 		return err
 	}
@@ -495,11 +520,10 @@ func (s *SteamService) RefreshSteamGuardData() error {
 }
 
 func (s *SteamService) RefreshAllSteamImages() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := security.RequireUnlocked(); err != nil {
+	if err := s.gateThenLock(); err != nil {
 		return err
 	}
+	defer s.mu.Unlock()
 	// Before marking anything stale: with CollectInfo off the refresh round
 	// is a no-op, and ageing the caches would only freeze them harder.
 	if err := collectInfoEnabled(); err != nil {
@@ -1107,11 +1131,10 @@ func (s *SteamService) OpenUserdataFolder(steamID64 string) error {
 }
 
 func (s *SteamService) ChangeAccountImage(steamID64, sourcePath string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := security.RequireUnlocked(); err != nil {
+	if err := s.gateThenLock(); err != nil {
 		return err
 	}
+	defer s.mu.Unlock()
 	steamID64 = strings.TrimSpace(steamID64)
 	sourcePath = strings.TrimSpace(sourcePath)
 	if steamID64 == "" || sourcePath == "" {
@@ -1129,11 +1152,10 @@ func (s *SteamService) ChangeAccountImage(steamID64, sourcePath string) error {
 
 // ClearManualAccountProfileImage removes a user-set Steam avatar so automated images apply again.
 func (s *SteamService) ClearManualAccountProfileImage(steamID64 string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := security.RequireUnlocked(); err != nil {
+	if err := s.gateThenLock(); err != nil {
 		return err
 	}
+	defer s.mu.Unlock()
 	steamID64 = strings.TrimSpace(steamID64)
 	if steamID64 == "" {
 		return errors.New("empty steam id")
@@ -1149,11 +1171,10 @@ func (s *SteamService) ClearManualAccountProfileImage(steamID64 string) error {
 // limited status is not shown. The ban itself is untouched - this only stops
 // the switcher painting it on every visit.
 func (s *SteamService) SetBanStatusHidden(steamID64 string, hidden bool) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := security.RequireUnlocked(); err != nil {
+	if err := s.gateThenLock(); err != nil {
 		return err
 	}
+	defer s.mu.Unlock()
 	steamID64 = strings.TrimSpace(steamID64)
 	if steamID64 == "" {
 		return errors.New("empty steam id")

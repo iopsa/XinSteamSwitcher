@@ -177,7 +177,11 @@ func (c *confirmationIconCache) Prune(keep []string) {
 	}
 	cutoff := time.Now().Add(-confirmationIconPruneGrace)
 	for _, entry := range entries {
-		if entry.IsDir() {
+		if entry.IsDir() || !isConfirmationIconName(entry.Name()) {
+			// Only files this cache could have written are pruned:
+			// anything else in the folder (a file the user or another
+			// feature put there, a symlink) is not ours to delete
+			// just because no open list refers to it.
 			continue
 		}
 		if _, ok := wanted[entry.Name()]; ok {
@@ -203,8 +207,30 @@ func (c *confirmationIconCache) Clear() {
 		return
 	}
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		if !entry.IsDir() && isConfirmationIconName(entry.Name()) {
 			_ = os.Remove(filepath.Join(c.dir, entry.Name()))
 		}
 	}
+}
+
+// isConfirmationIconName reports whether name has the shape localName
+// writes: 22 base64url characters (16 digest bytes) plus an image
+// extension. Prune and Clear delete by this shape only.
+func isConfirmationIconName(name string) bool {
+	extension := filepath.Ext(name)
+	switch extension {
+	case ".png", ".jpg", ".webp", ".gif":
+	default:
+		return false
+	}
+	stem := strings.TrimSuffix(name, extension)
+	if len(stem) != 22 {
+		return false
+	}
+	for _, r := range stem {
+		if !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
 }
