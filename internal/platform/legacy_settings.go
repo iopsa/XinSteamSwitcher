@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 
+	"XinSteamSwitcher/internal/fsutil"
 	"XinSteamSwitcher/internal/settingsfile"
 )
 
@@ -24,7 +25,7 @@ type legacyWindowSettings struct {
 func migrateLegacyWindowSettings(exeDir string) (AppSettings, string, bool, error) {
 	for _, dir := range settingsfile.DefaultSearchDirs(exeDir) {
 		legacyPath := filepath.Join(dir, legacyWindowSettingsFileName)
-		data, err := os.ReadFile(legacyPath)
+		data, err := fsutil.ReadFileLimit(legacyPath, maxSettingsBytes)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				continue
@@ -108,11 +109,39 @@ func installerMarkerDirs() []string {
 	return dirs
 }
 
+// installerMarkerPath validates one marker location. The ProgramData
+// folder is world-creatable: a low-privilege user can pre-create
+// %ProgramData%\XinSteamSwitcher as a junction to somewhere else
+// (junction squat), and the elevated installer - or this app
+// clearing markers - would then write/delete through it. A marker
+// directory or file that is a link is therefore never read, honoured
+// or deleted through (audit6 Medium).
+func installerMarkerPath(dir, name string) (string, bool) {
+	if st, err := os.Lstat(dir); err != nil || !st.IsDir() {
+		return "", false
+	}
+	if linked, err := fsutil.IsLinkOrReparse(dir); err != nil || linked {
+		return "", false
+	}
+	path := filepath.Join(dir, name)
+	if st, err := os.Lstat(path); err == nil && !st.Mode().IsRegular() {
+		return "", false
+	}
+	if linked, err := fsutil.IsLinkOrReparse(path); err == nil && linked {
+		return "", false
+	}
+	return path, true
+}
+
 // installerMarkerContent returns the marker's contents (its token) and
 // whether it exists in any marker folder.
 func installerMarkerContent(name string) (string, bool, error) {
 	for _, dir := range installerMarkerDirs() {
-		data, err := os.ReadFile(filepath.Join(dir, name))
+		path, ok := installerMarkerPath(dir, name)
+		if !ok {
+			continue
+		}
+		data, err := fsutil.ReadFileLimit(path, 1024)
 		if err == nil {
 			return string(data), true, nil
 		} else if !errors.Is(err, os.ErrNotExist) {
@@ -124,7 +153,11 @@ func installerMarkerContent(name string) (string, bool, error) {
 
 func installerMarkerPresent(name string) (bool, error) {
 	for _, dir := range installerMarkerDirs() {
-		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+		path, ok := installerMarkerPath(dir, name)
+		if !ok {
+			continue
+		}
+		if _, err := os.Lstat(path); err == nil {
 			return true, nil
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return false, err
@@ -136,7 +169,9 @@ func installerMarkerPresent(name string) (bool, error) {
 func clearInstallerMarkers(names ...string) {
 	for _, dir := range installerMarkerDirs() {
 		for _, name := range names {
-			_ = os.Remove(filepath.Join(dir, name))
+			if path, ok := installerMarkerPath(dir, name); ok {
+				_ = os.Remove(path)
+			}
 		}
 	}
 }

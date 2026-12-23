@@ -9,20 +9,20 @@ import (
 )
 
 // shortcutTargetsOurExe reports whether the .lnk targets one of our
-// exe names or a target that no longer exists.
+// exe names. A shortcut to a deleted program with some other name
+// is that program's stale shortcut, not ours to overwrite or delete
+// (audit6 Medium: shortcut ownership).
 func shortcutTargetsOurExe(path string) bool {
+	if st, err := os.Lstat(path); err != nil || !st.Mode().IsRegular() {
+		return false
+	}
 	target, _, _, err := winutil.ReadLnkShortcut(path)
 	if err != nil || strings.TrimSpace(target) == "" {
-		_, statErr := os.Stat(path)
-		return os.IsNotExist(statErr)
+		return false
 	}
 	base := filepath.Base(strings.ReplaceAll(target, "/", `\`))
-	if strings.EqualFold(base, "XinSteamSwitcher.exe") ||
-		strings.EqualFold(base, "TcNo-Acc-Switcher.exe") {
-		return true
-	}
-	_, statErr := os.Stat(target)
-	return os.IsNotExist(statErr)
+	return strings.EqualFold(base, "XinSteamSwitcher.exe") ||
+		strings.EqualFold(base, "TcNo-Acc-Switcher.exe")
 }
 
 // ShortcutResult reports where a shortcut ended up and whether it was already
@@ -37,8 +37,8 @@ type ShortcutResult struct {
 // launches exactly this and, when requested, uses the generated icon. This lets
 // recreating a shortcut repair an empty or outdated icon reference.
 func shortcutAlreadyMatches(path, target, arguments, iconLocation string) bool {
-	st, err := os.Stat(path)
-	if err != nil || st.IsDir() {
+	st, err := os.Lstat(path)
+	if err != nil || !st.Mode().IsRegular() {
 		return false
 	}
 	gotTarget, gotArgs, gotIcon, err := winutil.ReadLnkShortcut(path)

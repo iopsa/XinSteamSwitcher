@@ -74,7 +74,11 @@ func startElevated(exe string, args []string, opts StartOpts) error {
 		fmt.Fprintf(&b, "%q", wd)
 	}
 	b.WriteString(` -Verb RunAs`)
-	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", b.String())
+	powershell, err := systemBinaryPath("powershell.exe")
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(powershell, "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", b.String())
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: helperCreationFlags()}
 	out, err := cmd.CombinedOutput()
 	if err != nil {

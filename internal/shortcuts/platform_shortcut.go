@@ -27,8 +27,11 @@ func PlatformShortcutExists(platformKey string) (bool, error) {
 		return false, err
 	}
 	for _, dir := range winutil.DesktopSearchDirs() {
-		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
-			return true, nil
+		p := filepath.Join(dir, name)
+		if _, err := os.Lstat(p); err == nil {
+			if shortcutTargetsOurExe(p) {
+				return true, nil
+			}
 		} else if !os.IsNotExist(err) {
 			return false, err
 		}
@@ -79,7 +82,7 @@ func CreatePlatformShortcut(platformKey string) (ShortcutResult, error) {
 	if shortcutAlreadyMatches(outPath, self, argv, icon) {
 		return ShortcutResult{Path: outPath, AlreadyExisted: true}, nil
 	}
-	if _, err := os.Stat(outPath); err == nil && !shortcutTargetsOurExe(outPath) {
+	if _, err := os.Lstat(outPath); err == nil && !shortcutTargetsOurExe(outPath) {
 		return ShortcutResult{}, fmt.Errorf("a different shortcut named %q already exists on the Desktop", name)
 	}
 	if err := winutil.WriteShortcutLnk(outPath, self, argv, workDir, desc, icon, appID); err != nil {
@@ -96,7 +99,7 @@ func DeletePlatformShortcut(platformKey string) error {
 	}
 	for _, dir := range winutil.DesktopSearchDirs() {
 		p := filepath.Join(dir, name)
-		if _, err := os.Stat(p); err == nil && !shortcutTargetsOurExe(p) {
+		if _, err := os.Lstat(p); err == nil && !shortcutTargetsOurExe(p) {
 			continue // not ours to delete
 		}
 		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {

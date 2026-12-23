@@ -8,10 +8,32 @@ import (
 	"time"
 )
 
+func waitForDispatches(t *testing.T, mu *sync.Mutex, got *[][]string, want int) [][]string {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(*got)
+		cp := append([][]string(nil), (*got)...)
+		mu.Unlock()
+		if n >= want {
+			return cp
+		}
+		time.Sleep(time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	t.Fatalf("dispatches = %v, want %d", *got, want)
+	return nil
+}
+
 func TestForwardedCLIGateQueuesCopiedArgvFIFO(t *testing.T) {
+	var mu sync.Mutex
 	var got [][]string
 	gate := newForwardedCLIGate(func(argv []string) {
+		mu.Lock()
 		got = append(got, append([]string(nil), argv...))
+		mu.Unlock()
 	})
 
 	first := []string{"--open-page", "first"}
@@ -19,9 +41,11 @@ func TestForwardedCLIGateQueuesCopiedArgvFIFO(t *testing.T) {
 	first[1] = "mutated"
 	gate.Submit([]string{"--open-page", "second"})
 
+	mu.Lock()
 	if len(got) != 0 {
 		t.Fatalf("dispatched before ready: %v", got)
 	}
+	mu.Unlock()
 	gate.Ready()
 	gate.Ready()
 
@@ -29,22 +53,25 @@ func TestForwardedCLIGateQueuesCopiedArgvFIFO(t *testing.T) {
 		{"--open-page", "first"},
 		{"--open-page", "second"},
 	}
-	if !reflect.DeepEqual(got, want) {
+	if got := waitForDispatches(t, &mu, &got, len(want)); !reflect.DeepEqual(got, want) {
 		t.Fatalf("dispatches = %v, want %v", got, want)
 	}
 }
 
 func TestForwardedCLIGateDispatchesAfterReady(t *testing.T) {
+	var mu sync.Mutex
 	var got [][]string
 	gate := newForwardedCLIGate(func(argv []string) {
+		mu.Lock()
 		got = append(got, append([]string(nil), argv...))
+		mu.Unlock()
 	})
 
 	gate.Ready()
 	gate.Submit([]string{"--help"})
 
 	want := [][]string{{"--help"}}
-	if !reflect.DeepEqual(got, want) {
+	if got := waitForDispatches(t, &mu, &got, len(want)); !reflect.DeepEqual(got, want) {
 		t.Fatalf("dispatches = %v, want %v", got, want)
 	}
 }
@@ -52,13 +79,16 @@ func TestForwardedCLIGateDispatchesAfterReady(t *testing.T) {
 func TestForwardedCLIGateSubmitDuringDrainStaysFIFO(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
+	var mu sync.Mutex
 	var got [][]string
 	gate := newForwardedCLIGate(func(argv []string) {
 		if argv[0] == "queued" {
 			close(started)
 			<-release
 		}
+		mu.Lock()
 		got = append(got, append([]string(nil), argv...))
+		mu.Unlock()
 	})
 	gate.Submit([]string{"queued"})
 
@@ -79,11 +109,11 @@ func TestForwardedCLIGateSubmitDuringDrainStaysFIFO(t *testing.T) {
 	select {
 	case <-readyDone:
 	case <-time.After(time.Second):
-		t.Fatal("gate did not finish draining")
+		t.Fatal("Ready blocked on dispatch")
 	}
 
 	want := [][]string{{"queued"}, {"during-drain"}}
-	if !reflect.DeepEqual(got, want) {
+	if got := waitForDispatches(t, &mu, &got, len(want)); !reflect.DeepEqual(got, want) {
 		t.Fatalf("dispatches = %v, want %v", got, want)
 	}
 }
@@ -120,6 +150,16 @@ func TestForwardedCLIGateConcurrentSubmitAndReady(t *testing.T) {
 	submitters.Wait()
 	<-readyDone
 	gate.Ready()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		gotMu.Lock()
+		n := len(got)
+		gotMu.Unlock()
+		if n >= count {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
 
 	gotMu.Lock()
 	defer gotMu.Unlock()

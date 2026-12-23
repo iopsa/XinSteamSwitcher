@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 
+	"XinSteamSwitcher/internal/fsutil"
 	"XinSteamSwitcher/internal/winutil"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -42,8 +43,28 @@ func syncAutostartPreference(app *application.App, enabled, elevated, force bool
 	if runtime.GOOS == "windows" {
 		return syncWindowsAutostart(app, enabled, elevated, force)
 	}
+	// Ownership gate (non-Windows): an entry pointing at another
+	// existing copy is that copy's registration. An every-launch
+	// sync must neither overwrite it nor delete it on "off".
+	if !force {
+		if other := autostartEntryOwnedByOther(); other {
+			return nil
+		}
+	}
 	err := applyWailsAutostart(app, enabled)
 	if err == nil {
+		if !enabled {
+			// Off must really be off: verify the entry is gone,
+			// removing a leftover only when it references us.
+			if path := autostartEntryPath(); path != "" {
+				if _, statErr := os.Lstat(path); statErr == nil {
+					removeLegacyAutostartFile(path)
+					if _, statErr := os.Lstat(path); statErr == nil {
+						return errors.New("autostart entry still exists after disabling")
+					}
+				}
+			}
+		}
 		return nil
 	}
 	if errors.Is(err, application.ErrAutostartNotSupported) && !enabled {
@@ -60,7 +81,8 @@ func syncAutostartPreference(app *application.App, enabled, elevated, force bool
 func removeLegacyAutostartEntries() {
 	switch runtime.GOOS {
 	case "windows":
-		winutil.ClearLegacyRunEntries()
+		// Handled inside the Windows sync, where the ownership
+		// gate knows this exe and whether the toggle is explicit.
 	case "linux":
 		if cfg, err := os.UserConfigDir(); err == nil {
 			removeLegacyAutostartFile(filepath.Join(cfg, "autostart", legacyAutostartIdentifier+".desktop"))
@@ -79,6 +101,20 @@ func syncWindowsAutostart(app *application.App, enabled, elevated, force bool) e
 	}
 	self = filepath.Clean(self)
 
+	// Every-launch sync never steals or dismantles another copy's
+	// registration, whichever mechanism it used.
+	if enabled && !force {
+		if winutil.RunEntryOwnedByOther(self) {
+			return nil
+		}
+		if owned, err := winutil.StartupTrayTaskOwnedByOther(self); err != nil {
+			log.Printf("autostart: cannot check startup task ownership, leaving registrations alone: %v", err)
+			return nil
+		} else if owned {
+			return nil
+		}
+	}
+
 	wantTask := enabled && elevated
 	// Registering the task needs elevation, so it fails on every
 	// unelevated run; the Run entry below covers that and the next
@@ -91,32 +127,28 @@ func syncWindowsAutostart(app *application.App, enabled, elevated, force bool) e
 		log.Printf("autostart: scheduled task (elevated startup): %v", taskErr)
 	}
 
-	// A Run entry cannot start elevated, so it stays the fallback: a UAC prompt
-	// at sign-in beats not starting at all.
-	wantRunEntry := enabled && (!wantTask || taskErr != nil)
-	if wantRunEntry && !force && winutil.RunEntryOwnedByOther(self) {
-		// Another copy owns sign-in launch; leave it (and do not add
-		// a second entry beside it).
-		return nil
-	}
-	if err := setWindowsRunEntry(app, wantRunEntry, force); err != nil {
-		return err
+	// One canonical Run entry, written directly - not through Wails,
+	// whose identifier-named entry sat beside the fallback name and
+	// survived an "off" that only cleared one of them (audit6 High).
+	// A Run entry cannot start elevated, so it stays the fallback
+	// when the task could not be registered: a UAC prompt at sign-in
+	// beats not starting at all.
+	wantRunEntry := enabled && (!wantTask ||
+		(taskErr != nil && !errors.Is(taskErr, winutil.ErrAutostartCleanupIncomplete)))
+	runErr := winutil.SetRunAtStartupTray(self, wantRunEntry, force)
+	if runErr != nil {
+		if taskErr != nil && !wantTask {
+			return errors.Join(taskErr, runErr)
+		}
+		return runErr
 	}
 	if taskErr != nil && !wantTask {
 		return taskErr
 	}
+	if errors.Is(taskErr, winutil.ErrAutostartCleanupIncomplete) {
+		return taskErr
+	}
 	return nil
-}
-
-func setWindowsRunEntry(app *application.App, enabled, force bool) error {
-	err := applyWailsAutostart(app, enabled)
-	if err == nil {
-		return nil
-	}
-	if errors.Is(err, errAutostartAppUnavailable) || errors.Is(err, application.ErrAutostartNotSupported) {
-		return syncWindowsAutostartFallback(enabled, force)
-	}
-	return err
 }
 
 func applyWailsAutostart(app *application.App, enabled bool) error {
@@ -132,25 +164,96 @@ func applyWailsAutostart(app *application.App, enabled bool) error {
 	})
 }
 
-func syncWindowsAutostartFallback(enabled, force bool) error {
-	self, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	return winutil.SetRunAtStartupTray(filepath.Clean(self), enabled, force)
-}
-
 // removeLegacyAutostartFile deletes a pre-rename autostart file only
 // when its contents still reference the legacy or renamed app; a file
 // some other program placed under that name is left alone.
 func removeLegacyAutostartFile(path string) {
-	data, err := os.ReadFile(path)
+	if st, err := os.Lstat(path); err != nil || !st.Mode().IsRegular() {
+		return
+	}
+	data, err := fsutil.ReadFileLimit(path, 64<<10)
 	if err != nil {
 		return
 	}
-	text := string(data)
-	if strings.Contains(text, "TcNo") || strings.Contains(text, "XinSteamSwitcher") ||
-		strings.Contains(text, "xinsteamswitcher") {
-		_ = os.Remove(path)
+	// Only a file whose launch command references the legacy/renamed
+	// app is ours: a substring anywhere (a comment, a description)
+	// used to condemn another program's same-named entry.
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		lower := strings.ToLower(line)
+		if strings.HasPrefix(lower, "exec=") || strings.Contains(lower, "<string>") {
+			if strings.Contains(line, "TcNo") || strings.Contains(line, "XinSteamSwitcher") ||
+				strings.Contains(line, "xinsteamswitcher") {
+				_ = os.Remove(path)
+				return
+			}
+		}
 	}
+}
+
+// autostartEntryPath is where Wails registers this app's sign-in
+// entry on Linux/macOS (empty elsewhere).
+func autostartEntryPath() string {
+	switch runtime.GOOS {
+	case "linux":
+		if cfg, err := os.UserConfigDir(); err == nil {
+			return filepath.Join(cfg, "autostart", autostartIdentifier+".desktop")
+		}
+	case "darwin":
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, "Library", "LaunchAgents", autostartIdentifier+".plist")
+		}
+	}
+	return ""
+}
+
+// autostartEntryOwnedByOther reports whether the registered entry's
+// launch command references an existing executable that is not this
+// copy. Unreadable entries count as someone else's.
+func autostartEntryOwnedByOther() bool {
+	path := autostartEntryPath()
+	if path == "" {
+		return false
+	}
+	st, err := os.Lstat(path)
+	if err != nil {
+		return false
+	}
+	if !st.Mode().IsRegular() {
+		return true
+	}
+	data, err := fsutil.ReadFileLimit(path, 64<<10)
+	if err != nil {
+		return true
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return true
+	}
+	self = filepath.Clean(self)
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		lower := strings.ToLower(line)
+		var cmd string
+		switch {
+		case strings.HasPrefix(lower, "exec="):
+			cmd = strings.TrimSpace(line[len("exec="):])
+		case strings.Contains(lower, "<string>"):
+			cmd = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "<string>"), "</string>"))
+		default:
+			continue
+		}
+		fields := strings.Fields(cmd)
+		if len(fields) == 0 {
+			continue
+		}
+		target := strings.Trim(fields[0], `"'`)
+		if target == "" || strings.EqualFold(filepath.Clean(target), self) {
+			continue
+		}
+		if _, err := os.Stat(target); err == nil {
+			return true
+		}
+	}
+	return false
 }

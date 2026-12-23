@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"XinSteamSwitcher/internal/fsutil"
 	"XinSteamSwitcher/internal/paths"
 	"XinSteamSwitcher/internal/settingsfile"
 )
@@ -81,14 +82,76 @@ func dirHasEntries(path string) bool {
 // never overwritten, WebView caches are skipped like a user-data move, and
 // the legacy tree is left in place. If the destination already has new
 // settings it is treated as migrated/newer and nothing is copied.
+const legacyMigrationMarker = ".legacy-userdata-migration-complete"
+
+// usableVaultDirLite mirrors the authenticator vault shape check: a
+// 36-byte UUID active pointer whose generation holds a non-empty
+// header/keyring and a records folder.
+func usableVaultDirLite(dir string) bool {
+	raw, err := fsutil.ReadFileLimit(filepath.Join(dir, "active"), 128)
+	if err != nil || len(raw) != 36 {
+		return false
+	}
+	id := string(raw)
+	for i, r := range id {
+		switch i {
+		case 8, 13, 18, 23:
+			if r != '-' {
+				return false
+			}
+		default:
+			if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f') {
+				return false
+			}
+		}
+	}
+	generation := filepath.Join(dir, "generation-"+id)
+	for _, name := range []string{"header.json", "keyring.bin"} {
+		info, err := os.Stat(filepath.Join(generation, name))
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			return false
+		}
+	}
+	info, err := os.Stat(filepath.Join(generation, "records"))
+	return err == nil && info.IsDir()
+}
+
+// legacyVaultStrandedIn reports a usable legacy Steam Guard vault
+// whose new folder has no usable vault of its own.
+func legacyVaultStrandedIn(src, dst string) bool {
+	return usableVaultDirLite(filepath.Join(src, "SteamGuard")) &&
+		!usableVaultDirLite(filepath.Join(dst, "Authenticators")) &&
+		!usableVaultDirLite(filepath.Join(dst, "SteamGuard"))
+}
+
 func migrateLegacyUserDataDir(src, dst string) error {
 	if !isDir(src) || strings.EqualFold(filepath.Clean(src), filepath.Clean(dst)) {
 		return nil
 	}
-	if _, err := os.Stat(filepath.Join(dst, settingsfile.FileName)); err == nil {
+	// A completed migration is sealed by its marker: files the user
+	// later deletes from the new folder must not resurrect from the
+	// legacy tree on every launch.
+	if _, err := os.Stat(filepath.Join(dst, legacyMigrationMarker)); err == nil {
 		return nil
 	}
-	return filepath.WalkDir(src, func(path string, de os.DirEntry, walkErr error) error {
+	_, settingsErr := os.Stat(filepath.Join(dst, settingsfile.FileName))
+	vaultOnly := false
+	if settingsErr == nil {
+		// Settings already in the new folder used to end migration
+		// outright, stranding a legacy vault that had not been
+		// carried over yet (a fresh settings file created before
+		// the legacy folder was noticed, or an interrupted copy
+		// that got settings across first) - audit6 Medium. Rescue
+		// the vault subtrees, then seal with the marker. Other
+		// missing files are not resurrected: for an established
+		// install their absence may be deliberate.
+		if !legacyVaultStrandedIn(src, dst) {
+			_ = writeLegacyMigrationMarker(dst)
+			return nil
+		}
+		vaultOnly = true
+	}
+	err := filepath.WalkDir(src, func(path string, de os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if isUnderSkippedUserData(path, src) {
 				return nil
@@ -108,22 +171,36 @@ func migrateLegacyUserDataDir(src, dst string) error {
 			}
 			return nil
 		}
+		if vaultOnly {
+			top := strings.Split(filepath.ToSlash(rel), "/")[0]
+			if !strings.EqualFold(top, "SteamGuard") && !strings.EqualFold(top, "SteamBrowser") {
+				if de.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+		}
 		target := filepath.Join(dst, rel)
 		// The legacy settings file lands under its new name.
 		if strings.EqualFold(rel, settingsfile.LegacyFileName) {
 			target = filepath.Join(dst, settingsfile.FileName)
 		}
 		if de.IsDir() {
+			if st, err := os.Lstat(target); err == nil && (st.Mode()&os.ModeSymlink != 0 || !st.IsDir()) {
+				return nil // never copy through a planted link
+			}
 			if err := os.MkdirAll(target, 0o700); err != nil {
 				return err
 			}
-			_ = hardenPrivatePath(target)
+			if err := hardenPrivatePath(target); err != nil {
+				return err
+			}
 			return nil
 		}
 		if !de.Type().IsRegular() {
 			return nil // symlinks/devices are not copied; legacy tree remains as fallback
 		}
-		if _, err := os.Stat(target); err == nil {
+		if _, err := os.Lstat(target); err == nil {
 			return nil // never overwrite anything already in the new folder
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
@@ -138,6 +215,20 @@ func migrateLegacyUserDataDir(src, dst string) error {
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	if err := writeLegacyMigrationMarker(dst); err != nil {
+		log.Printf("legacy user data migration marker: %v", err)
+	}
+	return nil
+}
+
+func writeLegacyMigrationMarker(dst string) error {
+	if err := os.MkdirAll(dst, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dst, legacyMigrationMarker), []byte("complete\n"), 0o600)
 }
 
 func copyFileVerbatim(src, dst string, perm os.FileMode) error {
@@ -154,7 +245,10 @@ func copyFileVerbatim(src, dst string, perm os.FileMode) error {
 	cleanup := func() { _ = tmp.Close(); _ = os.Remove(tmpPath) }
 	// Owner-only before contents land (Windows ACL inheritance), like
 	// copyUserDataFile; the legacy tree holds the same vault.
-	_ = hardenPrivatePath(tmpPath)
+	if err := hardenPrivatePath(tmpPath); err != nil {
+		cleanup()
+		return err
+	}
 	if _, err := io.Copy(tmp, in); err != nil {
 		cleanup()
 		return err
@@ -379,7 +473,8 @@ func InitDataPaths(exeDir string) error {
 	exeDir = filepath.Clean(exeDir)
 	s, settingsPath, err := loadSettingsFromDiskAt(exeDir)
 	if err != nil {
-		return err
+		log.Printf("settings could not be loaded (%v); continuing with defaults", err)
+		s, settingsPath = defaultSettings(), ""
 	}
 	settingsExisted := settingsPath != ""
 	// Installer markers are a one-shot seed: a marker or save failure
@@ -403,15 +498,23 @@ func InitDataPaths(exeDir string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	dir, err = ensureUserDataDir(exeDir, dir)
+	if err != nil {
 		return err
 	}
-	// An existing folder (shared custom location, portable folder on a
-	// shared drive) keeps its ACL; restrict it so the vault inside is
-	// not readable by other local users. Best effort: exotic
-	// filesystems without ACLs must not block startup.
-	if err := hardenPrivatePath(dir); err != nil {
-		log.Printf("user data folder %q permissions could not be restricted: %v", dir, err)
+	// Restrict only a folder that is recognisably ours (audit6
+	// Medium): hardenPrivatePath on an arbitrary existing folder a
+	// stored path happened to name - Documents, a shared folder, a
+	// junction target - rewrote its ACL owner-only and could lock
+	// the user (and every other app) out of it. A default/portable
+	// location, a folder named like user data, or one already
+	// holding our settings is ours to restrict.
+	if shouldHardenUserDataDir(exeDir, dir) {
+		if err := hardenPrivatePath(dir); err != nil {
+			log.Printf("user data folder %q permissions could not be restricted: %v", dir, err)
+		}
+	} else {
+		log.Printf("user data folder %q is not a recognised XinSteamSwitcher folder; leaving its permissions alone", dir)
 	}
 
 	// Never persist the portable folder as an absolute UserDataPath: the
@@ -422,12 +525,14 @@ func InitDataPaths(exeDir string) error {
 	if strings.EqualFold(filepath.Clean(strings.TrimSpace(s.UserDataPath)), PortableUserDataDir(exeDir)) {
 		s.UserDataPath = ""
 		if err := saveSettingsAtomic(exeDir, s); err != nil {
-			return err
+			// Not a startup brick: auto-detection still resolves
+			// the portable folder this run.
+			log.Printf("clearing stored portable userDataPath: %v", err)
 		}
 	}
 
 	if err := migrateLegacyExeRootFiles(exeDir, dir); err != nil {
-		return err
+		log.Printf("legacy exe-root file migration: %v (continuing)", err)
 	}
 
 	resolvedUserDataMu.Lock()
@@ -437,6 +542,58 @@ func InitDataPaths(exeDir string) error {
 	resolvedUserDataMu.Unlock()
 	paths.InitDataRoot(dir)
 	return nil
+}
+
+// ensureUserDataDir creates dir, falling back to the default (then
+// portable) location when the resolved folder is unusable - a file
+// squatting the path, a removed drive, a read-only share. Refusing
+// to start at all bricked the app with no way in to fix the setting
+// (audit6 Medium); the fallback is logged loudly.
+func ensureUserDataDir(exeDir, dir string) (string, error) {
+	if err := os.MkdirAll(dir, 0o700); err == nil && isDir(dir) {
+		return dir, nil
+	} else {
+		log.Printf("user data folder %q is unusable (%v); falling back", dir, err)
+	}
+	candidates := []string{}
+	if def, err := DefaultUserDataDir(); err == nil {
+		candidates = append(candidates, def)
+	}
+	candidates = append(candidates, PortableUserDataDir(exeDir))
+	for _, candidate := range candidates {
+		if strings.EqualFold(filepath.Clean(candidate), filepath.Clean(dir)) {
+			continue
+		}
+		if err := os.MkdirAll(candidate, 0o700); err == nil && isDir(candidate) {
+			log.Printf("using fallback user data folder %q", candidate)
+			return candidate, nil
+		}
+	}
+	return "", errors.New("no usable user data folder could be created")
+}
+
+func shouldHardenUserDataDir(exeDir, dir string) bool {
+	if linked, err := fsutil.IsLinkOrReparse(dir); err != nil || linked {
+		return false
+	}
+	if settingsfile.IsDefaultUserDataDir(dir, exeDir) {
+		return true
+	}
+	base := filepath.Base(filepath.Clean(dir))
+	if strings.EqualFold(base, UserDataDirName) || strings.EqualFold(base, LegacyUserDataDirName) {
+		return true
+	}
+	if _, err := os.Stat(filepath.Join(dir, settingsfile.FileName)); err == nil {
+		return true
+	}
+	// A custom folder the move flow created holds data but no
+	// settings file; recognise it by its contents.
+	for _, marker := range []string{"Authenticators", "SteamGuard", "Backups"} {
+		if _, err := os.Stat(filepath.Join(dir, marker)); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // migrateLegacyExeRootFiles carries over what the C# build left beside the exe.
@@ -475,7 +632,7 @@ func liftLegacyFile(src, dst string) error {
 		return err
 	}
 	if err := os.Rename(src, dst); err != nil {
-		data, rerr := os.ReadFile(src)
+		data, rerr := fsutil.ReadFileLimit(src, 16<<20)
 		if rerr != nil {
 			return err
 		}

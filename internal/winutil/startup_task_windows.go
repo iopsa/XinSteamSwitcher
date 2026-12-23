@@ -43,55 +43,81 @@ func SetStartupTrayTask(exePath string, enabled, force bool) error {
 	if err != nil {
 		return err
 	}
-	taskName := startupTrayTaskName(sid)
-	// Pre-audit5 tasks were named by username; clean those up too when
-	// they point at our exe names.
-	usernameTaskName := startupTaskFolder + `\Start Tray - ` + sanitizeTaskNameComponent(name)
-	if usernameTaskName != taskName {
-		if cmd, ok := registeredStartupTrayTaskCommand(usernameTaskName); ok &&
-			commandOwnedByExeNames(cmd, "TcNo-Acc-Switcher.exe", "XinSteamSwitcher.exe") {
-			_ = deleteStartupTask(usernameTaskName)
-		}
-	}
-	// Legacy tasks (pre-rename folder, username- or SID-named): delete
-	// only when they still point at a legacy/renamed exe, not when
-	// another program reused the folder/name.
-	for _, legacyName := range []string{
-		legacyStartupTaskFolder + strings.TrimPrefix(taskName, startupTaskFolder),
-		legacyStartupTaskFolder + `\Start Tray - ` + sanitizeTaskNameComponent(name),
-	} {
-		if cmd, ok := registeredStartupTrayTaskCommand(legacyName); !ok ||
-			commandOwnedByExeNames(cmd, "TcNo-Acc-Switcher.exe", "XinSteamSwitcher.exe") {
-			// Unelevated runs cannot delete it; the next elevated start retries.
-			_ = deleteStartupTask(legacyName)
-		}
-	}
-
-	if !enabled {
-		// The task name is per-account, shared by every copy: turning
-		// autostart off in this copy must not delete the task another
-		// copy registered for itself.
-		if cmd, ok := registeredStartupTrayTaskCommand(taskName); ok &&
-			!commandOwnedByExe(cmd, exePath) {
-			return nil
-		}
-		return deleteStartupTask(taskName)
-	}
-
 	exePath = filepath.Clean(strings.TrimSpace(exePath))
 	if exePath == "" {
 		return fmt.Errorf("empty executable path")
 	}
+	// One canonical task name (SID-based). The username-named and
+	// pre-rename-folder variants are aliases to clean up under the
+	// same ownership gate, never parallel registrations.
+	taskName := startupTrayTaskName(sid)
+	aliases := []string{
+		startupTaskFolder + `\Start Tray - ` + sanitizeTaskNameComponent(name),
+		legacyStartupTaskFolder + strings.TrimPrefix(taskName, startupTaskFolder),
+		legacyStartupTaskFolder + `\Start Tray - ` + sanitizeTaskNameComponent(name),
+	}
+	deletable := func(cmd string) bool { return autostartEntryDeletable(cmd, exePath, force) }
+	cleanAliases := func() error {
+		var errs []error
+		seen := map[string]bool{taskName: true}
+		for _, alias := range aliases {
+			if seen[alias] {
+				continue
+			}
+			seen[alias] = true
+			cmd, found, qErr := registeredStartupTrayTaskCommand(alias)
+			if qErr != nil {
+				// Ownership unknown: never delete blind, and
+				// never claim the alias is cleaned up.
+				errs = append(errs, fmt.Errorf("check startup task %s: %w", alias, qErr))
+				continue
+			}
+			if found && deletable(cmd) {
+				if err := deleteStartupTask(alias); err != nil {
+					errs = append(errs, err)
+				}
+			}
+		}
+		return errors.Join(errs...)
+	}
 
-	// The preference is reconciled on every launch, so skip the (elevation-
-	// requiring) write when the registered task already points at this build.
-	if cur, ok := registeredStartupTrayTaskCommand(taskName); ok {
+	if !enabled {
+		// Off removes the canonical task and every alias this copy
+		// may remove; a query failure is an error, not a licence to
+		// delete (or to report success while a task remains).
+		var errs []error
+		cmd, found, qErr := registeredStartupTrayTaskCommand(taskName)
+		switch {
+		case qErr != nil:
+			errs = append(errs, fmt.Errorf("check startup task %s: %w", taskName, qErr))
+		case found && deletable(cmd):
+			if err := deleteStartupTask(taskName); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		if err := cleanAliases(); err != nil {
+			errs = append(errs, err)
+		}
+		return errors.Join(errs...)
+	}
+
+	cur, found, qErr := registeredStartupTrayTaskCommand(taskName)
+	if qErr != nil {
+		return fmt.Errorf("check startup task %s: %w", taskName, qErr)
+	}
+	if found {
 		if strings.EqualFold(cur, exePath) {
+			if err := cleanAliases(); err != nil {
+				return fmt.Errorf("%w: %v", ErrAutostartCleanupIncomplete, err)
+			}
 			return nil
 		}
 		if !force && !commandOwnedByExe(cur, exePath) {
 			// Another existing copy owns this account's task.
 			return nil
+		}
+		if !deletable(cur) {
+			return fmt.Errorf("startup task %s already points at another program (%s); remove it manually to enable autostart", taskName, cur)
 		}
 	}
 
@@ -101,16 +127,75 @@ func SetStartupTrayTask(exePath string, enabled, force bool) error {
 	}
 	defer os.Remove(xmlPath)
 
-	_, err = runSchtasks("/Create", "/TN", taskName, "/XML", xmlPath, "/F")
-	return err
+	if _, err := runSchtasks("/Create", "/TN", taskName, "/XML", xmlPath, "/F"); err != nil {
+		return err
+	}
+	// Verify the registration that actually landed; schtasks success
+	// alone used to mask a task pointing elsewhere.
+	after, found, qErr := registeredStartupTrayTaskCommand(taskName)
+	if qErr != nil {
+		return fmt.Errorf("verify startup task %s: %w", taskName, qErr)
+	}
+	if !found || !strings.EqualFold(after, exePath) {
+		return fmt.Errorf("startup task %s does not point at %s after registration", taskName, exePath)
+	}
+	if err := cleanAliases(); err != nil {
+		return fmt.Errorf("%w: %v", ErrAutostartCleanupIncomplete, err)
+	}
+	return nil
 }
 
-// registeredStartupTrayTaskCommand returns the executable the registered task
-// runs. ok is false when there is no task, or its definition cannot be read.
-func registeredStartupTrayTaskCommand(taskName string) (cmd string, ok bool) {
+// StartupTrayTaskOwnedByOther reports whether the canonical task (or
+// an alias) points at a different existing copy. A query failure is
+// returned as an error so the caller can leave registrations alone
+// instead of guessing ownership (audit6 Medium).
+func StartupTrayTaskOwnedByOther(exePath string) (bool, error) {
+	name, sid, err := currentUserForTask()
+	if err != nil {
+		return false, err
+	}
+	taskName := startupTrayTaskName(sid)
+	names := []string{
+		taskName,
+		startupTaskFolder + `\Start Tray - ` + sanitizeTaskNameComponent(name),
+		legacyStartupTaskFolder + strings.TrimPrefix(taskName, startupTaskFolder),
+		legacyStartupTaskFolder + `\Start Tray - ` + sanitizeTaskNameComponent(name),
+	}
+	seen := map[string]bool{}
+	for _, task := range names {
+		if seen[task] {
+			continue
+		}
+		seen[task] = true
+		cmd, found, qErr := registeredStartupTrayTaskCommand(task)
+		if qErr != nil {
+			return false, qErr
+		}
+		if found && !commandOwnedByExe(cmd, exePath) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// registeredStartupTrayTaskCommand returns the executable the
+// registered task runs. found=false with err=nil means the task does
+// not exist; any other failure (access denied, unparseable
+// definition) is an error, because callers gate deletion/overwrite
+// on ownership and "could not read it" must never read as "not ours,
+// delete freely" or "nothing there, success" (audit6 Medium).
+func registeredStartupTrayTaskCommand(taskName string) (cmd string, found bool, err error) {
 	out, err := runSchtasks("/Query", "/TN", taskName, "/XML", "ONE")
 	if err != nil {
-		return "", false
+		if isTaskNotFound(err) {
+			return "", false, nil
+		}
+		if path := taskFilePathFor(os.Getenv("SystemRoot"), taskName); path != "" {
+			if _, statErr := os.Stat(path); errors.Is(statErr, os.ErrNotExist) {
+				return "", false, nil
+			}
+		}
+		return "", false, err
 	}
 	var def struct {
 		Actions struct {
@@ -123,15 +208,18 @@ func registeredStartupTrayTaskCommand(taskName string) (cmd string, ok bool) {
 	// The declaration says UTF-16; runSchtasks already decoded the bytes, so the
 	// reader hands the decoder the UTF-8 it actually wants.
 	dec.CharsetReader = func(_ string, input io.Reader) (io.Reader, error) { return input, nil }
-	if err := dec.Decode(&def); err != nil || len(def.Actions.Exec) == 0 {
-		return "", false
+	if err := dec.Decode(&def); err != nil {
+		return "", false, fmt.Errorf("parse task definition: %w", err)
+	}
+	if len(def.Actions.Exec) == 0 {
+		return "", false, errors.New("task definition has no exec action")
 	}
 	// Task Scheduler keeps whatever quoting the definition was registered with.
 	c := strings.Trim(strings.TrimSpace(def.Actions.Exec[0].Command), `"`)
 	if c == "" {
-		return "", false
+		return "", false, errors.New("task definition has an empty command")
 	}
-	return filepath.Clean(c), true
+	return filepath.Clean(c), true, nil
 }
 
 func writeStartupTrayTaskXML(exePath, userID string) (string, error) {
@@ -238,11 +326,21 @@ func (e *schtasksError) Error() string {
 
 func (e *schtasksError) Unwrap() error { return e.err }
 
+func schtasksPath() (string, error) { return systemBinaryPath("schtasks.exe") }
+
 func runSchtasks(args ...string) (string, error) {
 	// A hung schtasks must not hang startup/settings forever.
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "schtasks.exe", args...)
+	// Absolute System32 path only: a bare "schtasks.exe" is resolved
+	// through PATH (and, on Windows, the current directory), so a
+	// planted schtasks.exe beside a portable copy or in a writable
+	// PATH entry would run elevated in our place (audit6 Medium).
+	schtasks, err := schtasksPath()
+	if err != nil {
+		return "", err
+	}
+	cmd := exec.CommandContext(ctx, schtasks, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	out, err := cmd.CombinedOutput()
 	text := strings.TrimSpace(decodeSchtasksOutput(out))
@@ -286,6 +384,11 @@ func deleteStartupTask(taskName string) error {
 			}
 		}
 		return err
+	}
+	if path := taskFilePathFor(os.Getenv("SystemRoot"), taskName); path != "" {
+		if _, err := os.Stat(path); err == nil {
+			return fmt.Errorf("startup task %s still exists after deletion", taskName)
+		}
 	}
 	return nil
 }

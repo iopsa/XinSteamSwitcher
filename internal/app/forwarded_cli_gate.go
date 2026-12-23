@@ -1,6 +1,7 @@
 package app
 
 import (
+	"log"
 	"slices"
 	"sync"
 )
@@ -26,7 +27,11 @@ func newForwardedCLIGate(dispatch func([]string)) *forwardedCLIGate {
 }
 
 // Submit queues argv for dispatch, reporting whether it was accepted
-// (queued, or coalesced with an identical queued command).
+// (queued, or coalesced with an identical queued command). It never
+// dispatches inline: the caller is the IPC handler waiting to ACK,
+// and a dispatch that blocks (or panics) there used to stall the ACK
+// past the forwarder's deadline and wedge the queue behind it
+// (audit6 Medium). Draining runs on its own goroutine.
 func (g *forwardedCLIGate) Submit(argv []string) bool {
 	argv = append([]string(nil), argv...)
 
@@ -42,14 +47,14 @@ func (g *forwardedCLIGate) Submit(argv []string) bool {
 		return false
 	}
 	g.queue = append(g.queue, argv)
-	if !g.ready || g.draining {
-		g.mu.Unlock()
-		return true
+	start := g.ready && !g.draining
+	if start {
+		g.draining = true
 	}
-	g.draining = true
 	g.mu.Unlock()
-
-	g.drain()
+	if start {
+		go g.drain()
+	}
 	return true
 }
 
@@ -60,14 +65,14 @@ func (g *forwardedCLIGate) Ready() {
 		return
 	}
 	g.ready = true
-	if g.draining || len(g.queue) == 0 {
-		g.mu.Unlock()
-		return
+	start := !g.draining && len(g.queue) > 0
+	if start {
+		g.draining = true
 	}
-	g.draining = true
 	g.mu.Unlock()
-
-	g.drain()
+	if start {
+		go g.drain()
+	}
 }
 
 func (g *forwardedCLIGate) drain() {
@@ -83,6 +88,20 @@ func (g *forwardedCLIGate) drain() {
 		g.queue = g.queue[1:]
 		g.mu.Unlock()
 
+		g.dispatchOne(argv)
+	}
+}
+
+// dispatchOne isolates a panicking dispatch: one bad forwarded
+// command must not kill the drain loop and leave every later command
+// queued forever behind a draining flag nobody clears.
+func (g *forwardedCLIGate) dispatchOne(argv []string) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("forwarded CLI dispatch panicked (command dropped, queue continues): %v", r)
+		}
+	}()
+	if g.dispatch != nil {
 		g.dispatch(argv)
 	}
 }

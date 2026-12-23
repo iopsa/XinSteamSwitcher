@@ -1,6 +1,7 @@
 package fsutil
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -41,26 +42,42 @@ func CopyDirReport(src, dst string) (skipped []string, err error) {
 				skipped = append(skipped, t)
 				return filepath.SkipDir
 			}
+			if st, err := os.Lstat(t); err == nil && !st.IsDir() {
+				// A file/FIFO/device where a folder must land: never
+				// write through or replace it silently.
+				skipped = append(skipped, t)
+				return filepath.SkipDir
+			}
 			if err := os.MkdirAll(t, 0o700); err != nil {
 				return err
 			}
-			_ = HardenPrivatePath(t)
+			// A failed ACL hardening must not report success: the
+			// restored tree would sit readable by every local user
+			// while the caller claims a private restore (audit6).
+			if err := HardenPrivatePath(t); err != nil {
+				return fmt.Errorf("restrict permissions on %s: %w", t, err)
+			}
 			return nil
 		}
-		if de.Type()&os.ModeSymlink != 0 {
+		if de.Type()&os.ModeSymlink != 0 || !de.Type().IsRegular() {
+			// FIFO/device/socket source: opening it can block forever
+			// (a FIFO with no writer) or stream unbounded data.
+			// Skip and report partial instead (audit6 Medium).
 			skipped = append(skipped, path)
 			return nil
 		}
 		// A destination symlink would be written through by the rename
 		// only if it replaced the link itself; refuse to touch it.
-		if st, err := os.Lstat(t); err == nil && st.Mode()&os.ModeSymlink != 0 {
+		if st, err := os.Lstat(t); err == nil && !st.Mode().IsRegular() {
 			skipped = append(skipped, t)
 			return nil
 		}
 		if err := os.MkdirAll(filepath.Dir(t), 0o700); err != nil {
 			return err
 		}
-		_ = HardenPrivatePath(filepath.Dir(t))
+		if err := HardenPrivatePath(filepath.Dir(t)); err != nil {
+			return fmt.Errorf("restrict permissions on %s: %w", filepath.Dir(t), err)
+		}
 		err = copyFileOne(path, t)
 		if err != nil {
 			return err
@@ -87,7 +104,11 @@ func copyFileOne(src, dst string) error {
 		tmp.Close()
 		os.Remove(tmpPath)
 	}
-	_ = HardenPrivatePath(tmpPath)
+	if err := HardenPrivatePath(tmpPath); err != nil {
+		cleanup()
+		actionlog.Record("file:copy", src, dst, err)
+		return fmt.Errorf("restrict permissions on %s: %w", tmpPath, err)
+	}
 	_, err = io.Copy(tmp, in)
 	if err != nil {
 		cleanup()
