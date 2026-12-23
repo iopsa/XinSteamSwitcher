@@ -63,8 +63,9 @@ func ResolvedLogLevel(p cli.Parsed) slog.Level {
 }
 
 const (
-	// The main window is a fixed size, not resizable: 955x540 CSS pixels
-	// is header + two rows of account cards (five columns of 175px tiles)
+	// The main window is a fixed size, not resizable: 955x660 CSS pixels
+	// is header + two rows of slim account cards (148x240, centred in
+	// five 175px columns, full-bleed photo over a name strip)
 	// + the floating action bar, so further accounts scroll inside the
 	// grid. The interface-scale applier multiplies it by the interface zoom
 	// (capped so the scaled window fits the monitor's work area), so the
@@ -73,7 +74,7 @@ const (
 	// the former size, floored for readability at 1080p and below (see
 	// desktopAutoZoom); a manual interface scale overrides that.
 	mainWindowWidth  = 955
-	mainWindowHeight = 540
+	mainWindowHeight = 660
 	// Smallest the fixed size may clamp to on a tiny desktop.
 	mainWindowMinWidth  = 720
 	mainWindowMinHeight = 440
@@ -117,7 +118,7 @@ func mainWindowOptions(guiSettings platform.AppSettings, _ cli.Parsed) applicati
 	// After the placement branches so a remembered size survives either of them,
 	// and a remembered position only overrides the fixed corner.
 	applySavedWindowPlacement(&winOpts, platform.SavedWindowPlacement(guiSettings), guiSettings.StartProgramCentered)
-	// Born hidden on desktop: the creation size is the unscaled 955x540, and
+	// Born hidden on desktop: the creation size is the unscaled 955x660, and
 	// showing it before the interface scale is applied flashes the wrong
 	// size (half size at 200%, hanging off a small screen at 75% auto).
 	// The applier shows it once the scaled size is in, unless the launch

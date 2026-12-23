@@ -36,7 +36,7 @@
     display: flex;
     align-items: center;
     width: 100%;
-    /* Fixed compact height: two card rows must still fit the 540px
+    /* Fixed compact height: two card rows must still fit the 660px
        window while this bar shows (see acclist.scss budget). */
     height: 2rem;
     margin: 0 0 0.35rem;

@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 /**
- * The fixed 955x540 window budget, read from the stylesheets themselves so
+ * The fixed 955x660 window budget, read from the stylesheets themselves so
  * a change to any one piece (card height, tag bar, action bar) that breaks
  * "exactly two rows fit, even with the tag filter bar showing" fails here
  * instead of on screen.
@@ -25,7 +25,7 @@ function numberIn(source: string, pattern: RegExp, label: string): number {
 }
 
 describe("fixed window layout budget", () => {
-  it("fits exactly two card rows in 540px with the tag filter bar showing", () => {
+  it("fits exactly two slim card rows in 660px with the tag filter bar showing", () => {
     const titleBar = 32;
     const frameBottom = 7;
     const rem = 12;
@@ -39,10 +39,19 @@ describe("fixed window layout budget", () => {
     const pillMarginTop = numberIn(actionbar, /margin:\s*([\d.]+)em auto/, "pill margin top") * pillFont;
     const pillMarginBottom = numberIn(actionbar, /margin:\s*[\d.]+em auto ([\d.]+)px/, "pill margin bottom");
     const gridViewport =
-      540 - titleBar - frameBottom - (tagHeight + tagMargin) -
+      660 - titleBar - frameBottom - (tagHeight + tagMargin) -
       (pillHeight + pillMarginTop + pillMarginBottom);
-    const factor = numberIn(acclist, /\(100cqw - 80px\) \/ 5 \* ([\d.]+)\)/, "card height factor");
-    const cardHeight = ((900 - 80) / 5) * factor;
+    // Slim card C: 148 wide centred in the 175px column ((955 - 32
+    // padding - 48 gaps) / 5), 240 tall by aspect ratio, photo 148x178.
+    const column = (955 - 80) / 5;
+    expect(column).toBe(175);
+    const cardWidth = (column * 148) / 175;
+    const cardHeight = (cardWidth * 240) / 148;
+    expect(cardWidth).toBe(148);
+    expect(cardHeight).toBe(240);
+    expect(acclist).toContain("width: calc((100% + 0.2em) * 148 / 175)");
+    expect(acclist).toContain("aspect-ratio: 148 / 240");
+    expect(acclist).toContain("aspect-ratio: 148 / 178");
     const twoRows = 16 + cardHeight + 12 + cardHeight + 16;
     expect(twoRows).toBeLessThanOrEqual(gridViewport);
     expect(twoRows + 12 + cardHeight).toBeGreaterThan(gridViewport);
@@ -71,14 +80,17 @@ describe("fixed window layout budget", () => {
     expect(emptyState).not.toContain("min-height: min(560px");
   });
 
-  it("card min-height has no floor that breaks the two-row budget", () => {
-    // A 135px floor outgrew the budget on narrow/short windows where the
-    // cqw term shrinks; the dvh cap keeps two rows inside the window.
+  it("card height cap keeps two rows inside a shorter window", () => {
+    // No min-height floor that outgrows the budget on narrow/short
+    // windows; the dvh cap (card, skeleton and drag placeholder alike)
+    // keeps two rows inside, and at the 660px design height it is
+    // exactly the 240px card.
     expect(acclist).not.toContain("max(135px");
-    const caps = acclist.match(/min-height: min\(calc\(\(100cqw - 80px\) \/ 5 \* 0\.94\), calc\(\(100dvh - 180px\) \/ 2\)\)/g);
+    const caps = acclist.match(/max-height: calc\(\(100dvh - 180px\) \/ 2\)/g);
     expect(caps?.length).toBe(3);
-    const twoRowsAt540 = 16 + Math.min(((900 - 80) / 5) * 0.94, (540 - 180) / 2) * 2 + 12 + 16;
-    expect(twoRowsAt540).toBeLessThanOrEqual(540 - 32 - 7 - 32 - 65);
+    expect((660 - 180) / 2).toBe(240);
+    const twoRowsAt660 = 16 + Math.min(240, (660 - 180) / 2) * 2 + 12 + 16;
+    expect(twoRowsAt660).toBeLessThanOrEqual(660 - 32 - 7 - 32 - 65);
   });
 
   it("drops toasts below the modal header zone while a modal is open", () => {

@@ -20,13 +20,12 @@
 {/if}
 
 <style lang="scss">
-  /* Anchored to `.acc_list_item`, the nearest positioned ancestor: `label.acc`
-     is deliberately left unpositioned, since the profile-image drop overlay
-     inside it already resolves against the same box. */
+  /* Anchored to `label.acc`, the positioned card: the dot sits on the
+     full-bleed photo's top-left corner, inside the card edge. */
   .live-session-badge {
     position: absolute;
-    top: 6px;
-    left: 6px;
+    top: 8px;
+    left: 8px;
     z-index: 3;
     width: 9px;
     height: 9px;
