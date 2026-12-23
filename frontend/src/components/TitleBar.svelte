@@ -6,17 +6,10 @@
     import { activeModal } from '../stores/modal'
     import { contextMenu } from '../stores/contextMenu'
     import { searchOverlayCtrl } from '../stores/searchOverlay'
-    import { Events, Window } from "@wailsio/runtime";
+    import { Window } from "@wailsio/runtime";
     import { gameMode } from '../stores/osCapabilities'
 
-    let maximised = false
     let escapeOwnedPopupOpen = false
-
-    const common = Events.Types.Common
-
-    async function refreshWindowState() {
-        maximised = await Window.IsMaximised()
-    }
 
     function refreshEscapeOwnedPopupOpen() {
         escapeOwnedPopupOpen = !!document.querySelector(
@@ -25,31 +18,14 @@
     }
 
     onMount(() => {
-        void refreshWindowState()
         refreshEscapeOwnedPopupOpen()
 
-        const tracked = [
-            common.WindowMinimise,
-            common.WindowUnMinimise,
-            common.WindowMaximise,
-            common.WindowUnMaximise,
-            common.WindowRestore,
-            common.WindowFullscreen,
-            common.WindowUnFullscreen,
-        ] as const
-
-        const unsubs = tracked.map((subscribedAs) =>
-            Events.On(subscribedAs, () => {
-                void refreshWindowState()
-            })
-        )
         const onUiStateChange = () => requestAnimationFrame(refreshEscapeOwnedPopupOpen)
         window.addEventListener("focusin", onUiStateChange, true)
         window.addEventListener("keydown", onUiStateChange, true)
         window.addEventListener("pointerdown", onUiStateChange, true)
 
         return () => {
-            for (const off of unsubs) off()
             window.removeEventListener("focusin", onUiStateChange, true)
             window.removeEventListener("keydown", onUiStateChange, true)
             window.removeEventListener("pointerdown", onUiStateChange, true)
@@ -128,20 +104,6 @@
                 <path d="M1 5h8" />
             </svg>
         </button>
-        {#if maximised}
-            <button type="button" class="win-btn win-btn-max" aria-label={$t("Aria_WindowRestore")} on:click={() => Window.Restore()}>
-                <svg class="win-btn__glyph win-btn__glyph--restore" viewBox="0 0 10 10" aria-hidden="true">
-                    <path d="M2.5 1.5h5v5h-5z" />
-                    <path d="M4.5 3.5h4v5h-5v-4" />
-                </svg>
-            </button>
-        {:else}
-            <button type="button" class="win-btn win-btn-max" aria-label={$t("Aria_WindowMaximize")} on:click={() => Window.Maximise()}>
-                <svg class="win-btn__glyph win-btn__glyph--max" viewBox="0 0 10 10" aria-hidden="true">
-                    <path d="M1.5 1.5h7v7h-7z" />
-                </svg>
-            </button>
-        {/if}
         {/if}
         <button type="button" class="win-btn win-btn-close" aria-label={$t("Aria_WindowClose")} on:click={() => Window.Close()}>
             <svg class="win-btn__glyph win-btn__glyph--close" viewBox="0 0 10 10" aria-hidden="true">

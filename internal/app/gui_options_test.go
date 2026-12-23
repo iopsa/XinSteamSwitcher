@@ -23,8 +23,8 @@ func TestMainWindowOptionsApplyBuildBrowserPolicy(t *testing.T) {
 	if got := opts.KeyBindings["Ctrl+Shift+I"] != nil; got != development {
 		t.Fatalf("Ctrl+Shift+I present = %v, want %v", got, development)
 	}
-	if opts.KeyBindings["F11"] == nil {
-		t.Fatal("KeyBindings missing F11")
+	if opts.KeyBindings["F11"] != nil {
+		t.Fatal("F11 fullscreen must stay off: the window is fixed-size")
 	}
 }
 

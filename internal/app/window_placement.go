@@ -23,18 +23,13 @@ const (
 	minVisibleWindowHeight = 32
 )
 
-// applySavedWindowPlacement puts the remembered size and position into the
-// options the main window is built from.
-//
-// The maximised flag is deliberately not turned into a StartState: the platform
-// layer maximises before it applies X/Y, leaving no restored bounds underneath.
-// registerWindowPlacement re-applies it once the window exists instead.
+// applySavedWindowPlacement puts the remembered position into the options
+// the main window is built from. Size is fixed (see mainWindowWidth), so a
+// remembered size or maximised flag from a resizable build is ignored.
 func applySavedWindowPlacement(opts *application.WebviewWindowOptions, saved platform.WindowPlacement, centered bool) {
 	if opts == nil || !saved.HasSize() {
 		return
 	}
-	opts.Width = max(saved.Width, opts.MinWidth)
-	opts.Height = max(saved.Height, opts.MinHeight)
 	if centered {
 		return
 	}
@@ -81,27 +76,20 @@ func registerWindowPlacement(app *application.App, win *application.WebviewWindo
 // Idempotent rather than once-only: the events it hangs off can arrive while
 // creation is still in flight, and a call that finds nothing to read has to
 // leave the job for the next one.
-func newPlacementFinisher(app *application.App, win *application.WebviewWindow, saved platform.WindowPlacement) func() {
+func newPlacementFinisher(app *application.App, win *application.WebviewWindow, _ platform.WindowPlacement) func() {
 	var (
 		mu     sync.Mutex
 		fitted bool
-		zoomed bool
 	)
 	return func() {
 		mu.Lock()
 		defer mu.Unlock()
-		// Even without a saved placement: the framework default size can
-		// exceed a small desktop (854x480, 640x480), and the window must
-		// start inside the work area there.
+		// Even without a saved placement: the fixed size can exceed a
+		// small desktop (854x480, 640x480) before the interface scale
+		// clamps it, and the window must start inside the work area.
+		// Maximise is never re-applied: the window is fixed-size now.
 		if !fitted {
 			fitted = fitWindowToScreens(app, win)
-		}
-		// Only once something has put the window on screen: maximising a window
-		// that started in the tray is the one thing a tray start asks not to
-		// happen.
-		if saved.Maximised && !zoomed && win.IsVisible() {
-			win.Maximise()
-			zoomed = true
 		}
 	}
 }

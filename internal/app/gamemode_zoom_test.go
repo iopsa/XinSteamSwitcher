@@ -12,6 +12,9 @@ type scaleStartupWindow struct {
 	application.Window
 	ready                   func(*application.WindowEvent)
 	minWidth, minHeight     int
+	maxWidth, maxHeight     int
+	width, height           int
+	resizable               bool
 	zoom                    float64
 	minSizeCalls, zoomCalls int
 }
@@ -33,6 +36,21 @@ func (w *scaleStartupWindow) SetMinSize(width, height int) application.Window {
 	return w
 }
 
+func (w *scaleStartupWindow) SetMaxSize(width, height int) application.Window {
+	w.maxWidth, w.maxHeight = width, height
+	return w
+}
+
+func (w *scaleStartupWindow) SetSize(width, height int) application.Window {
+	w.width, w.height = width, height
+	return w
+}
+
+func (w *scaleStartupWindow) SetResizable(b bool) application.Window {
+	w.resizable = b
+	return w
+}
+
 func (w *scaleStartupWindow) SetZoom(zoom float64) application.Window {
 	w.zoom = zoom
 	w.zoomCalls++
@@ -50,11 +68,13 @@ func TestInitialInterfaceScaleWaitsForRuntime(t *testing.T) {
 			t.Fatal("startup scaling is not waiting for the window runtime")
 		}
 		win.ready(nil)
-		if win.zoom != scale || win.minWidth != int(mainWindowMinWidth*scale) || win.minHeight != int(mainWindowMinHeight*scale) {
-			t.Fatalf("scale %v: zoom=%v min=%dx%d", scale, win.zoom, win.minWidth, win.minHeight)
+		wantW, wantH := fixedMainWindowSize(scale, application.Rect{})
+		if win.zoom != scale || win.width != wantW || win.height != wantH ||
+			win.minWidth != wantW || win.maxWidth != wantW || win.resizable {
+			t.Fatalf("scale %v: zoom=%v size=%dx%d min=%d max=%d resizable=%v", scale, win.zoom, win.width, win.height, win.minWidth, win.maxWidth, win.resizable)
 		}
 		win.ready(nil)
-		if win.minSizeCalls != 1 || win.zoomCalls != 1 {
+		if win.zoomCalls != 1 {
 			t.Fatal("runtime reload reapplied the startup scale")
 		}
 	}
@@ -160,6 +180,31 @@ func TestDesktopAutoZoomAllResolutions(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := desktopAutoZoom(tc.width, tc.height); got != tc.want {
 				t.Fatalf("desktopAutoZoom(%d,%d) = %v, want %v", tc.width, tc.height, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestFixedMainWindowSizePerResolution(t *testing.T) {
+	// Zoom is desktopAutoZoom for the screen; work area excludes taskbar.
+	for _, tc := range []struct {
+		name       string
+		zoom       float64
+		workArea   application.Rect
+		wantWidth  int
+		wantHeight int
+	}{
+		{"640x480", 0.75, application.Rect{Width: 640, Height: 440}, 640, 405},
+		{"854x480", 0.75, application.Rect{Width: 854, Height: 440}, 716, 405},
+		{"1280x720", 0.75, application.Rect{Width: 1280, Height: 680}, 716, 405},
+		{"1920x1080", 1, application.Rect{Width: 1920, Height: 1040}, 955, 540},
+		{"2560x1440", 1.35, application.Rect{Width: 2560, Height: 1400}, 1289, 729},
+		{"3840x2160", 2, application.Rect{Width: 3840, Height: 2120}, 1910, 1080},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			width, height := fixedMainWindowSize(tc.zoom, tc.workArea)
+			if width != tc.wantWidth || height != tc.wantHeight {
+				t.Fatalf("fixed = %dx%d, want %dx%d", width, height, tc.wantWidth, tc.wantHeight)
 			}
 		})
 	}

@@ -83,9 +83,39 @@ func applyInterfaceScale(win application.Window, scale float64) {
 		slog.Warn("game mode: could not read the screen, scaling to 2x", "err", err)
 	}
 	zoom := mainWindowZoom(scale, gameMode, width, height)
-	minWidth, minHeight := clampedMainWindowMinSize(zoom, workArea)
-	win.SetMinSize(minWidth, minHeight)
+	if gameMode {
+		minWidth, minHeight := clampedMainWindowMinSize(zoom, workArea)
+		win.SetMinSize(minWidth, minHeight)
+		win.SetZoom(zoom)
+		return
+	}
+	// Fixed size, adaptive to the screen: the 955x540 CSS layout scaled by
+	// the interface zoom, clamped to the work area so a 480p desktop gets
+	// a window that fits instead of hanging off the taskbar. Min = max =
+	// size plus DisableResize keeps it paten; moving to another monitor
+	// re-derives it for that screen.
+	fixedWidth, fixedHeight := fixedMainWindowSize(zoom, workArea)
+	win.SetMinSize(1, 1)
+	win.SetMaxSize(0, 0)
+	win.SetSize(fixedWidth, fixedHeight)
+	win.SetMinSize(fixedWidth, fixedHeight)
+	win.SetMaxSize(fixedWidth, fixedHeight)
+	win.SetResizable(false)
 	win.SetZoom(zoom)
+}
+
+// fixedMainWindowSize is the paten window size in DIP for a zoom: the CSS
+// layout size scaled, never larger than the work area.
+func fixedMainWindowSize(zoom float64, workArea application.Rect) (int, int) {
+	width := int(math.Round(mainWindowWidth * zoom))
+	height := int(math.Round(mainWindowHeight * zoom))
+	if workArea.Width > 0 {
+		width = min(width, workArea.Width)
+	}
+	if workArea.Height > 0 {
+		height = min(height, workArea.Height)
+	}
+	return max(width, 1), max(height, 1)
 }
 
 // clampedMainWindowMinSize scales the minimum with the interface zoom but

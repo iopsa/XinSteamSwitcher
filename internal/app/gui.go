@@ -63,9 +63,15 @@ func ResolvedLogLevel(p cli.Parsed) slog.Level {
 }
 
 const (
-	// 720x440 fits an 854x480 desktop's work area (480 minus the taskbar);
-	// applyInterfaceScale clamps it further on smaller screens such as
-	// 640x480 so the minimum never exceeds the monitor.
+	// The main window is a fixed size, not resizable: 955x540 CSS pixels
+	// is header + two rows of account cards (five columns of 175px tiles)
+	// + the floating action bar, so further accounts scroll inside the
+	// grid. applyInterfaceScale multiplies it by the interface zoom and
+	// clamps it to the monitor's work area, so the physical size adapts
+	// to every resolution from 480p to 4K while the layout never changes.
+	mainWindowWidth  = 955
+	mainWindowHeight = 540
+	// Smallest the fixed size may clamp to on a tiny desktop.
 	mainWindowMinWidth  = 720
 	mainWindowMinHeight = 440
 )
@@ -74,8 +80,16 @@ func mainWindowOptions(guiSettings platform.AppSettings, parsed cli.Parsed) appl
 	winOpts := application.WebviewWindowOptions{
 		Name:      "main",
 		Title:     "XinSteamSwitcher",
-		MinWidth:  mainWindowMinWidth,
-		MinHeight: mainWindowMinHeight,
+		Width:     mainWindowWidth,
+		Height:    mainWindowHeight,
+		MinWidth:  mainWindowWidth,
+		MinHeight: mainWindowHeight,
+		MaxWidth:  mainWindowWidth,
+		MaxHeight: mainWindowHeight,
+		// Fixed size: no resize drag, no maximise. Game Mode below is the
+		// one exception - it is fullscreen by definition.
+		DisableResize:       true,
+		MaximiseButtonState: application.ButtonDisabled,
 		Mac: application.MacWindow{
 			InvisibleTitleBarHeight: 50,
 			Backdrop:                application.MacBackdropTranslucent,
@@ -85,9 +99,6 @@ func mainWindowOptions(guiSettings platform.AppSettings, parsed cli.Parsed) appl
 		URL:              "/",
 		Frameless:        true,
 		EnableFileDrop:   true,
-		KeyBindings: map[string]func(application.Window){
-			"F11": func(window application.Window) { window.ToggleFullscreen() },
-		},
 	}
 	applyWindowSecurityPolicy(&winOpts, buildmode.IsDebugBuild())
 	// Stamped at creation rather than after: a window that opens capturable and is
@@ -112,6 +123,9 @@ func mainWindowOptions(guiSettings platform.AppSettings, parsed cli.Parsed) appl
 	if platform.InGamescopeSession() {
 		winOpts.StartState = application.WindowStateFullscreen
 		winOpts.InitialPosition = application.WindowCentered
+		winOpts.DisableResize = false
+		winOpts.MinWidth, winOpts.MinHeight = mainWindowMinWidth, mainWindowMinHeight
+		winOpts.MaxWidth, winOpts.MaxHeight = 0, 0
 	}
 	return winOpts
 }

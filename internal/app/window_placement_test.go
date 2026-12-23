@@ -14,8 +14,11 @@ func TestMainWindowOptionsRestoreSavedPlacement(t *testing.T) {
 
 	opts := mainWindowOptions(settings, cli.Parsed{})
 
-	if opts.Width != 1400 || opts.Height != 900 {
-		t.Fatalf("size = %dx%d, want 1400x900", opts.Width, opts.Height)
+	if opts.Width != mainWindowWidth || opts.Height != mainWindowHeight {
+		t.Fatalf("size = %dx%d, want fixed %dx%d", opts.Width, opts.Height, mainWindowWidth, mainWindowHeight)
+	}
+	if !opts.DisableResize || opts.MinWidth != mainWindowWidth || opts.MaxWidth != mainWindowWidth {
+		t.Fatalf("window must be fixed-size: disableResize=%v min=%d max=%d", opts.DisableResize, opts.MinWidth, opts.MaxWidth)
 	}
 	if opts.InitialPosition != application.WindowXY || opts.X != 300 || opts.Y != 120 {
 		t.Fatalf("position = %v %d,%d", opts.InitialPosition, opts.X, opts.Y)
@@ -25,8 +28,8 @@ func TestMainWindowOptionsRestoreSavedPlacement(t *testing.T) {
 func TestMainWindowOptionsWithoutSavedPlacement(t *testing.T) {
 	opts := mainWindowOptions(platform.AppSettings{}, cli.Parsed{})
 
-	if opts.Width != 0 || opts.Height != 0 {
-		t.Fatalf("size = %dx%d, want the framework default", opts.Width, opts.Height)
+	if opts.Width != mainWindowWidth || opts.Height != mainWindowHeight {
+		t.Fatalf("size = %dx%d, want fixed %dx%d", opts.Width, opts.Height, mainWindowWidth, mainWindowHeight)
 	}
 	if opts.X != 96 || opts.Y != 96 {
 		t.Fatalf("position = %d,%d, want the fixed corner", opts.X, opts.Y)
@@ -44,26 +47,26 @@ func TestMainWindowOptionsCentredKeepsSizeOnly(t *testing.T) {
 
 	opts := mainWindowOptions(settings, cli.Parsed{})
 
-	if opts.Width != 1400 || opts.Height != 900 {
-		t.Fatalf("size = %dx%d, want 1400x900", opts.Width, opts.Height)
+	if opts.Width != mainWindowWidth || opts.Height != mainWindowHeight {
+		t.Fatalf("size = %dx%d, want fixed %dx%d", opts.Width, opts.Height, mainWindowWidth, mainWindowHeight)
 	}
 	if opts.InitialPosition != application.WindowCentered {
 		t.Fatalf("InitialPosition = %v, want centered", opts.InitialPosition)
 	}
 }
 
-func TestMainWindowOptionsClampSavedSizeToMinimum(t *testing.T) {
+func TestMainWindowOptionsIgnoreSavedSize(t *testing.T) {
 	settings := platform.AppSettings{WindowWidth: 200, WindowHeight: 100}
 
 	opts := mainWindowOptions(settings, cli.Parsed{})
 
-	if opts.Width != mainWindowMinWidth || opts.Height != mainWindowMinHeight {
-		t.Fatalf("size = %dx%d, want the minimum %dx%d", opts.Width, opts.Height, mainWindowMinWidth, mainWindowMinHeight)
+	if opts.Width != mainWindowWidth || opts.Height != mainWindowHeight {
+		t.Fatalf("size = %dx%d, want fixed %dx%d", opts.Width, opts.Height, mainWindowWidth, mainWindowHeight)
 	}
 }
 
-// A saved placement must never become a StartState: the platform layer maximises
-// before it applies X/Y, which loses the restored bounds.
+// A saved maximised flag must never become a StartState: the window is
+// fixed-size and maximise is disabled.
 func TestMainWindowOptionsLeaveMaximiseToRuntime(t *testing.T) {
 	settings := platform.AppSettings{WindowWidth: 1400, WindowHeight: 900, WindowMaximised: true}
 
