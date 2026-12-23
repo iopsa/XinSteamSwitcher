@@ -59,7 +59,25 @@ func migrateLegacyWindowSettings(exeDir string) (AppSettings, string, bool, erro
 // applyStatsInstallerPreference consumes the legacy installer markers
 // (SendAnonymousStats.yes/.no). Statistics are local-only now, so the
 // markers only seed local collection on/off; nothing is ever sent.
-func applyStatsInstallerPreference(settings *AppSettings) (bool, error) {
+// settingsExisted reports whether a settings file was already on disk.
+// Installer markers are a first-install seed: on an upgrade they must not
+// override choices the user has since made in the app (the offline
+// checkbox, left unchecked on upgrade, used to write OfflineMode.no and
+// silently turn offline mode back off).
+func applyStatsInstallerPreference(settings *AppSettings, settingsExisted bool) (bool, error) {
+	if settingsExisted {
+		// Current installers write no stats markers; any present are
+		// stale leftovers. Report changed so they are cleared.
+		yes, err := installerMarkerPresent("SendAnonymousStats.yes")
+		if err != nil {
+			return false, err
+		}
+		no, err := installerMarkerPresent("SendAnonymousStats.no")
+		if err != nil {
+			return false, err
+		}
+		return yes || no, nil
+	}
 	if no, err := installerMarkerPresent("SendAnonymousStats.no"); err != nil {
 		return false, err
 	} else if no {
@@ -115,16 +133,22 @@ func clearInstallerMarkers(names ...string) {
 // applyOfflineInstallerPreference consumes the installer's OfflineMode
 // markers. The installer checkbox used to write them where nothing read
 // them, so the choice silently did nothing.
-func applyOfflineInstallerPreference(settings *AppSettings) (bool, error) {
+func applyOfflineInstallerPreference(settings *AppSettings, settingsExisted bool) (bool, error) {
 	if yes, err := installerMarkerPresent("OfflineMode.yes"); err != nil {
 		return false, err
 	} else if yes {
+		// An explicitly checked box is a choice made in this install.
 		settings.OfflineMode = true
 		return true, nil
 	}
 	if no, err := installerMarkerPresent("OfflineMode.no"); err != nil {
 		return false, err
 	} else if no {
+		if settingsExisted {
+			// Unchecked-on-upgrade (or a stale marker): keep the user's
+			// in-app choice. Still report changed so the marker clears.
+			return true, nil
+		}
 		settings.OfflineMode = false
 		return true, nil
 	}

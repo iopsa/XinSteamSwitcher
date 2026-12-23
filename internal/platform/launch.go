@@ -123,11 +123,13 @@ func (p *PlatformService) ResolvePlatformLaunch(platformKey string) (ResolvePlat
 				InitialPath:      filepath.Dir(found),
 			}, nil
 		}
-		if settings.PlatformExePaths == nil {
-			settings.PlatformExePaths = map[string]string{}
-		}
-		settings.PlatformExePaths[platformKey] = found
-		if err := saveSettingsAtomic(exeDir, settings); err != nil {
+		if err := UpdateAppSettings(exeDir, func(current *AppSettings) error {
+			if current.PlatformExePaths == nil {
+				current.PlatformExePaths = map[string]string{}
+			}
+			current.PlatformExePaths[platformKey] = found
+			return nil
+		}); err != nil {
 			return ResolvePlatformLaunchResult{}, err
 		}
 		return ResolvePlatformLaunchResult{
@@ -166,10 +168,6 @@ func (p *PlatformService) ConfirmPlatformExePath(platformKey, exeFullPath string
 	if err != nil {
 		return err
 	}
-	settings, err := loadSettings(exeDir)
-	if err != nil {
-		return err
-	}
 	raw, err := LoadPlatformsJSON(exeDir)
 	if err != nil {
 		return err
@@ -200,9 +198,11 @@ func (p *PlatformService) ConfirmPlatformExePath(platformKey, exeFullPath string
 	if strings.EqualFold(platformKey, "Steam") && saveSteamFolderFromExe != nil {
 		return saveSteamFolderFromExe(exeFullPath)
 	}
-	if settings.PlatformExePaths == nil {
-		settings.PlatformExePaths = map[string]string{}
-	}
-	settings.PlatformExePaths[platformKey] = filepath.Clean(exeFullPath)
-	return saveSettingsAtomic(exeDir, settings)
+	return UpdateAppSettings(exeDir, func(current *AppSettings) error {
+		if current.PlatformExePaths == nil {
+			current.PlatformExePaths = map[string]string{}
+		}
+		current.PlatformExePaths[platformKey] = filepath.Clean(exeFullPath)
+		return nil
+	})
 }

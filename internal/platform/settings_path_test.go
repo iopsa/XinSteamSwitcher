@@ -39,7 +39,7 @@ func TestLoadSettings_migratesExeRootToPortableUserData(t *testing.T) {
 	}
 }
 
-func TestSaveSettings_customUserDataUsesExeRoot(t *testing.T) {
+func TestSaveSettings_customUserDataUsesBootstrapDir(t *testing.T) {
 	setTestAppData(t)
 
 	dir := t.TempDir()
@@ -57,8 +57,15 @@ func TestSaveSettings_customUserDataUsesExeRoot(t *testing.T) {
 	if err := SaveAppSettings(exeDir, s); err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(exeDir, settingsfile.FileName)
+	bootstrap, err := settingsfile.BootstrapDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(bootstrap, settingsfile.FileName)
 	if _, err := os.Stat(want); err != nil {
-		t.Fatalf("expected settings at exe root %s: %v", want, err)
+		t.Fatalf("expected settings in bootstrap dir %s: %v", want, err)
+	}
+	if _, err := os.Stat(filepath.Join(exeDir, settingsfile.FileName)); !os.IsNotExist(err) {
+		t.Fatalf("settings must not be written beside the exe (Program Files is not writable unelevated), err=%v", err)
 	}
 }

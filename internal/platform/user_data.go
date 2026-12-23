@@ -80,9 +80,12 @@ func migrateLegacyUserDataDir(src, dst string) error {
 	}
 	return filepath.WalkDir(src, func(path string, de os.DirEntry, walkErr error) error {
 		if walkErr != nil {
-			if isUnderSkippedUserData(path, src) || isSkippableCopyErr(walkErr) {
+			if isUnderSkippedUserData(path, src) {
 				return nil
 			}
+			// Locked non-cache file: abort so the caller keeps using the
+			// legacy folder and retries next launch, instead of marking
+			// the migration done with files stranded behind.
 			return walkErr
 		}
 		rel, err := filepath.Rel(src, path)
@@ -117,9 +120,6 @@ func migrateLegacyUserDataDir(src, dst string) error {
 			return err
 		}
 		if err := copyFileVerbatim(path, target, info.Mode().Perm()); err != nil {
-			if isSkippableCopyErr(err) {
-				return nil
-			}
 			return err
 		}
 		return nil
@@ -287,15 +287,16 @@ func ResolveDestinationFromPicker(picked string) string {
 // InitDataPaths resolves and caches the user data directory. Call once at startup before other path consumers.
 func InitDataPaths(exeDir string) error {
 	exeDir = filepath.Clean(exeDir)
-	s, err := loadSettingsFromDisk(exeDir)
+	s, settingsPath, err := loadSettingsFromDiskAt(exeDir)
 	if err != nil {
 		return err
 	}
-	statsChanged, err := applyStatsInstallerPreference(&s)
+	settingsExisted := settingsPath != ""
+	statsChanged, err := applyStatsInstallerPreference(&s, settingsExisted)
 	if err != nil {
 		return err
 	}
-	offlineChanged, err := applyOfflineInstallerPreference(&s)
+	offlineChanged, err := applyOfflineInstallerPreference(&s, settingsExisted)
 	if err != nil {
 		return err
 	}
@@ -314,7 +315,7 @@ func InitDataPaths(exeDir string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 

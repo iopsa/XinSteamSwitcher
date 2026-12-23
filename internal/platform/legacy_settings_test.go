@@ -164,9 +164,9 @@ func TestInstallerStatsPreferenceIsConsumed(t *testing.T) {
 	}
 
 	ResetPathSingletonsForTest(exeDir)
-	if err := SaveAppSettings(exeDir, defaultSettings()); err != nil {
-		t.Fatal(err)
-	}
+	// No settings file yet: this is the first-install case installer
+	// markers seed. (On upgrade, with settings already present, markers
+	// must not override in-app choices.)
 	if err := InitDataPaths(exeDir); err != nil {
 		t.Fatal(err)
 	}

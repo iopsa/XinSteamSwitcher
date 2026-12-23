@@ -246,20 +246,21 @@ func (p *PlatformService) SetAppBackground(imagePath string) error {
 	if err != nil {
 		return err
 	}
-	s, err := loadSettings(exeDir)
-	if err != nil {
-		return err
-	}
-	s.AppBgImage = dstName
-	s.AppBgLuma = measureInstalledBg(dir, dstName)
-	if s.AppBgOpacity == nil {
-		opacity := defaultBgOpacity
-		s.AppBgOpacity = &opacity
-	}
-	if s.AppBgBlur < 0 {
-		s.AppBgBlur = defaultBgBlur
-	}
-	return saveSettingsAtomic(exeDir, s)
+	// UpdateAppSettings, not load+save: p.mu does not exclude the
+	// Steam-side writers, which hold only the settings lock, so a
+	// snapshot taken here could drop their fields on save.
+	return UpdateAppSettings(exeDir, func(s *AppSettings) error {
+		s.AppBgImage = dstName
+		s.AppBgLuma = measureInstalledBg(dir, dstName)
+		if s.AppBgOpacity == nil {
+			opacity := defaultBgOpacity
+			s.AppBgOpacity = &opacity
+		}
+		if s.AppBgBlur < 0 {
+			s.AppBgBlur = defaultBgBlur
+		}
+		return nil
+	})
 }
 
 func (p *PlatformService) ClearAppBackground() error {
@@ -279,15 +280,16 @@ func (p *PlatformService) ClearAppBackground() error {
 	if err != nil {
 		return err
 	}
-	s, err := loadSettings(exeDir)
-	if err != nil {
-		return err
-	}
-	s.AppBgImage = ""
-	s.AppBgOpacity = nil
-	s.AppBgBlur = 0
-	s.AppBgLuma = BackgroundLuma{}
-	return saveSettingsAtomic(exeDir, s)
+	// UpdateAppSettings, not load+save: p.mu does not exclude the
+	// Steam-side writers, which hold only the settings lock, so a
+	// snapshot taken here could drop their fields on save.
+	return UpdateAppSettings(exeDir, func(s *AppSettings) error {
+		s.AppBgImage = ""
+		s.AppBgOpacity = nil
+		s.AppBgBlur = 0
+		s.AppBgLuma = BackgroundLuma{}
+		return nil
+	})
 }
 
 func (p *PlatformService) SetAppBackgroundOpacity(opacity float64) error {
@@ -305,12 +307,13 @@ func (p *PlatformService) SetAppBackgroundOpacity(opacity float64) error {
 	if err != nil {
 		return err
 	}
-	s, err := loadSettings(exeDir)
-	if err != nil {
-		return err
-	}
-	s.AppBgOpacity = &opacity
-	return saveSettingsAtomic(exeDir, s)
+	// UpdateAppSettings, not load+save: p.mu does not exclude the
+	// Steam-side writers, which hold only the settings lock, so a
+	// snapshot taken here could drop their fields on save.
+	return UpdateAppSettings(exeDir, func(s *AppSettings) error {
+		s.AppBgOpacity = &opacity
+		return nil
+	})
 }
 
 func (p *PlatformService) SetAppBackgroundBlur(blur float64) error {
@@ -328,12 +331,13 @@ func (p *PlatformService) SetAppBackgroundBlur(blur float64) error {
 	if err != nil {
 		return err
 	}
-	s, err := loadSettings(exeDir)
-	if err != nil {
-		return err
-	}
-	s.AppBgBlur = blur
-	return saveSettingsAtomic(exeDir, s)
+	// UpdateAppSettings, not load+save: p.mu does not exclude the
+	// Steam-side writers, which hold only the settings lock, so a
+	// snapshot taken here could drop their fields on save.
+	return UpdateAppSettings(exeDir, func(s *AppSettings) error {
+		s.AppBgBlur = blur
+		return nil
+	})
 }
 
 func (p *PlatformService) SetAppBackgroundAlignment(alignment string) error {
@@ -346,12 +350,13 @@ func (p *PlatformService) SetAppBackgroundAlignment(alignment string) error {
 	if err != nil {
 		return err
 	}
-	s, err := loadSettings(exeDir)
-	if err != nil {
-		return err
-	}
-	s.AppBgAlignment = normalizeBackgroundAlignment(alignment)
-	return saveSettingsAtomic(exeDir, s)
+	// UpdateAppSettings, not load+save: p.mu does not exclude the
+	// Steam-side writers, which hold only the settings lock, so a
+	// snapshot taken here could drop their fields on save.
+	return UpdateAppSettings(exeDir, func(s *AppSettings) error {
+		s.AppBgAlignment = normalizeBackgroundAlignment(alignment)
+		return nil
+	})
 }
 
 func (p *PlatformService) SetAppBackgroundFit(fit string) error {
@@ -364,12 +369,13 @@ func (p *PlatformService) SetAppBackgroundFit(fit string) error {
 	if err != nil {
 		return err
 	}
-	s, err := loadSettings(exeDir)
-	if err != nil {
-		return err
-	}
-	s.AppBgFit = normalizeBackgroundFit(fit)
-	return saveSettingsAtomic(exeDir, s)
+	// UpdateAppSettings, not load+save: p.mu does not exclude the
+	// Steam-side writers, which hold only the settings lock, so a
+	// snapshot taken here could drop their fields on save.
+	return UpdateAppSettings(exeDir, func(s *AppSettings) error {
+		s.AppBgFit = normalizeBackgroundFit(fit)
+		return nil
+	})
 }
 
 func (p *PlatformService) GetPlatformBackground(platformKey string) (AppBackgroundInfo, error) {
@@ -433,25 +439,26 @@ func (p *PlatformService) SetPlatformBackground(platformKey, imagePath string) e
 	if err != nil {
 		return err
 	}
-	s, err := loadSettings(exeDir)
-	if err != nil {
-		return err
-	}
-	ps := s.PlatformBgs[platformKey]
-	ps.Image = dstName
-	ps.Luma = measureInstalledBg(dir, dstName)
-	if ps.Opacity == nil {
-		opacity := defaultBgOpacity
-		ps.Opacity = &opacity
-	}
-	if ps.Blur < 0 {
-		ps.Blur = defaultBgBlur
-	}
-	if s.PlatformBgs == nil {
-		s.PlatformBgs = make(map[string]PlatformBgSettings)
-	}
-	s.PlatformBgs[platformKey] = ps
-	return saveSettingsAtomic(exeDir, s)
+	// UpdateAppSettings, not load+save: p.mu does not exclude the
+	// Steam-side writers, which hold only the settings lock, so a
+	// snapshot taken here could drop their fields on save.
+	return UpdateAppSettings(exeDir, func(s *AppSettings) error {
+		ps := s.PlatformBgs[platformKey]
+		ps.Image = dstName
+		ps.Luma = measureInstalledBg(dir, dstName)
+		if ps.Opacity == nil {
+			opacity := defaultBgOpacity
+			ps.Opacity = &opacity
+		}
+		if ps.Blur < 0 {
+			ps.Blur = defaultBgBlur
+		}
+		if s.PlatformBgs == nil {
+			s.PlatformBgs = make(map[string]PlatformBgSettings)
+		}
+		s.PlatformBgs[platformKey] = ps
+		return nil
+	})
 }
 
 func (p *PlatformService) ClearPlatformBackground(platformKey string) error {
@@ -477,12 +484,13 @@ func (p *PlatformService) ClearPlatformBackground(platformKey string) error {
 	if err != nil {
 		return err
 	}
-	s, err := loadSettings(exeDir)
-	if err != nil {
-		return err
-	}
-	delete(s.PlatformBgs, platformKey)
-	return saveSettingsAtomic(exeDir, s)
+	// UpdateAppSettings, not load+save: p.mu does not exclude the
+	// Steam-side writers, which hold only the settings lock, so a
+	// snapshot taken here could drop their fields on save.
+	return UpdateAppSettings(exeDir, func(s *AppSettings) error {
+		delete(s.PlatformBgs, platformKey)
+		return nil
+	})
 }
 
 func (p *PlatformService) SetPlatformBackgroundOpacity(platformKey string, opacity float64) error {
@@ -519,15 +527,16 @@ func (p *PlatformService) updatePlatformBg(platformKey string, change func(*Plat
 	if err != nil {
 		return err
 	}
-	s, err := loadSettings(exeDir)
-	if err != nil {
-		return err
-	}
-	ps := s.PlatformBgs[platformKey]
-	change(&ps)
-	if s.PlatformBgs == nil {
-		s.PlatformBgs = make(map[string]PlatformBgSettings)
-	}
-	s.PlatformBgs[platformKey] = ps
-	return saveSettingsAtomic(exeDir, s)
+	// UpdateAppSettings, not load+save: p.mu does not exclude the
+	// Steam-side writers, which hold only the settings lock, so a
+	// snapshot taken here could drop their fields on save.
+	return UpdateAppSettings(exeDir, func(s *AppSettings) error {
+		ps := s.PlatformBgs[platformKey]
+		change(&ps)
+		if s.PlatformBgs == nil {
+			s.PlatformBgs = make(map[string]PlatformBgSettings)
+		}
+		s.PlatformBgs[platformKey] = ps
+		return nil
+	})
 }

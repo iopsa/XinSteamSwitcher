@@ -217,12 +217,14 @@ func FinalizeUserDataMove(exeDir, from, to string) {
 	// still existed) can go back to auto-detection. The pending marker
 	// keeps steering resolution here until the old folder is removed.
 	if settingsfile.IsDefaultUserDataDir(to, exeDir) {
-		if s, err := loadSettings(exeDir); err == nil &&
-			strings.EqualFold(filepath.Clean(strings.TrimSpace(s.UserDataPath)), to) {
-			s.UserDataPath = ""
-			if err := saveSettingsAtomic(exeDir, s); err != nil {
-				log.Printf("userdata move finalize: clearing stored path: %v", err)
+		err := UpdateAppSettings(exeDir, func(s *AppSettings) error {
+			if strings.EqualFold(filepath.Clean(strings.TrimSpace(s.UserDataPath)), to) {
+				s.UserDataPath = ""
 			}
+			return nil
+		})
+		if err != nil {
+			log.Printf("userdata move finalize: clearing stored path: %v", err)
 		}
 	}
 	go removeOldUserDataDirAfterExit(exeDir, from)
@@ -250,8 +252,19 @@ func resolveUserDataMoveCleanup(exeDir, cliFrom, cliTo string) (from, to string,
 	return pending.From, pending.To, true
 }
 
+// userDataMovePendingPath is where the pending-move marker lives: the
+// per-user bootstrap folder, never beside the exe (not writable for an
+// unelevated Program Files install) and never inside a user-data folder
+// (the old folder is deleted when the move finalizes).
+func userDataMovePendingPath() (string, error) {
+	dir, err := settingsfile.BootstrapDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, userDataMovePendingFileName), nil
+}
+
 func writeUserDataMovePending(exeDir, from, to string) error {
-	exeDir = filepath.Clean(exeDir)
 	from = filepath.Clean(strings.TrimSpace(from))
 	to = filepath.Clean(strings.TrimSpace(to))
 	if from == "" || to == "" {
@@ -261,8 +274,16 @@ func writeUserDataMovePending(exeDir, from, to string) error {
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(exeDir, userDataMovePendingFileName)
-	tmp, err := os.CreateTemp(exeDir, "udmove-pending-")
+	path, err := userDataMovePendingPath()
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	_ = hardenPrivatePath(dir)
+	tmp, err := os.CreateTemp(dir, "udmove-pending-")
 	if err != nil {
 		return err
 	}
@@ -287,12 +308,22 @@ func writeUserDataMovePending(exeDir, from, to string) error {
 		os.Remove(tmpPath)
 		return err
 	}
+	_ = hardenPrivatePath(path)
+	// The bootstrap marker supersedes any legacy exe-dir marker.
+	_ = os.Remove(filepath.Join(filepath.Clean(exeDir), userDataMovePendingFileName))
 	return nil
 }
 
 func loadUserDataMovePending(exeDir string) (userDataMovePending, bool) {
-	path := filepath.Join(filepath.Clean(exeDir), userDataMovePendingFileName)
-	b, err := os.ReadFile(path)
+	var b []byte
+	var err error
+	if path, pathErr := userDataMovePendingPath(); pathErr == nil {
+		b, err = os.ReadFile(path)
+	}
+	if len(b) == 0 {
+		// Legacy location beside the exe, written by older builds.
+		b, err = os.ReadFile(filepath.Join(filepath.Clean(exeDir), userDataMovePendingFileName))
+	}
 	if err != nil {
 		return userDataMovePending{}, false
 	}
@@ -309,9 +340,15 @@ func loadUserDataMovePending(exeDir string) (userDataMovePending, bool) {
 }
 
 func clearUserDataMovePending(exeDir string) {
-	path := filepath.Join(filepath.Clean(exeDir), userDataMovePendingFileName)
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		log.Printf("userdata move pending remove: %v", err)
+	var paths []string
+	if path, err := userDataMovePendingPath(); err == nil {
+		paths = append(paths, path)
+	}
+	paths = append(paths, filepath.Join(filepath.Clean(exeDir), userDataMovePendingFileName))
+	for _, path := range paths {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			log.Printf("userdata move pending remove: %v", err)
+		}
 	}
 }
 
@@ -380,8 +417,11 @@ func moveUserDataToResolved(dest string) error {
 	if err := validateUserDataMove(current, dest, exeDir); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dest, 0o755); err != nil {
+	if err := os.MkdirAll(dest, 0o700); err != nil {
 		return fmt.Errorf("create destination: %w", err)
+	}
+	if _, err := backupOverwrittenDestFiles(current, dest); err != nil {
+		return err
 	}
 	total, err := countUserDataCopyFiles(current)
 	if err != nil {
@@ -394,11 +434,10 @@ func moveUserDataToResolved(dest string) error {
 	}); err != nil {
 		return err
 	}
-	settings, err := loadSettings(exeDir)
-	if err != nil {
-		return err
+	var previousPath string
+	if s, err := loadSettings(exeDir); err == nil {
+		previousPath = s.UserDataPath
 	}
-	previousPath := settings.UserDataPath
 	// Pending marker first, then the settings switch: if either fails the
 	// app keeps running against the old folder with settings still naming
 	// it, instead of split-brain (settings naming the new folder while
@@ -409,12 +448,17 @@ func moveUserDataToResolved(dest string) error {
 	// Portable is stored as "no path" so the folder can travel with the
 	// exe; the pending marker steers auto-detection to it until the old
 	// folder is gone. Other destinations keep their absolute path.
-	if strings.EqualFold(dest, PortableUserDataDir(exeDir)) {
-		settings.UserDataPath = ""
-	} else {
-		settings.UserDataPath = dest
-	}
-	if err := saveSettingsAtomic(exeDir, settings); err != nil {
+	// Load-mutate-save under the settings lock: a snapshot taken before
+	// the (long) copy would drop fields another writer changed meanwhile.
+	if err := UpdateAppSettings(exeDir, func(settings *AppSettings) error {
+		previousPath = settings.UserDataPath
+		if strings.EqualFold(dest, PortableUserDataDir(exeDir)) {
+			settings.UserDataPath = ""
+		} else {
+			settings.UserDataPath = dest
+		}
+		return nil
+	}); err != nil {
 		clearUserDataMovePending(exeDir)
 		return err
 	}
@@ -429,8 +473,11 @@ func moveUserDataToResolved(dest string) error {
 	}); err != nil {
 		// Roll the settings switch back so this still-running process and
 		// the next launch agree on the old folder.
-		settings.UserDataPath = previousPath
-		if rbErr := saveSettingsAtomic(exeDir, settings); rbErr != nil {
+		rbErr := UpdateAppSettings(exeDir, func(settings *AppSettings) error {
+			settings.UserDataPath = previousPath
+			return nil
+		})
+		if rbErr != nil {
 			log.Printf("userdata move: restart failed (%v) and settings rollback failed: %v", err, rbErr)
 		}
 		clearUserDataMovePending(exeDir)
@@ -484,9 +531,9 @@ func copyUserDataTree(src, dst string, skipSettingsFile bool, onProgress userDat
 			if isUnderSkippedUserData(path, src) {
 				return nil
 			}
-			if isSkippableCopyErr(walkErr) {
-				return nil
-			}
+			// A locked/unreadable non-cache file aborts the move: skipping
+			// it silently and then deleting the old folder destroyed the
+			// only copy. Only the recreatable WebView caches may be left.
 			return walkErr
 		}
 		rel, err := filepath.Rel(src, path)
@@ -513,16 +560,16 @@ func copyUserDataTree(src, dst string, skipSettingsFile bool, onProgress userDat
 			return os.MkdirAll(target, 0o755)
 		}
 		if de.Type()&os.ModeSymlink != 0 {
-			return nil // symlinks are not carried across; the old folder keeps them until cleanup
+			// Not carried across, and cleanup deletes the old folder:
+			// abort rather than silently dropping the link (or, for a
+			// junction, the only pointer to its target).
+			return fmt.Errorf("user data contains a symlink that cannot be moved automatically: %s (remove it or move the data manually)", path)
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
 		if err := copyUserDataFile(path, target); err != nil {
-			if isSkippableCopyErr(err) {
-				return nil
-			}
-			return err
+			return fmt.Errorf("copy %s: %w (move aborted, old folder kept)", path, err)
 		}
 		done++
 		if onProgress != nil {
@@ -547,20 +594,67 @@ func isUnderSkippedUserData(path, src string) bool {
 			return true
 		}
 	}
+	// Snapshots of a previous move's overwritten destination files stay
+	// where they are; carrying them along would nest a backup per move.
+	if strings.HasPrefix(strings.ToLower(top), userDataMoveBackupPrefix) {
+		return true
+	}
+	if len(parts) == 1 && strings.EqualFold(top, userDataMovePendingFileName) {
+		return true
+	}
 	return false
 }
 
-func isSkippableCopyErr(err error) bool {
-	if err == nil {
-		return false
+const userDataMoveBackupPrefix = ".xss-move-backup-"
+
+// backupOverwrittenDestFiles snapshots every destination file the copy is
+// about to overwrite into dest/.xss-move-backup-<timestamp>/, preserving
+// relative paths. Moving onto an existing data folder used to overwrite it
+// with no confirmation and no way back. A failure aborts the move before
+// anything is overwritten. Returns the backup folder, or "" when nothing
+// would be overwritten.
+func backupOverwrittenDestFiles(src, dest string) (string, error) {
+	var rels []string
+	err := filepath.WalkDir(dest, func(path string, de os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(dest, path)
+		if err != nil || rel == "." {
+			return err
+		}
+		if isUnderSkippedUserData(path, dest) {
+			if de.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if de.IsDir() || !de.Type().IsRegular() {
+			return nil
+		}
+		if st, err := os.Stat(filepath.Join(src, rel)); err == nil && !st.IsDir() {
+			rels = append(rels, rel)
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
 	}
-	if isSkippableCopyErrPlatform(err) {
-		return true
+	if len(rels) == 0 {
+		return "", nil
 	}
-	s := strings.ToLower(err.Error())
-	return strings.Contains(s, "being used by another process") ||
-		strings.Contains(s, "the process cannot access the file") ||
-		strings.Contains(s, "resource busy")
+	backupDir := filepath.Join(dest, userDataMoveBackupPrefix+time.Now().Format("20060102-150405"))
+	for _, rel := range rels {
+		target := filepath.Join(backupDir, rel)
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			return "", err
+		}
+		if err := copyUserDataFile(filepath.Join(dest, rel), target); err != nil {
+			return "", fmt.Errorf("back up destination file %s before overwrite: %w", rel, err)
+		}
+	}
+	log.Printf("userdata move: %d existing destination file(s) backed up to %s", len(rels), backupDir)
+	return backupDir, nil
 }
 
 func copyUserDataFile(src, dst string) error {

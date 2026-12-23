@@ -18,7 +18,23 @@ const (
 	// and legacy data is never deleted automatically.
 	LegacyFileName        = "TcNo-Acc-Switcher.settings.json"
 	LegacyUserDataDirName = "TcNo Account Switcher"
+	// BootstrapDirName is the per-user folder beside the default user-data
+	// folder that holds the settings file when user data lives at a custom
+	// location, plus the user-data-move pending marker. It must sit outside
+	// every user-data folder: a marker/settings file inside the folder being
+	// moved away from would be deleted with it, and the old home beside the
+	// exe is not writable for an unelevated Program Files install.
+	BootstrapDirName = "XinSteamSwitcher-bootstrap"
 )
+
+// BootstrapDir returns the per-user bootstrap folder (see BootstrapDirName).
+func BootstrapDir() (string, error) {
+	cfg, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(cfg, BootstrapDirName), nil
+}
 
 // PortableUserDataDir returns {exeDir}/XinSteamSwitcher/.
 func PortableUserDataDir(exeDir string) string {
@@ -63,12 +79,19 @@ func DefaultSearchDirs(exeDir string) []string {
 
 // Discover finds an existing settings file. The new portable folder is
 // checked first, then the legacy portable folder, then new/legacy AppData,
-// then the exe dir (custom). In each folder the new settings filename wins
-// over the legacy one.
+// then the per-user bootstrap folder (custom user-data location), then the
+// exe dir (where older builds kept the custom-location settings file; it is
+// migrated to the bootstrap folder on load). In each folder the new
+// settings filename wins over the legacy one.
 func Discover(exeDir string) (path string, ok bool) {
 	exeDir = filepath.Clean(exeDir)
 	for _, dir := range DefaultSearchDirs(exeDir) {
 		if p, found := fileInDir(dir); found {
+			return p, true
+		}
+	}
+	if bootstrap, err := BootstrapDir(); err == nil {
+		if p, found := fileInDir(bootstrap); found {
 			return p, true
 		}
 	}

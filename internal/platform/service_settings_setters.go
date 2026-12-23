@@ -117,33 +117,61 @@ func (p *PlatformService) SetMinimizeOnSwitch(enabled bool) error {
 	})
 }
 
+// setAutostartPreference is a seam for tests.
+var setAutostartPreference = SetAutostartPreference
+
 func (p *PlatformService) SetStartTrayWithWindows(enabled bool) error {
-	var elevated bool
-	err := p.withSettingsWrite(func(s *AppSettings) error {
-		s.StartTrayWithWindows = enabled
-		elevated = s.AlwaysRunAsAdmin
-		return nil
-	})
-	if err != nil {
+	if err := security.RequireUnlocked(); err != nil {
 		return err
 	}
-	return SetAutostartPreference(enabled, elevated)
+	var previous, elevated bool
+	if err := p.withSettingsRead(func(s *AppSettings) error {
+		previous, elevated = s.StartTrayWithWindows, s.AlwaysRunAsAdmin
+		return nil
+	}); err != nil {
+		return err
+	}
+	// Side effect first, setting second: saving first left the setting
+	// claiming autostart was on/off when registration had failed. If the
+	// save then fails, roll the registration back to match the setting.
+	if err := setAutostartPreference(enabled, elevated); err != nil {
+		return err
+	}
+	if err := p.withSettingsWrite(func(s *AppSettings) error {
+		s.StartTrayWithWindows = enabled
+		return nil
+	}); err != nil {
+		_ = setAutostartPreference(previous, elevated)
+		return err
+	}
+	return nil
 }
 
 // SetAlwaysRunAsAdmin stores the preference and re-registers Windows startup,
 // which has to switch between a Run entry and an elevated logon task. It does not
 // elevate the running process; the frontend offers that restart.
 func (p *PlatformService) SetAlwaysRunAsAdmin(enabled bool) error {
-	var startTray bool
-	err := p.withSettingsWrite(func(s *AppSettings) error {
-		s.AlwaysRunAsAdmin = enabled
-		startTray = s.StartTrayWithWindows
-		return nil
-	})
-	if err != nil {
+	if err := security.RequireUnlocked(); err != nil {
 		return err
 	}
-	return SetAutostartPreference(startTray, enabled)
+	var startTray, previous bool
+	if err := p.withSettingsRead(func(s *AppSettings) error {
+		startTray, previous = s.StartTrayWithWindows, s.AlwaysRunAsAdmin
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := setAutostartPreference(startTray, enabled); err != nil {
+		return err
+	}
+	if err := p.withSettingsWrite(func(s *AppSettings) error {
+		s.AlwaysRunAsAdmin = enabled
+		return nil
+	}); err != nil {
+		_ = setAutostartPreference(startTray, previous)
+		return err
+	}
+	return nil
 }
 
 func (p *PlatformService) SetStartProgramCentered(enabled bool) error {

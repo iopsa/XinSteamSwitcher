@@ -17,7 +17,11 @@ const (
 // WriteFileAtomic writes data to path using a temp file in the same directory.
 func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	dirPerm := os.FileMode(0o755)
+	if perm&0o077 == 0 {
+		dirPerm = 0o700
+	}
+	if err := os.MkdirAll(dir, dirPerm); err != nil {
 		return err
 	}
 	f, err := os.CreateTemp(dir, ".atomic-*.tmp")
@@ -50,6 +54,11 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 		cleanup()
 		actionlog.Record("file:write", path, "", err)
 		return err
+	}
+	if perm&0o077 == 0 {
+		// chmod is a no-op for ACLs on Windows; restrict the DACL there.
+		// Best effort, as in platform.atomicWriteBytes.
+		_ = HardenPrivatePath(path)
 	}
 	actionlog.Record("file:write", path, "", nil)
 	return nil

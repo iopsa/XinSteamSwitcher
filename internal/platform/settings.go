@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,7 +18,10 @@ import (
 
 const settingsFileName = settingsfile.FileName
 
-// AppSettings is stored as indented JSON in the user data folder (default locations) or next to the executable when user data is custom.
+// AppSettings is stored as indented JSON in the user data folder (default
+// locations) or in the per-user bootstrap folder when user data is custom.
+// It used to sit next to the executable for custom locations, which an
+// unelevated Program Files install cannot write.
 type AppSettings struct {
 	Version int `json:"version"`
 
@@ -250,12 +255,19 @@ func resolveSettingsSavePath(exeDir string, s AppSettings) (string, error) {
 		return "", err
 	}
 	if settingsfile.IsDefaultUserDataDir(userDataDir, exeDir) {
-		if err := os.MkdirAll(userDataDir, 0o755); err != nil {
+		if err := os.MkdirAll(userDataDir, 0o700); err != nil {
 			return "", err
 		}
 		return filepath.Join(userDataDir, settingsFileName), nil
 	}
-	return filepath.Join(filepath.Clean(exeDir), settingsFileName), nil
+	bootstrap, err := settingsfile.BootstrapDir()
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(bootstrap, 0o700); err != nil {
+		return "", err
+	}
+	return filepath.Join(bootstrap, settingsFileName), nil
 }
 
 // LoadAppSettings reads XinSteamSwitcher.settings.json from the resolved location.
@@ -340,16 +352,10 @@ func loadSettingsFromDiskAt(exeDir string) (AppSettings, string, error) {
 	var raw map[string]json.RawMessage
 	var s AppSettings
 	if err := json.Unmarshal(data, &raw); err != nil {
-		if _, qErr := QuarantineCorruptSettingsFile(path); qErr != nil {
-			return AppSettings{}, "", fmt.Errorf("settings file %s is corrupt (%v) and could not be moved aside: %w", path, err, qErr)
-		}
-		return defaultSettings(), "", nil
+		return recoverCorruptSettings(exeDir, path, data, err)
 	}
 	if err := json.Unmarshal(data, &s); err != nil {
-		if _, qErr := QuarantineCorruptSettingsFile(path); qErr != nil {
-			return AppSettings{}, "", fmt.Errorf("settings file %s is corrupt (%v) and could not be moved aside: %w", path, err, qErr)
-		}
-		return defaultSettings(), "", nil
+		return recoverCorruptSettings(exeDir, path, data, err)
 	}
 	normalizeAppSettingsDefaults(&s, raw)
 
@@ -358,7 +364,7 @@ func loadSettingsFromDiskAt(exeDir string) (AppSettings, string, error) {
 		return AppSettings{}, "", err
 	}
 	if savePath != path {
-		if err := atomicWriteBytes(savePath, data, 0o644); err != nil {
+		if err := atomicWriteBytes(savePath, data, 0o600); err != nil {
 			return AppSettings{}, "", err
 		}
 		// A pre-rename settings file is a migration source: keep it. Other
@@ -369,6 +375,50 @@ func loadSettingsFromDiskAt(exeDir string) (AppSettings, string, error) {
 		path = savePath
 	}
 	return s, path, nil
+}
+
+var corruptUserDataPathRe = regexp.MustCompile(`"userDataPath"\s*:\s*("(?:\\.|[^"\\])*")`)
+
+// salvageUserDataPath pulls the custom user-data path out of a settings
+// file too corrupt to parse as JSON (truncated write, bad hand edit). It is
+// the one field whose loss strands everything else: defaults resolve to
+// AppData/portable and the custom folder, vault included, is orphaned.
+func salvageUserDataPath(data []byte) string {
+	m := corruptUserDataPathRe.FindSubmatch(data)
+	if m == nil {
+		return ""
+	}
+	p, err := strconv.Unquote(string(m[1]))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(p)
+}
+
+// recoverCorruptSettings quarantines a corrupt settings file and continues
+// on defaults, but carries a salvaged custom user-data path across and
+// persists the recovered settings immediately: leaving defaults only in
+// memory would lose the salvaged path again on the next launch, because
+// the quarantined file is no longer where Discover looks.
+func recoverCorruptSettings(exeDir, path string, data []byte, parseErr error) (AppSettings, string, error) {
+	if _, qErr := QuarantineCorruptSettingsFile(path); qErr != nil {
+		return AppSettings{}, "", fmt.Errorf("settings file %s is corrupt (%v) and could not be moved aside: %w", path, parseErr, qErr)
+	}
+	s := defaultSettings()
+	s.UserDataPath = salvageUserDataPath(data)
+	savePath, err := resolveSettingsSavePath(exeDir, s)
+	if err != nil {
+		return s, "", nil
+	}
+	encoded, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return s, "", nil
+	}
+	if err := atomicWriteBytes(savePath, encoded, 0o600); err != nil {
+		log.Printf("settings recovery: could not persist recovered settings to %q: %v", savePath, err)
+		return s, "", nil
+	}
+	return s, savePath, nil
 }
 
 func loadSettings(exeDir string) (AppSettings, error) {
@@ -501,7 +551,7 @@ func saveSettingsAtomicLocked(exeDir string, s AppSettings) error {
 		return err
 	}
 	data = mergeUnknownSettingsKeys(path, data)
-	if err := atomicWriteBytes(path, data, 0o644); err != nil {
+	if err := atomicWriteBytes(path, data, 0o600); err != nil {
 		return err
 	}
 
@@ -522,7 +572,14 @@ func saveSettingsAtomicLocked(exeDir string, s AppSettings) error {
 
 func atomicWriteBytes(path string, data []byte, perm os.FileMode) error {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	dirPerm := os.FileMode(0o755)
+	if perm&0o077 == 0 {
+		// A private file in a world-readable folder still leaks its name
+		// and, on Windows where chmod is a no-op, its contents through
+		// inherited ACLs; the folder gets the same treatment below.
+		dirPerm = 0o700
+	}
+	if err := os.MkdirAll(dir, dirPerm); err != nil {
 		return err
 	}
 	f, err := os.CreateTemp(dir, ".settings-*.tmp")
@@ -554,6 +611,15 @@ func atomicWriteBytes(path string, data []byte, perm os.FileMode) error {
 	if err := os.Rename(tmpPath, path); err != nil {
 		cleanup()
 		return err
+	}
+	if perm&0o077 == 0 {
+		// Unix chmod above does nothing on Windows; restrict the DACL to
+		// owner + SYSTEM there. Best effort: the file is already saved,
+		// and failing the save over ACLs on exotic filesystems (FAT
+		// portable drives) would be worse.
+		if err := hardenPrivatePath(path); err != nil {
+			log.Printf("settings: could not restrict permissions on %q: %v", path, err)
+		}
 	}
 	return nil
 }
