@@ -5,6 +5,7 @@ import {
 	  closeSteamGuardEnrollment,
   reduceSteamGuardModal,
   isPendingAccountId,
+  isUnrecoverablePendingStash,
   isStaleCapabilityError,
   SteamGuardCapabilityError,
   SteamGuardContentProtectionLease,
@@ -454,4 +455,15 @@ describe("recognising a superseded capability", () => {
 		expect(isStaleCapabilityError(null)).toBe(false);
 		expect(isStaleCapabilityError(undefined)).toBe(false);
 	});
+});
+
+describe("pending enrollment stash", () => {
+  it("offers discard only for a payload stash that cannot be opened", () => {
+    expect(isUnrecoverablePendingStash({ exists: true, hasPayload: true, recoverable: false })).toBe(true);
+    expect(isUnrecoverablePendingStash({ exists: true, hasPayload: true, recoverable: true })).toBe(false);
+    expect(isUnrecoverablePendingStash({ exists: true, hasPayload: false, recoverable: false })).toBe(false);
+    expect(isUnrecoverablePendingStash({ exists: false, hasPayload: false, recoverable: true })).toBe(false);
+    expect(isUnrecoverablePendingStash(null)).toBe(false);
+    expect(isUnrecoverablePendingStash(undefined)).toBe(false);
+  });
 });

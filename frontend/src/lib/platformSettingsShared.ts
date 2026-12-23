@@ -81,3 +81,27 @@ export function normalizeTrayMax(value: unknown, fallback: number): number {
   }
   return Math.min(TRAY_MAX_MAX, Math.max(TRAY_MAX_MIN, Math.trunc(n)));
 }
+
+/** The part of a backup/restore result that says whether it was partial. */
+export type BackupResultPartial = {
+  warning?: string;
+  skipped?: string[];
+};
+
+/**
+ * A backup/restore that skipped paths (symlinks/junctions, unreadable
+ * entries) finished, but it is not complete: the backend says so in
+ * `warning` (with the skipped paths in `skipped`), and reporting plain
+ * success would claim a completeness the archive does not have. Returns
+ * the warning to show, or null when the result is clean. A skipped list
+ * without a warning still counts as partial - the count is all the
+ * caller needs to phrase it.
+ */
+export function partialBackupWarning(
+  result: BackupResultPartial | null | undefined,
+): { warning: string; skippedCount: number } | null {
+  const warning = result?.warning?.trim() ?? "";
+  const skippedCount = result?.skipped?.length ?? 0;
+  if (!warning && skippedCount === 0) return null;
+  return { warning, skippedCount };
+}

@@ -24,6 +24,8 @@
     hasLaunchArgFlag,
     sanitizeSettingsPayload,
     isClosingMethodForcedPayload,
+    partialBackupWarning,
+    type BackupResultPartial,
   } from "../lib/platformSettingsShared";
   import { steamSwitchCoordinator } from "../lib/steam/switchCoordinator";
   import { formatWailsError } from "../lib/formatWailsError";
@@ -279,13 +281,32 @@
     }
   }
 
+  /**
+   * A partial backup/restore (paths skipped) is a warning carrying the
+   * backend's own explanation, never a plain success; success is only for
+   * a clean result.
+   */
+  function reportBackupResult(result: BackupResultPartial, successMessage: string, successDuration: number): void {
+    const partial = partialBackupWarning(result);
+    if (partial) {
+      pushToast({
+        type: "warning",
+        title: "",
+        message: partial.warning || $t("Toast_BackupRestorePartialSkipped", { count: partial.skippedCount }),
+        duration: 12000,
+      });
+      return;
+    }
+    pushToast({ type: "success", title: "", message: successMessage, duration: successDuration });
+  }
+
   async function onBackup(everything: boolean): Promise<void> {
     // Backup and restore share the same config/userdata; never run both.
     if (backingUp || restoringBackup) return;
     backingUp = true;
     try {
-      await Wails.BackupPlatform(name, everything);
-      pushToast({ type: "success", title: "", message: $t("Done"), duration: 4000 });
+      const result = await Wails.BackupPlatform(name, everything);
+      reportBackupResult(result, $t("Done"), 4000);
     } catch (e) {
       pushToast({
         type: "error",
@@ -328,14 +349,15 @@
       });
       if (!ok) return;
       const result = await Wails.RestoreLatestPlatformBackup(name);
-      pushToast({
-        type: "success",
-        title: "",
-        message: result.safetyBackupPath
+      // The partial-restore warning already names the safety backup, so it
+      // replaces the success message rather than sitting beside it.
+      reportBackupResult(
+        result,
+        result.safetyBackupPath
           ? $t("Toast_RestoreCompleteWithSafety", { path: result.safetyBackupPath })
           : $t("Toast_RestoreComplete"),
-        duration: 8000,
-      });
+        8000,
+      );
     } catch (e) {
       pushToast({
         type: "error",

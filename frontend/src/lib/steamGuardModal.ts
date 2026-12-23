@@ -279,6 +279,26 @@ export type SteamGuardPromotion = {
   registryUpdated: boolean;
 };
 
+/**
+ * The account's emergency enrollment stash: the sealed copy of a pending
+ * authenticator secret kept so an interrupted setup can resume. Recoverable
+ * is false when a payload stash exists but cannot be opened (corrupt, or
+ * sealed under an outer layer that has since changed) - the state that
+ * blocks resuming or restarting enrollment until the stash is discarded.
+ */
+export type SteamGuardPendingStashState = {
+  exists: boolean;
+  hasPayload: boolean;
+  recoverable: boolean;
+};
+
+/** Only a payload stash that cannot be opened is worth offering to discard. */
+export function isUnrecoverablePendingStash(
+  state: SteamGuardPendingStashState | null | undefined,
+): boolean {
+  return state?.exists === true && state.hasPayload === true && state.recoverable === false;
+}
+
 export type SteamEnrollmentStep = "not-started" | "recovery" | "confirmation" | "complete" | "blocked";
 
 export function steamEnrollmentStep(status: SteamEnrollmentStatus): SteamEnrollmentStep {
@@ -504,6 +524,16 @@ export type SteamGuardModalController = {
 		confirmationCode: string,
 	  ) => Promise<SteamEnrollmentStatus>;
 	  cancelSteamGuardEnrollment?: (accountId: string, capability: string) => Promise<void>;
+  steamGuardPendingStashState?: (
+    accountId: string,
+    capability: string,
+  ) => Promise<SteamGuardPendingStashState>;
+  /**
+   * Deletes the pending enrollment stash. It may hold the only copy of a
+   * pending secret, so callers must confirm with the user first - this is
+   * never an automatic cleanup.
+   */
+  discardSteamGuardPendingStash?: (accountId: string, capability: string) => Promise<void>;
 	  showEnrollmentBackupWarning?: () => Promise<void>;
 	  captureQrFromSteam?: (accountId: string, capability: string) => Promise<SteamGuardQRScanResult>;
 	  /**
