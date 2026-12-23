@@ -29,7 +29,8 @@
       prefetchPage({ page: "platform-settings", platformName: cur.platformName });
     } else {
       prefetchPage({ page: "settings" });
-      void import("../components/GeneralSettingsBlock.svelte");
+      void import("../components/ThemeSettings.svelte");
+      void import("../components/SystemSettings.svelte");
     }
   }
 

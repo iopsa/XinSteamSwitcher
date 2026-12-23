@@ -49,5 +49,6 @@ export function prefetchPage(route: Route): void {
 /** Prefetch routes users open often from the Steam account page. */
 export function prefetchCommonPages(): void {
   prefetchPage({ page: "settings" });
-  void import("../components/GeneralSettingsBlock.svelte");
+  void import("../components/ThemeSettings.svelte");
+  void import("../components/SystemSettings.svelte");
 }

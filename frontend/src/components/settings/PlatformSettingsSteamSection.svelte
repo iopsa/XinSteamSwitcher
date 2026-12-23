@@ -30,6 +30,10 @@
   export let silentOn: boolean = false;
   export let steamOfflineOn: boolean = false;
   export let closingMethodUiLocked: boolean = false;
+  /** Which sidebar category this instance renders; "all" keeps the old full list. */
+  export let category: "all" | "steam" | "guard" = "all";
+  $: showSteam = category === "all" || category === "steam";
+  $: showGuard = category === "all" || category === "guard";
 
   const dispatch = createEventDispatcher();
   let stateOpen = false;
@@ -54,6 +58,7 @@
 </script>
 
 
+{#if showSteam}
 <SettingsGroup title={$t("Settings_Header_GeneralSettings")}>
   <div class="settings-grid">
     {#if $capabilities.shortcuts}
@@ -103,7 +108,9 @@
     {/if}
   </div>
 </SettingsGroup>
+{/if}
 
+{#if showSteam}
 <SettingsGroup title={$t("Settings_Header_AccountDisplay")}>
   <div class="settings-grid">
     <SettingsToggle
@@ -184,9 +191,11 @@
   </div>
 
 </SettingsGroup>
+{/if}
 
 <!-- Everything here needs an authenticated Steam session, so it is grouped apart
      from the display toggles that work on any account. -->
+{#if showGuard}
 <SettingsGroup title={$t("Settings_Header_SteamGuardAuth")}>
   <!-- One row: the three are alternatives of the same kind, and stacked they
        read as three unrelated features. Each is independent - any one being on
@@ -225,7 +234,9 @@
     />
   </div>
 </SettingsGroup>
+{/if}
 
+{#if showSteam}
 <SettingsGroup title={$t("Settings_Header_LaunchOptions")}>
   <div class="settings-grid">
     <SettingsToggle
@@ -313,9 +324,13 @@
     </div>
   </SettingsField>
 </SettingsGroup>
+{/if}
 
+{#if showGuard}
 <SteamGuardSettingsSection />
+{/if}
 
+{#if showSteam}
 <SettingsGroup title={$t("Settings_Header_TraySettings")}>
   <SettingsField label={$t("Settings_TrayMax")} forId="ps-tray-max">
     <input
@@ -337,7 +352,9 @@
     />
   </SettingsField>
 </SettingsGroup>
+{/if}
 
+{#if showSteam}
 <SettingsGroup title={$t("Settings_Header_ProfileImages")}>
   <div class="settings-grid">
     <SettingsToggle
@@ -366,10 +383,12 @@
     />
   </SettingsField>
 </SettingsGroup>
+{/if}
 
 <!-- The closing-method picker is the only thing left in this group, so the
      group itself goes when the picker does rather than leaving a bare heading. -->
 {#if $capabilities.closingMethods && !closingMethodUiLocked}
+{#if showSteam}
   <SettingsGroup title={$t("Settings_Header_ProcessManagement")}>
     <ProcessMethodDropdown
       values={closingValues}
@@ -383,6 +402,7 @@
       }}
     />
   </SettingsGroup>
+{/if}
 {/if}
 
 <style lang="scss">

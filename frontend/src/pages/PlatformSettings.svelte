@@ -4,8 +4,10 @@
   import { t } from "../stores/i18n";
   import { openConfirm, openFolderPicker } from "../stores/modal";
   import { pushToast } from "../stores/toast";
-  import GeneralSettingsBlock from "../components/GeneralSettingsBlock.svelte";
-  import SettingsSearch from "../components/settings/SettingsSearch.svelte";
+  import ThemeSettings from "../components/ThemeSettings.svelte";
+  import SystemSettings from "../components/SystemSettings.svelte";
+  import SettingsSidebar from "../components/settings/SettingsSidebar.svelte";
+  import { settingsCategories } from "../lib/settingsCategories";
   import PlatformSettingsSteamSection from "../components/settings/PlatformSettingsSteamSection.svelte";
   import PlatformSettingsToolsSection from "../components/settings/PlatformSettingsToolsSection.svelte";
   import { settingsFilter } from "../lib/settingsFilter";
@@ -53,6 +55,10 @@
 
   let query = "";
   let visibleGroups = -1;
+  let activeCategory = "appearance";
+  $: searching = query.trim().length > 0;
+  $: activeCategoryMeta =
+    settingsCategories.find((c) => c.id === activeCategory) ?? settingsCategories[0];
 
   $: silentOn =
     steamSettings
@@ -358,62 +364,109 @@
 </script>
 
 <div class="main-content settings-page" use:controllerSpatialNavigation>
-  <SettingsSearch bind:value={query} on:escape={() => navigateBackLikeButton()} />
+  <div class="settings-shell">
+    <SettingsSidebar
+      categories={settingsCategories}
+      active={activeCategory}
+      bind:query
+      on:select={(e) => (activeCategory = e.detail)}
+      on:escape={() => navigateBackLikeButton()}
+    />
 
-  <div
-    class="settings-sections"
-    use:settingsFilter={query}
-    on:filtered={(e) => (visibleGroups = e.detail)}
-  >
-    {#if loadError}
-      <p class="platform-settings-err">{loadError}</p>
-    {/if}
+    <div
+      class="settings-panel-wrap settings-sections"
+      use:settingsFilter={query}
+      on:filtered={(e) => (visibleGroups = e.detail)}
+    >
+      {#if loadError}
+        <p class="platform-settings-err">{loadError}</p>
+      {/if}
 
-    <h1 class="SettingsHeader">{$t("Settings_Header_Platform", { platformName: name })}</h1>
+      {#if !searching}
+        <h2 class="settings-panel__title">{$t(activeCategoryMeta.labelKey)}</h2>
+        <p class="settings-panel__desc">{$t(activeCategoryMeta.descKey)}</p>
+      {/if}
 
-    {#if steamSettings}
-      <PlatformSettingsSteamSection
-        {name}
-        {steamSettings}
-        {hasDesktopShortcut}
-        {silentOn}
-        {steamOfflineOn}
-        {closingMethodUiLocked}
-        on:save={onSteamSave}
-        on:saveImmediate={onSteamSaveImmediate}
-        on:toggleDesktopShortcut={onToggleDesktopShortcut}
-      />
-    {/if}
+      <div class="settings-panel" hidden={!searching && activeCategory !== "appearance"}>
+        <div class="settings-panel__card"><ThemeSettings /></div>
+      </div>
 
-    {#if steamSettings}
-      <PlatformSettingsToolsSection
-        {name}
-        {installFolder}
-        {hasBackupFolders}
-        {backingUp}
-        {restoringBackup}
-        on:pickFolder={onPickFolder}
-        on:reset={onReset}
-        on:backup={(e) => onBackup(e.detail.everything)}
-        on:openBackupFolder={onOpenBackupFolder}
-        on:restoreLatestBackup={onRestoreLatestBackup}
-        on:refreshVac={onRefreshVac}
-        on:refreshImages={onRefreshImages}
-        on:openFolder={onOpenFolder}
-      />
+      <div class="settings-panel" hidden={!searching && activeCategory !== "behavior"}>
+        <div class="settings-panel__card"><SystemSettings category="behavior" /></div>
+      </div>
 
-      <hr class="settings-divider" />
+      <div class="settings-panel" hidden={!searching && activeCategory !== "security"}>
+        <div class="settings-panel__card"><SystemSettings category="security" /></div>
+      </div>
 
-      <!-- h1, like the platform heading above the rule: both name a page-level
-           section, and h2 is what the groups inside them use. -->
-      <h1 class="SettingsHeader">{$t("Settings_Header_AppWide")}</h1>
-      <GeneralSettingsBlock />
-    {/if}
+      <div class="settings-panel" hidden={!searching && activeCategory !== "steam"}>
+        <div class="settings-panel__card">
+          {#if steamSettings}
+            <PlatformSettingsSteamSection
+              {name}
+              {steamSettings}
+              {hasDesktopShortcut}
+              {silentOn}
+              {steamOfflineOn}
+              {closingMethodUiLocked}
+              category="steam"
+              on:save={onSteamSave}
+              on:saveImmediate={onSteamSaveImmediate}
+              on:toggleDesktopShortcut={onToggleDesktopShortcut}
+            />
+          {/if}
+        </div>
+      </div>
+
+      <div class="settings-panel" hidden={!searching && activeCategory !== "guard"}>
+        <div class="settings-panel__card">
+          {#if steamSettings}
+            <PlatformSettingsSteamSection
+              {name}
+              {steamSettings}
+              {hasDesktopShortcut}
+              {silentOn}
+              {steamOfflineOn}
+              {closingMethodUiLocked}
+              category="guard"
+              on:save={onSteamSave}
+              on:saveImmediate={onSteamSaveImmediate}
+              on:toggleDesktopShortcut={onToggleDesktopShortcut}
+            />
+          {/if}
+        </div>
+      </div>
+
+      <div class="settings-panel" hidden={!searching && activeCategory !== "tools"}>
+        <div class="settings-panel__card">
+          {#if steamSettings}
+            <PlatformSettingsToolsSection
+              {name}
+              {installFolder}
+              {hasBackupFolders}
+              {backingUp}
+              {restoringBackup}
+              on:pickFolder={onPickFolder}
+              on:reset={onReset}
+              on:backup={(e) => onBackup(e.detail.everything)}
+              on:openBackupFolder={onOpenBackupFolder}
+              on:restoreLatestBackup={onRestoreLatestBackup}
+              on:refreshVac={onRefreshVac}
+              on:refreshImages={onRefreshImages}
+              on:openFolder={onOpenFolder}
+            />
+          {/if}
+          <SystemSettings category="tools" />
+        </div>
+      </div>
+
+      {#if visibleGroups === 0}
+        <p class="settings-empty">{$t("Settings_SearchNoResults", { query })}</p>
+      {:else if !searching}
+        <p class="settings-panel__foot">{$t("Settings_ChangesSaveAutomatically")}</p>
+      {/if}
+    </div>
   </div>
-
-  {#if visibleGroups === 0}
-    <p class="settings-empty">{$t("Settings_SearchNoResults", { query })}</p>
-  {/if}
 </div>
 
 <style lang="scss">

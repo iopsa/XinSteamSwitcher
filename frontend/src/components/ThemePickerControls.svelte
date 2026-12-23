@@ -118,7 +118,10 @@
       on:click={() => void pickTheme($currentThemeId === "Light" ? "Dark" : "Light")}
     >
       <svg class="theme-slider-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10Zm0-15 1 3h-2l1-3Zm0 20-1-3h2l-1 3ZM2 12l3-1v2l-3-1Zm20 0-3 1v-2l3 1ZM4.9 4.9l2.8 1.4-1.4 1.4L4.9 4.9Zm14.2 14.2-2.8-1.4 1.4-1.4 1.4 2.8ZM19.1 4.9l-1.4 2.8-1.4-1.4 2.8-1.4ZM4.9 19.1l1.4-2.8 1.4 1.4-2.8 1.4Z"/></svg>
-      <span class="theme-slider-knob" aria-hidden="true"></span>
+      <span class="theme-slider-knob" aria-hidden="true">
+        <svg class="theme-slider-knob-icon is-sun" viewBox="0 0 24 24"><path d="M12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10Zm0-15 1 3h-2l1-3Zm0 20-1-3h2l-1 3ZM2 12l3-1v2l-3-1Zm20 0-3 1v-2l3 1ZM4.9 4.9l2.8 1.4-1.4 1.4L4.9 4.9Zm14.2 14.2-2.8-1.4 1.4-1.4 1.4 2.8ZM19.1 4.9l-1.4 2.8-1.4-1.4 2.8-1.4ZM4.9 19.1l1.4-2.8 1.4 1.4-2.8 1.4Z"/></svg>
+        <svg class="theme-slider-knob-icon is-moon" viewBox="0 0 24 24"><path d="M20.4 14.2A8.5 8.5 0 0 1 9.8 3.6a.6.6 0 0 0-.8-.8 10 10 0 1 0 12.2 12.2.6.6 0 0 0-.8-.8Z"/></svg>
+      </span>
       <svg class="theme-slider-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.4 14.2A8.5 8.5 0 0 1 9.8 3.6a.6.6 0 0 0-.8-.8 10 10 0 1 0 12.2 12.2.6.6 0 0 0-.8-.8Z"/></svg>
     </button>
   </div>
@@ -248,7 +251,7 @@
     width: 18px;
     height: 18px;
     fill: currentColor;
-    opacity: 0.85;
+    opacity: 0.35;
     z-index: 1;
   }
   .theme-slider-knob {
@@ -263,5 +266,23 @@
   }
   .theme-slider.is-light .theme-slider-knob {
     transform: translateX(38px);
+  }
+  .theme-slider-knob-icon {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: 17px;
+    height: 17px;
+    fill: #1a1206;
+    transition: opacity 0.15s ease;
+  }
+  .theme-slider-knob-icon.is-moon {
+    opacity: 0;
+  }
+  .theme-slider.is-light .theme-slider-knob-icon.is-sun {
+    opacity: 0;
+  }
+  .theme-slider.is-light .theme-slider-knob-icon.is-moon {
+    opacity: 1;
   }
 </style>

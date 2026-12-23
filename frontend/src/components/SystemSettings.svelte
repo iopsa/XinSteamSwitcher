@@ -50,6 +50,12 @@
   import { createToggle } from "../lib/useToggleSetting";
   import { openMoveUserDataModal, openUserDataFolder, openStatsModal } from "../lib/settingsOperations";
 
+  /** Which sidebar category this instance renders; "all" keeps the old full list. */
+  export let category: "all" | "behavior" | "security" | "tools" = "all";
+  $: showBehavior = category === "all" || category === "behavior";
+  $: showSecurity = category === "all" || category === "security";
+  $: showTools = category === "all" || category === "tools";
+
   // The backend build config is the single source for the version; when it
   // cannot be read, show a dash rather than a hardcoded number that goes
   // stale on the next release.
@@ -528,9 +534,9 @@
     void PlatformService.GetUserDataLocation()
       .then((v) => { userDataPath = v || ""; })
       .catch(() => { userDataPath = ""; });
-    void refreshSecurity();
-    void refreshSteamShortcut();
-    if ($capabilities.shortcuts) {
+    if (showSecurity) void refreshSecurity();
+    if (showBehavior) void refreshSteamShortcut();
+    if (showBehavior && $capabilities.shortcuts) {
       void desktopHomeShortcut.init();
     }
   });
@@ -540,6 +546,7 @@
   });
 </script>
 
+{#if showBehavior}
 <SettingsGroup title={$t("Settings_Header_GeneralSettings")}>
   <div class="settings-grid">
     <SettingsToggle
@@ -598,7 +605,9 @@
     </button>
   </SettingsField>
 </SettingsGroup>
+{/if}
 
+{#if showSecurity}
 <SettingsGroup title={$t("Settings_Header_Privacy")}>
   <div class="settings-grid">
     {#if $capabilities.screenCaptureExclusion}
@@ -640,7 +649,9 @@
     </div>
   </div>
 </SettingsGroup>
+{/if}
 
+{#if showBehavior}
 <SettingsGroup title={$t("Settings_Header_System")}>
   <p class="settings-note settings-path">{$t("Settings_CurrentDataLocation", { path: userDataPath || "…" })}</p>
   <p class="settings-links">
@@ -710,7 +721,9 @@
     <p class="settings-note" transition:collapse={{ duration: DUR.fast }}>{$t(notice)}</p>
   {/each}
 </SettingsGroup>
+{/if}
 
+{#if showSecurity}
 <SettingsGroup title={$t("Settings_Header_Security")}>
   <div class="settings-actions">
     {#if $securityStatus.appPasswordSet}
@@ -775,7 +788,9 @@
     </div>
   {/if}
 </SettingsGroup>
+{/if}
 
+{#if showSecurity}
 <SettingsGroup title={$t("Settings_Header_StatsSharing")}>
   <div class="settings-grid">
     <div class="settings-stack">
@@ -797,10 +812,13 @@
     </button>
   </div>
 </SettingsGroup>
+{/if}
 
+{#if showTools}
 <SettingsGroup title={$t("Settings_Header_Program")}>
   <SettingsField label={formatAppVersion(currentVersion)} spread />
 </SettingsGroup>
+{/if}
 
 <style lang="scss">
   .hotkey-button {

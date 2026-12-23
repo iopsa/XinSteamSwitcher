@@ -347,3 +347,339 @@
   min-height: 34px;
   margin: 0;
 }
+
+/* --- Concept 2: sidebar categories + one panel --------------------------- */
+
+.settings-shell {
+  display: grid;
+  grid-template-columns: 15rem minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+  width: 100%;
+  max-width: 72rem;
+  margin-inline: auto;
+  padding-top: 0.75rem;
+}
+
+.settings-sidebar {
+  position: sticky;
+  top: 0.75rem;
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.25rem 0.25rem 0.75rem;
+}
+
+.settings-sidebar__title {
+  margin: 0;
+  color: var(--whiteSecondary);
+  font-size: 1.45rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.settings-sidebar__subtitle {
+  margin: 0 0 0.6rem;
+  color: var(--text-body-muted);
+  font-size: 0.85rem;
+}
+
+.settings-sidebar .settings-search {
+  margin: 0 0 0.7rem;
+  padding: 0.35rem 0.8rem;
+  border: 1px solid var(--border-bar-bg);
+  border-radius: var(--radius-pill);
+  background: var(--overlay-white-06);
+}
+
+.settings-sidebar .settings-search > input.settings-search__input {
+  max-width: none;
+  background: transparent;
+  border-bottom: 0;
+}
+
+.settings-sidebar__nav {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.settings-sidebar__item {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  width: 100%;
+  margin: 0;
+  padding: 0.62rem 0.9rem;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  box-shadow: none;
+  color: var(--whiteSecondary);
+  font-size: 0.95rem;
+  text-align: start;
+  cursor: pointer;
+  transition: background 0.12s ease-out;
+
+  svg {
+    flex: 0 0 auto;
+    width: 1rem;
+    height: 1rem;
+    fill: currentColor;
+    opacity: 0.75;
+  }
+
+  span:nth-child(2) {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  &:hover {
+    background: var(--overlay-white-06);
+  }
+
+  &.is-active {
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
+    font-weight: 600;
+
+    svg {
+      fill: var(--accent);
+      opacity: 1;
+    }
+  }
+}
+
+.settings-sidebar__chevron {
+  opacity: 0.45;
+}
+
+.settings-panel-wrap {
+  min-width: 0;
+}
+
+.settings-panel {
+  min-width: 0;
+}
+
+.settings-panel__title {
+  margin: 0.15rem 0 0.2rem;
+  color: var(--whiteSecondary);
+  font-size: 1.45rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.settings-panel__desc {
+  margin: 0 0 1rem;
+  color: var(--text-body-muted);
+  font-size: 0.9rem;
+}
+
+.settings-panel__card {
+  padding: 0.4rem 1.25rem 1rem;
+  border: 1px solid var(--border-bar-bg);
+  border-radius: var(--radius-card);
+  background: var(--overlay-white-06);
+}
+
+.settings-panel__foot {
+  margin: 0.9rem 0 0;
+  color: var(--text-body-muted);
+  font-size: 0.85rem;
+  text-align: center;
+}
+
+/* Inside a panel, groups are quiet sub-sections of the one card. */
+.settings-panel .settings-group + .settings-group {
+  margin-top: 1.1rem;
+}
+
+.settings-panel .SettingsHeader {
+  margin: 0.9rem 0 0.3rem;
+  padding: 0;
+  border-left: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.settings-panel .settings-grid {
+  grid-template-columns: 1fr;
+  gap: 0;
+}
+
+/* Label + description on the left, control on the right, hairline between. */
+.settings-panel .settings-toggle,
+.settings-panel .settings-field {
+  width: auto;
+  min-height: 3rem;
+  padding: 0.55rem 0.15rem;
+  border-bottom: 1px solid var(--overlay-white-08);
+  border-radius: 0;
+}
+
+.settings-panel .settings-toggle:hover {
+  background: transparent;
+}
+
+.settings-panel .settings-toggle > label.settings-toggle__label {
+  order: 1;
+  flex: 1 1 auto;
+  padding-inline: 0 0.75rem;
+  font-weight: 500;
+}
+
+.settings-panel .settings-toggle > .form-check {
+  order: 2;
+  margin-inline-start: auto;
+}
+
+.settings-panel .settings-field {
+  justify-content: space-between;
+}
+
+.settings-panel .settings-field__label {
+  font-weight: 500;
+}
+
+.settings-panel .settings-field__control {
+  margin-inline-start: auto;
+}
+
+.settings-panel .settings-field--wide .settings-field__control {
+  margin-inline-start: 0;
+}
+
+.settings-panel .settings-sub {
+  margin-inline-start: 0.15rem;
+}
+
+/* Switch pill replacing the square checkbox on settings toggles. */
+.settings-toggle .form-check input[type="checkbox"] + label,
+.steam-guard-control-row .form-check input[type="checkbox"] + label {
+  position: relative;
+  width: 46px;
+  height: 26px;
+  overflow: visible;
+  border: 1px solid var(--border-bar-bg);
+  border-radius: var(--radius-pill);
+  background: var(--overlay-white-12);
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+
+  &::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--whiteSecondary);
+    transition: transform var(--dur-fast) var(--ease-out);
+  }
+}
+
+.settings-toggle .form-check input[type="checkbox"]:checked + label,
+.steam-guard-control-row .form-check input[type="checkbox"]:checked + label {
+  border-color: var(--accent);
+  background: var(--accent);
+
+  &::after {
+    transform: translateX(20px);
+    background: var(--text-on-bright-bg, #fff);
+  }
+}
+
+.settings-toggle .form-check input[type="checkbox"] {
+  width: 46px;
+  height: 26px;
+}
+
+@media (max-width: 760px) {
+  .settings-shell {
+    grid-template-columns: 1fr;
+    gap: 0.5rem;
+  }
+
+  .settings-sidebar {
+    position: static;
+  }
+
+  .settings-sidebar__nav {
+    display: flex;
+    overflow-x: auto;
+    padding-bottom: 0.25rem;
+  }
+
+  .settings-sidebar__item {
+    width: auto;
+    flex: 0 0 auto;
+  }
+
+  .settings-sidebar__chevron {
+    display: none;
+  }
+}
+
+.settings-sidebar__item,
+.settings-sidebar .settings-search {
+  box-sizing: border-box;
+}
+
+/* Appearance controls read as the same label-left / control-right rows. */
+.settings-panel .theme-control-group {
+  display: grid;
+  gap: 0;
+}
+
+.settings-panel .theme-control-group .rowDropdown,
+.settings-panel .theme-control-group .accent-custom-picker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 3rem;
+  margin: 0;
+  padding: 0.55rem 0.15rem;
+  border-bottom: 1px solid var(--overlay-white-08);
+  font-weight: 500;
+}
+
+.settings-panel .theme-control-group > button {
+  justify-self: end;
+  margin: 0.55rem 0.15rem 0;
+}
+
+.settings-sidebar,
+.settings-sidebar__nav,
+.settings-sidebar__item,
+.settings-sidebar .settings-search {
+  min-width: 0;
+}
+
+.settings-sidebar__nav {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.settings-toggle .form-check input[type="checkbox"]:checked + label::after,
+.steam-guard-control-row .form-check input[type="checkbox"]:checked + label::after {
+  background: #fff;
+}
+
+.settings-panel .theme-control-group .rowDropdown,
+.settings-panel .theme-control-group .accent-custom-picker-row {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.settings-panel .cs2-states {
+  grid-template-columns: 1fr;
+}
+
+.settings-panel .settings-grid.cs2-states {
+  grid-template-columns: 1fr;
+}
+
+.settings-panel .settings-grid.cs2-states {
+  display: grid;
+  gap: 0;
+}
