@@ -1,33 +1,12 @@
 <script lang="ts">
-  import { tick } from "svelte";
-  import { viewportDropdown } from "../lib/actions/viewportDropdown";
-  import { DUR, scaleFade } from "../lib/animation";
-  import { dropdownDismiss } from "../lib/actions/dropdownDismiss";
   import { get } from "svelte/store";
   import { t } from "../stores/i18n";
   import { pushToast } from "../stores/toast";
   import { formatToastWithError } from "../lib/formatWailsError";
-  import {
-    currentThemeAccentKey,
-    currentThemeCustomAccentColor,
-    currentThemeId,
-    currentWindowsThemeAccentColor,
-    listThemes,
-    resolveThemeAccent,
-    setUserTheme,
-    setUserThemeAccentCustom,
-    setUserThemeAccentPreset,
-    supportsWindowsThemeAccent,
-    WINDOWS_THEME_ACCENT_KEY,
-  } from "../lib/themes";
+  import { currentThemeId, listThemes, setUserTheme } from "../lib/themes";
 
   const themes = listThemes();
-  const showWindowsAccent = supportsWindowsThemeAccent();
 
-  let accentOpen = false;
-  let accentToggleEl: HTMLButtonElement | null = null;
-  let accentMenuEl: HTMLUListElement | null = null;
-  let customAccentInput: HTMLInputElement | null = null;
   // The slider's requested position while a flip is still persisting: rapid
   // clicks toggle from what the user last asked for, not from the store,
   // which only moves once the queued write lands.
@@ -40,11 +19,6 @@
   $: currentTheme = themes.find((theme) => theme.id === $currentThemeId) ?? themes[0];
   $: effectiveTheme = themes.find((theme) => theme.id === effectiveThemeId) ?? currentTheme;
   $: effectiveThemeLabel = effectiveTheme?.label ?? "";
-  $: currentAccent = currentTheme
-    ? resolveThemeAccent(currentTheme.id, $currentThemeAccentKey, $currentThemeCustomAccentColor)
-    : null;
-  $: customAccentPreviewColor = $currentThemeCustomAccentColor || currentAccent?.color || "#ffffff";
-  $: windowsAccentPreviewColor = $currentWindowsThemeAccentColor || "#0078d4";
 
   function showSaveError(error: unknown): void {
     pushToast({
@@ -54,109 +28,12 @@
     });
   }
 
-  function accentMenuItems(): HTMLButtonElement[] {
-    return accentMenuEl
-      ? [...accentMenuEl.querySelectorAll<HTMLButtonElement>(".accent-dropdown-item:not(:disabled)")]
-      : [];
-  }
-
-  async function openAccentMenu(focusItem: boolean): Promise<void> {
-    accentOpen = true;
-    if (!focusItem) return;
-    await tick();
-    const items = accentMenuItems();
-    (items.find((item) => item.classList.contains("active")) ?? items[0])?.focus();
-  }
-
-  function closeAccentMenu(returnFocus: boolean): void {
-    accentOpen = false;
-    if (returnFocus) accentToggleEl?.focus();
-  }
-
-  function onAccentToggleKeydown(e: KeyboardEvent): void {
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    e.preventDefault();
-    void openAccentMenu(true);
-  }
-
-  function onAccentMenuKeydown(e: KeyboardEvent): void {
-    const items = accentMenuItems();
-    if (items.length === 0) return;
-    const idx = items.indexOf(document.activeElement as HTMLButtonElement);
-    let next: number | null = null;
-    if (e.key === "ArrowDown") next = idx < 0 ? 0 : (idx + 1) % items.length;
-    else if (e.key === "ArrowUp") next = idx < 0 ? items.length - 1 : (idx - 1 + items.length) % items.length;
-    else if (e.key === "Home") next = 0;
-    else if (e.key === "End") next = items.length - 1;
-    else if (e.key === "Tab") {
-      closeAccentMenu(false);
-      return;
-    }
-    if (next === null) return;
-    e.preventDefault();
-    items[next]?.focus();
-  }
-
   async function pickTheme(id: string): Promise<void> {
     requestedThemeId = id;
     try {
       await setUserTheme(id);
     } catch (e) {
       if (requestedThemeId === id) requestedThemeId = null;
-      showSaveError(e);
-    }
-    // Deliberately not closing the accent menu: flipping the theme slider
-    // is unrelated, and closing it under a focused menu item dropped focus.
-  }
-
-  async function pickPresetAccent(id: string): Promise<void> {
-    try {
-      await setUserThemeAccentPreset(id);
-    } catch (e) {
-      showSaveError(e);
-    } finally {
-      closeAccentMenu(true);
-    }
-  }
-
-  async function pickCustomAccent(): Promise<void> {
-    const nextColor = currentAccent?.color || customAccentPreviewColor;
-    try {
-      await setUserThemeAccentCustom(nextColor);
-    } catch (e) {
-      showSaveError(e);
-    }
-    accentOpen = false;
-    await tick();
-    if (typeof customAccentInput?.showPicker === "function") {
-      customAccentInput.showPicker();
-      return;
-    }
-    // The colour row only exists once custom is active; on a failed save it
-    // never renders, so focus returns to the toggle instead of <body>.
-    (customAccentInput ?? accentToggleEl)?.focus();
-  }
-
-  async function pickWindowsAccent(): Promise<void> {
-    try {
-      await setUserThemeAccentPreset(WINDOWS_THEME_ACCENT_KEY);
-    } catch (e) {
-      showSaveError(e);
-    } finally {
-      closeAccentMenu(true);
-    }
-  }
-
-  async function updateCustomAccent(event: Event): Promise<void> {
-    const input = event.currentTarget as HTMLInputElement | null;
-    if (!input) {
-      return;
-    }
-    try {
-      await setUserThemeAccentCustom(input.value);
-    } catch (e) {
-      // Fires continuously while the colour picker is dragged; identical
-      // toasts merge, so this stays one row instead of a stack.
       showSaveError(e);
     }
   }
@@ -186,128 +63,6 @@
     <span class="theme-slider-label" aria-hidden="true">{effectiveThemeLabel}</span>
     </span>
   </div>
-
-  {#if currentTheme && currentAccent}
-    <div class="rowDropdown">
-      <span>{$t("Settings_AccentColor")}</span>
-      <div
-        class="dropdown accent-dropdown"
-        class:show={accentOpen}
-        use:dropdownDismiss={accentOpen}
-        on:dismiss={() => closeAccentMenu(accentMenuEl?.contains(document.activeElement) ?? false)}
-      >
-        <button
-          type="button"
-          bind:this={accentToggleEl}
-          class="dropdown-toggle accent-toggle"
-          aria-haspopup="menu"
-          aria-expanded={accentOpen}
-          aria-controls="accent-menu"
-          on:click={() => (accentOpen ? closeAccentMenu(false) : void openAccentMenu(false))}
-          on:keydown={onAccentToggleKeydown}
-        >
-          <span class="theme-accent-chip" style={`--accent-chip-color: ${currentAccent.color}`}></span>
-          <span class="accent-toggle-label">
-            {#if currentAccent.isCustom}
-              {$t("Settings_AccentColor_Custom")}
-            {:else if currentAccent.id === WINDOWS_THEME_ACCENT_KEY}
-              {$t("Settings_WindowsAccent")}
-            {:else}
-              {currentAccent.label}
-            {/if}
-          </span>
-          <span class="caret" aria-hidden="true"></span>
-        </button>
-
-        {#if accentOpen}
-          <ul
-            bind:this={accentMenuEl}
-            id="accent-menu"
-            role="menu"
-            on:keydown={onAccentMenuKeydown}
-            aria-label={$t("Settings_AccentColor")}
-            class="custom-dropdown-menu dropdown-menu accent-dropdown-menu"
-            use:viewportDropdown
-            in:scaleFade={{ start: 0.96, duration: DUR.instant }}
-            out:scaleFade={{ start: 0.98, duration: DUR.instant }}
-          >
-            <li role="none">
-              <button
-                type="button"
-                class="dropdown-item accent-dropdown-item"
-                role="menuitemradio"
-                aria-checked={currentAccent.isCustom}
-                class:active={currentAccent.isCustom}
-                on:click={() => void pickCustomAccent()}
-              >
-                <span
-                  class="theme-accent-chip"
-                  style={`--accent-chip-color: ${customAccentPreviewColor}`}
-                ></span>
-                <span>{$t("Settings_AccentColor_Custom")}</span>
-              </button>
-            </li>
-
-            {#if showWindowsAccent}
-              <li role="none">
-                <button
-                  type="button"
-                  class="dropdown-item accent-dropdown-item"
-                role="menuitemradio"
-                  aria-checked={$currentThemeAccentKey === WINDOWS_THEME_ACCENT_KEY}
-                  class:active={$currentThemeAccentKey === WINDOWS_THEME_ACCENT_KEY}
-                  on:click={() => void pickWindowsAccent()}
-                >
-                  <span
-                    class="theme-accent-chip"
-                    style={`--accent-chip-color: ${windowsAccentPreviewColor}`}
-                  ></span>
-                  <span>{$t("Settings_WindowsAccent")}</span>
-                </button>
-              </li>
-            {/if}
-
-            {#each currentTheme.accents as accent}
-              <li role="none">
-                <button
-                  type="button"
-                  class="dropdown-item accent-dropdown-item"
-                role="menuitemradio"
-                  aria-checked={$currentThemeAccentKey
-                    ? $currentThemeAccentKey === accent.id
-                    : accent.id === currentTheme.defaultAccentKey}
-                  class:active={$currentThemeAccentKey
-                    ? $currentThemeAccentKey === accent.id
-                    : accent.id === currentTheme.defaultAccentKey}
-                  on:click={() => void pickPresetAccent(accent.id)}
-                >
-                  <span
-                    class="theme-accent-chip"
-                    style={`--accent-chip-color: ${accent.color}`}
-                  ></span>
-                  <span>{accent.label}</span>
-                </button>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-      </div>
-    </div>
-  {/if}
-
-  {#if currentAccent?.isCustom}
-    <div class="accent-custom-picker-row">
-      <span>{$t("Settings_AccentColor_CustomPicker")}</span>
-      <input
-        bind:this={customAccentInput}
-        type="color"
-        class="accent-custom-picker"
-        value={currentAccent.color}
-        on:input={(event) => void updateCustomAccent(event)}
-        aria-label={$t("Settings_AccentColor_CustomPicker")}
-      />
-    </div>
-  {/if}
 
   <slot name="after-controls"></slot>
 </div>

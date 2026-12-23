@@ -1,5 +1,5 @@
 import { DEFAULT_THEME_ID, DEFAULT_THEME_OPTION } from "./types";
-import type { ThemeOption, ThemeAccentOption } from "./types";
+import type { ThemeOption } from "./types";
 import { normalizeHexColor } from "./color";
 
 // Already parsed: the yaml-as-json Vite plugin turns each of these into a JSON
@@ -17,7 +17,6 @@ export const themeStyles = import.meta.glob("../../styles/themes/*/style.scss", 
 type ThemeInfoYaml = {
   name?: unknown;
   accent?: unknown;
-  accents?: unknown;
 };
 
 function normPath(p: string): string {
@@ -39,45 +38,6 @@ export function styleLoaderPathForId(themeId: string): string | null {
   return null;
 }
 
-function accentKeyFromLabel(label: string): string {
-  return (
-    label
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "") || "accent"
-  );
-}
-
-function dedupKey(baseKey: string, seen: Set<string>): string {
-  let key = baseKey;
-  let suffix = 2;
-  while (seen.has(key)) {
-    key = `${baseKey}-${suffix++}`;
-  }
-  return key;
-}
-
-function parseAccentOptions(value: unknown, fallbackColor: string): ThemeAccentOption[] {
-  const fallback = () => [{ id: "accent", label: "Accent", color: fallbackColor }];
-  if (!Array.isArray(value)) return fallback();
-
-  const options: ThemeAccentOption[] = [];
-  const seen = new Set<string>();
-  for (const entry of value) {
-    if (!entry || typeof entry !== "object") continue;
-    const record = entry as Record<string, unknown>;
-    const label = typeof record.name === "string" ? record.name.trim() : "";
-    const color = normalizeHexColor(record.color);
-    if (!label || !color) continue;
-
-    const key = dedupKey(accentKeyFromLabel(label), seen);
-    seen.add(key);
-    options.push({ id: key, label, color });
-  }
-  return options.length ? options : fallback();
-}
-
 function parseThemeInfo(info: unknown, id: string): ThemeOption | null {
   if (!info || typeof info !== "object") {
     return null;
@@ -86,19 +46,11 @@ function parseThemeInfo(info: unknown, id: string): ThemeOption | null {
 
   const label = typeof parsed.name === "string" && parsed.name.trim() ? parsed.name.trim() : id;
   const accent = normalizeHexColor(parsed.accent) ?? DEFAULT_THEME_OPTION.defaultAccentColor;
-  let accents = parseAccentOptions(parsed.accents, accent);
-  let defaultAccentKey = accents.find((option) => option.color === accent)?.id ?? "";
-  if (!defaultAccentKey) {
-    accents = [{ id: "accent", label: "Accent", color: accent }, ...accents];
-    defaultAccentKey = "accent";
-  }
 
   return {
     id,
     label,
     defaultAccentColor: accent,
-    defaultAccentKey,
-    accents,
   };
 }
 

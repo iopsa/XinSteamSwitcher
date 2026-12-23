@@ -12,12 +12,10 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"time"
 
 	"XinSteamSwitcher/internal/buildmode"
 	"XinSteamSwitcher/internal/cli"
 	"XinSteamSwitcher/internal/controllerinput"
-	"XinSteamSwitcher/internal/crashlog"
 	"XinSteamSwitcher/internal/gamestats"
 	"XinSteamSwitcher/internal/ipc"
 	"XinSteamSwitcher/internal/logredact"
@@ -433,26 +431,6 @@ func RunGUI(params RunGUIParams) {
 	// Suspends the account list's animated avatar frames while a game is holding
 	// the screen. Event-driven, so an idle machine pays nothing for it.
 	platform.StartScreenCoverWatch()
-
-	ctx := wailsApp.Context()
-	go func() {
-		defer crashlog.Capture()
-		ticker := time.NewTicker(2 * time.Second)
-		defer ticker.Stop()
-		last := ""
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-			}
-			current := platform.CurrentWindowsAccentColor()
-			if current != "" && current != last {
-				last = current
-				_ = wailsApp.Event.Emit(platform.WindowsAccentChangedEvent, current)
-			}
-		}
-	}()
 
 	err = wailsApp.Run()
 	if err != nil {

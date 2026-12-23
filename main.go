@@ -83,7 +83,6 @@ func init() {
 	application.RegisterEvent[string](serverpicker.PingDoneEvent)
 	application.RegisterEvent[steambrowser.ViewState](steambrowser.StateEvent)
 	application.RegisterEvent[streamer.State](platform.StreamerModeChangedEvent)
-	application.RegisterEvent[string](platform.WindowsAccentChangedEvent)
 	application.RegisterEvent[steamguard.SensitiveViewGrant](steamguard.SensitiveViewGrantEvent)
 	application.RegisterEvent[steamguard.ConfirmationsGrant](steamguard.ConfirmationsGrantEvent)
 	application.RegisterEvent[steamguard.LoginAgainRequest](steamguard.LoginAgainRequestEvent)

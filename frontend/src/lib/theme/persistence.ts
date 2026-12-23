@@ -1,97 +1,30 @@
 import { get } from "svelte/store";
 import * as PlatformService from "../../../bindings/XinSteamSwitcher/internal/platform/platformservice.js";
-import {
-  DEFAULT_THEME_ID,
-  LEGACY_DEFAULT_THEME_ID,
-  CUSTOM_THEME_ACCENT_KEY,
-  WINDOWS_THEME_ACCENT_KEY,
-} from "./types";
-import type { ResolvedThemeAccent } from "./types";
-import { getThemeOptionById, isKnownThemeId, styleLoaderPathForId, themeStyles } from "./catalog";
-import { normalizeHexColor } from "./color";
-import {
-  removeThemeOverlay,
-  removeAccentOverlay,
-  applyResolvedAccent,
-  validateAccentKey,
-  clearThemeAccentState,
-  ensureWindowsAccentSubscription,
-} from "./dom";
-import { supportsWindowsThemeAccent } from "./dom";
-import { currentThemeId, currentThemeAccentKey, currentThemeCustomAccentColor, currentWindowsThemeAccentColor } from "./stores";
+import { DEFAULT_THEME_ID, LEGACY_DEFAULT_THEME_ID } from "./types";
+import { isKnownThemeId, styleLoaderPathForId, themeStyles } from "./catalog";
+import { applyThemeAccent, removeAccentOverlay, removeThemeOverlay } from "./dom";
+import { currentThemeId } from "./stores";
 import { CHUNK_LOAD_TIMEOUT_MS, withLoadTimeout } from "../loadTimeout";
 
 const THEME_STORAGE_KEY = "xss:theme";
-const THEME_ACCENT_STORAGE_KEY = "xss:theme-accent";
-const THEME_ACCENT_CUSTOM_STORAGE_KEY = "xss:theme-accent-custom";
-// Pre-rename keys, read as a fallback so existing preferences survive.
+// Pre-rename key, read as a fallback so existing preferences survive.
 const LEGACY_THEME_STORAGE_KEY = "tcno:theme";
-const LEGACY_THEME_ACCENT_STORAGE_KEY = "tcno:theme-accent";
-const LEGACY_THEME_ACCENT_CUSTOM_STORAGE_KEY = "tcno:theme-accent-custom";
-
-function storageGet(key: string, legacyKey: string): string | null {
-  return localStorage.getItem(key) ?? localStorage.getItem(legacyKey);
-}
+// Accent-picker keys written by older builds. Nothing reads them any
+// more; init drops them so they do not linger in localStorage forever.
+const REMOVED_ACCENT_STORAGE_KEYS = [
+  "xss:theme-accent",
+  "xss:theme-accent-custom",
+  "tcno:theme-accent",
+  "tcno:theme-accent-custom",
+];
 
 let activeThemeRequestId = 0;
-
-export function resolveThemeAccent(
-  themeId: string,
-  accentKey = get(currentThemeAccentKey),
-  customColor = get(currentThemeCustomAccentColor),
-): ResolvedThemeAccent {
-  const theme = getThemeOptionById(themeId);
-  if (accentKey === CUSTOM_THEME_ACCENT_KEY) {
-    return {
-      id: CUSTOM_THEME_ACCENT_KEY,
-      label: "Custom",
-      color: normalizeHexColor(customColor) ?? theme.defaultAccentColor,
-      isCustom: true,
-    };
-  }
-  if (accentKey === WINDOWS_THEME_ACCENT_KEY && supportsWindowsThemeAccent()) {
-    return {
-      id: WINDOWS_THEME_ACCENT_KEY,
-      label: "Windows Accent",
-      color: get(currentWindowsThemeAccentColor) || theme.defaultAccentColor,
-      isCustom: false,
-    };
-  }
-  const preset =
-    theme.accents.find((option) => option.id === accentKey) ??
-    theme.accents.find((option) => option.id === theme.defaultAccentKey) ?? {
-      id: theme.defaultAccentKey,
-      label: "Accent",
-      color: theme.defaultAccentColor,
-    };
-  return { ...preset, isCustom: false };
-}
-
-async function refreshWindowsThemeAccentColor(): Promise<string> {
-  if (!supportsWindowsThemeAccent()) {
-    currentWindowsThemeAccentColor.set("");
-    return "";
-  }
-  // The backend only emits windows-accent-changed when the colour differs from the
-  // last one it sent, so a slow WebView2 start can subscribe after the only emit and
-  // never learn the colour. Pull it once here instead of waiting for an event.
-  try {
-    const color = normalizeHexColor(await PlatformService.GetWindowsAccentColor()) ?? "";
-    if (color) {
-      currentWindowsThemeAccentColor.set(color);
-      return color;
-    }
-  } catch {
-    /* offline / early boot */
-  }
-  return get(currentWindowsThemeAccentColor);
-}
 
 async function loadStoredThemeId(): Promise<string> {
   try {
     return String((await PlatformService.GetTheme()) ?? "").trim();
   } catch {
-    return storageGet(THEME_STORAGE_KEY, LEGACY_THEME_STORAGE_KEY)?.trim() || "";
+    return (localStorage.getItem(THEME_STORAGE_KEY) ?? localStorage.getItem(LEGACY_THEME_STORAGE_KEY))?.trim() || "";
   }
 }
 
@@ -99,73 +32,13 @@ async function loadStoredThemeId(): Promise<string> {
  * Maps a stored theme id to the theme that should actually load.
  * "" (fresh install / never changed) and the former upstream default both
  * land on Dark; Light is kept, every removed theme remaps to Dark.
- * `migrated` marks the legacy-default remap, whose stored accent belonged
- * to the old palette and must not override the Dark orange.
  */
-export function normalizeStoredThemeId(stored: string): { id: string; migrated: boolean } {
+export function normalizeStoredThemeId(stored: string): string {
   const id = stored.trim();
-  if (!id) {
-    return { id: DEFAULT_THEME_ID, migrated: false };
+  if (!id || id === LEGACY_DEFAULT_THEME_ID || !isKnownThemeId(id)) {
+    return DEFAULT_THEME_ID;
   }
-  if (id === LEGACY_DEFAULT_THEME_ID) {
-    return { id: DEFAULT_THEME_ID, migrated: true };
-  }
-  if (!isKnownThemeId(id)) {
-    return { id: DEFAULT_THEME_ID, migrated: false };
-  }
-  return { id, migrated: false };
-}
-
-async function loadStoredAccentState(): Promise<{ accentKey: string; customColor: string }> {
-  try {
-    const [accentKey, customColor] = await Promise.all([
-      PlatformService.GetThemeAccentPreset(),
-      PlatformService.GetThemeAccentCustom(),
-    ]);
-    return {
-      accentKey: String(accentKey ?? "").trim(),
-      customColor: String(customColor ?? "").trim(),
-    };
-  } catch {
-    return {
-      accentKey: storageGet(THEME_ACCENT_STORAGE_KEY, LEGACY_THEME_ACCENT_STORAGE_KEY)?.trim() || "",
-      customColor: storageGet(THEME_ACCENT_CUSTOM_STORAGE_KEY, LEGACY_THEME_ACCENT_CUSTOM_STORAGE_KEY)?.trim() || "",
-    };
-  }
-}
-
-/**
- * Persists the accent to the settings file, mirroring it in localStorage as
- * the early-boot fallback. A backend failure still updates the mirror, then
- * rethrows so the caller can tell the user the choice may not survive a
- * restart instead of silently swallowing it.
- */
-async function persistAccentState(accentKey: string, customColor: string): Promise<void> {
-  let failure: unknown = null;
-  try {
-    await Promise.all([
-      PlatformService.SetThemeAccentPreset(accentKey),
-      PlatformService.SetThemeAccentCustom(customColor),
-    ]);
-  } catch (e) {
-    failure = e;
-  }
-
-  if (accentKey) {
-    localStorage.setItem(THEME_ACCENT_STORAGE_KEY, accentKey);
-  } else {
-    localStorage.removeItem(THEME_ACCENT_STORAGE_KEY);
-  }
-
-  if (customColor) {
-    localStorage.setItem(THEME_ACCENT_CUSTOM_STORAGE_KEY, customColor);
-  } else {
-    localStorage.removeItem(THEME_ACCENT_CUSTOM_STORAGE_KEY);
-  }
-
-  if (failure) {
-    throw failure;
-  }
+  return id;
 }
 
 async function applyTheme(id: string): Promise<void> {
@@ -181,13 +54,14 @@ async function applyTheme(id: string): Promise<void> {
       await applyTheme(DEFAULT_THEME_ID);
     } else {
       currentThemeId.set(DEFAULT_THEME_ID);
+      applyThemeAccent(DEFAULT_THEME_ID);
     }
     return;
   }
 
   const load = themeStyles[key];
   // A hung CSS chunk would also wedge the serialised theme-op queue behind
-  // it, so every later flip/accent pick queued forever with no error.
+  // it, so every later flip queued forever with no error.
   const css = await withLoadTimeout(load(), CHUNK_LOAD_TIMEOUT_MS, "Theme chunk timed out");
   if (requestId !== activeThemeRequestId) {
     return;
@@ -201,6 +75,9 @@ async function applyTheme(id: string): Promise<void> {
   style.textContent = css;
   document.head.appendChild(style);
   currentThemeId.set(id);
+  // The fixed orange accent overlay goes back on top of the theme CSS,
+  // on init and on every flip alike.
+  applyThemeAccent(id);
 }
 
 export function initTheme(): Promise<void> {
@@ -210,29 +87,21 @@ export function initTheme(): Promise<void> {
 }
 
 async function initThemeNow(): Promise<void> {
-  const [storedId, storedAccent] = await Promise.all([loadStoredThemeId(), loadStoredAccentState()]);
-  const { id, migrated } = normalizeStoredThemeId(storedId);
-  ensureWindowsAccentSubscription();
-  await refreshWindowsThemeAccentColor();
-  await applyTheme(id);
-  if (migrated) {
-    // The stored accent was picked against the old default palette; start
-    // Dark on its own orange instead of carrying e.g. cyan over.
-    // Boot-time migration: a failed clear is retried next launch, and there
-    // is no user action to attach an error toast to yet.
-    await persistAccentState("", "").catch(() => {});
-    clearThemeAccentState();
-    return;
+  for (const key of REMOVED_ACCENT_STORAGE_KEYS) {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      /* storage unavailable; the keys are inert either way */
+    }
   }
-  applyResolvedAccent(id, storedAccent.accentKey, storedAccent.customColor);
+  const id = normalizeStoredThemeId(await loadStoredThemeId());
+  await applyTheme(id);
 }
 
 /**
- * Theme and accent writes are serialised in click order. Each one reads the
- * current theme/accent stores, so two rapid slider flips (or an accent pick
- * landing mid-flip) used to interleave: the second flip read the pre-flip
- * theme and picked the same target again, and an accent validated against
- * the old theme was then applied to the new one.
+ * Theme writes are serialised in click order: two rapid slider flips used
+ * to interleave, the second reading the pre-flip theme and picking the
+ * same target again.
  */
 let themeOpQueue: Promise<unknown> = Promise.resolve();
 
@@ -243,15 +112,15 @@ function enqueueThemeOp<T>(op: () => Promise<T>): Promise<T> {
 }
 
 /**
- * Applies the theme locally even when persisting it fails, then rethrows the
- * first save failure so the picker can surface it.
+ * Applies the theme locally even when persisting it fails, then rethrows
+ * the save failure so the picker can surface it.
  */
 export function setUserTheme(id: string): Promise<void> {
   return enqueueThemeOp(() => setUserThemeNow(id));
 }
 
 async function setUserThemeNow(id: string): Promise<void> {
-  const next = normalizeStoredThemeId(id).id;
+  const next = normalizeStoredThemeId(id);
   const previous = get(currentThemeId);
   const persist = next === DEFAULT_THEME_ID ? "" : next;
 
@@ -265,104 +134,10 @@ async function setUserThemeNow(id: string): Promise<void> {
   localStorage.setItem(THEME_STORAGE_KEY, next);
 
   if (next !== previous) {
-    // Keep the accent across the flip instead of clearing it: only the
-    // carried form (see carryAccentAcrossTheme) is written back.
-    const carried = carryAccentAcrossTheme(
-      next,
-      get(currentThemeAccentKey),
-      get(currentThemeCustomAccentColor),
-    );
-    try {
-      await persistAccentState(carried.accentKey, carried.customColor);
-    } catch (e) {
-      failure ??= e;
-    }
     await applyTheme(next);
-    applyResolvedAccent(next, carried.accentKey, carried.customColor);
   }
 
   if (failure) {
     throw failure;
-  }
-}
-
-/**
- * The accent to keep when flipping Dark <-> Light. A flip used to clear the
- * stored accent outright, so trying the other theme silently threw away a
- * custom colour for good. Custom and Windows accents carry over as-is;
- * presets carry when the other theme offers the same key, with the neutral
- * White (Dark) / Black (Light) pair mapping onto each other. Anything else
- * falls back to the new theme's default ("").
- */
-export function carryAccentAcrossTheme(
-  nextThemeId: string,
-  accentKey: string,
-  customColor: string,
-): { accentKey: string; customColor: string } {
-  const theme = getThemeOptionById(nextThemeId);
-  const validCustomColor = normalizeHexColor(customColor) ?? "";
-  if (accentKey === CUSTOM_THEME_ACCENT_KEY && validCustomColor) {
-    return { accentKey: CUSTOM_THEME_ACCENT_KEY, customColor: validCustomColor };
-  }
-  if (accentKey === WINDOWS_THEME_ACCENT_KEY && supportsWindowsThemeAccent()) {
-    return { accentKey: WINDOWS_THEME_ACCENT_KEY, customColor: validCustomColor };
-  }
-  const counterpart = accentKey === "white" ? "black" : accentKey === "black" ? "white" : accentKey;
-  if (counterpart && counterpart !== theme.defaultAccentKey &&
-      theme.accents.some((option) => option.id === counterpart)) {
-    return { accentKey: counterpart, customColor: validCustomColor };
-  }
-  return { accentKey: "", customColor: validCustomColor };
-}
-
-export function setUserThemeAccentPreset(accentKey: string): Promise<void> {
-  return enqueueThemeOp(() => setUserThemeAccentPresetNow(accentKey));
-}
-
-async function setUserThemeAccentPresetNow(accentKey: string): Promise<void> {
-  const theme = getThemeOptionById(get(currentThemeId));
-  const validAccentKey = validateAccentKey(theme, accentKey);
-  const customColor = normalizeHexColor(get(currentThemeCustomAccentColor)) ?? "";
-
-  if (validAccentKey === WINDOWS_THEME_ACCENT_KEY) {
-    await refreshWindowsThemeAccentColor();
-  }
-
-  const storedKey =
-    !validAccentKey || validAccentKey === theme.defaultAccentKey ? "" : validAccentKey;
-  try {
-    await persistAccentState(storedKey, customColor);
-  } finally {
-    // Show the picked accent even if saving it failed; the error still
-    // propagates to the picker for a toast.
-    applyResolvedAccent(theme.id, storedKey, customColor);
-  }
-}
-
-let pendingCustomAccent: string | null = null;
-let customAccentQueued = false;
-
-export function setUserThemeAccentCustom(color: string): Promise<void> {
-  // The colour picker fires continuously while dragging; queueing every
-  // intermediate colour would replay the whole drag through the backend.
-  pendingCustomAccent = color;
-  if (customAccentQueued) return themeOpQueue.then(() => {});
-  customAccentQueued = true;
-  return enqueueThemeOp(async () => {
-    customAccentQueued = false;
-    const latest = pendingCustomAccent ?? color;
-    pendingCustomAccent = null;
-    await setUserThemeAccentCustomNow(latest);
-  });
-}
-
-async function setUserThemeAccentCustomNow(color: string): Promise<void> {
-  const theme = getThemeOptionById(get(currentThemeId));
-  const normalized =
-    normalizeHexColor(color) ?? resolveThemeAccent(theme.id).color ?? theme.defaultAccentColor;
-  try {
-    await persistAccentState(CUSTOM_THEME_ACCENT_KEY, normalized);
-  } finally {
-    applyResolvedAccent(theme.id, CUSTOM_THEME_ACCENT_KEY, normalized);
   }
 }

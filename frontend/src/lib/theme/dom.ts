@@ -1,34 +1,12 @@
-import * as AppEvents from "../../../bindings/events/index.js";
-import { Events } from "@wailsio/runtime";
-import { get } from "svelte/store";
 import modalPrimaryCss from "../../styles/modal-primary.scss?inline";
-import { WINDOWS_THEME_ACCENT_KEY, CUSTOM_THEME_ACCENT_KEY } from "./types";
-import type { ThemeOption } from "./types";
 import { getThemeOptionById } from "./catalog";
-import { normalizeHexColor, buildAccentOverlayCss } from "./color";
-import {
-  currentWindowsThemeAccentColor,
-  currentThemeAccentKey,
-  currentThemeId,
-  currentThemeCustomAccentColor,
-} from "./stores";
+import { buildAccentOverlayCss } from "./color";
 
 const OVERLAY_STYLE_ATTR = "data-xss-theme-overlay";
 const ACCENT_OVERLAY_STYLE_ID = "xss-theme-accent-overlay";
 const ACCENT_OVERLAY_STYLE_ATTR = "data-xss-theme-accent-overlay";
 const MODAL_PRIMARY_STYLE_ID = "xss-modal-primary-overlay";
 const MODAL_PRIMARY_STYLE_ATTR = "data-xss-modal-primary-overlay";
-
-const WINDOWS_ACCENT_CHANGED_EVENT = AppEvents.WindowsAccentChanged;
-
-let windowsAccentSubscribed = false;
-
-export function supportsWindowsThemeAccent(): boolean {
-  if (typeof navigator === "undefined") {
-    return false;
-  }
-  return /windows/i.test(navigator.userAgent) || /win32/i.test(navigator.userAgent);
-}
 
 export function removeThemeOverlay(): void {
   if (typeof document === "undefined") {
@@ -58,6 +36,15 @@ export function applyAccentOverlay(color: string | null): void {
   syncModalPrimaryStyles();
 }
 
+/**
+ * Applies the theme's fixed accent (its info.yaml accent, #fe771e for
+ * Dark and Light) as the accent overlay. Called on init and on every
+ * Dark/Light flip; there is no user-selectable accent any more.
+ */
+export function applyThemeAccent(themeId: string): void {
+  applyAccentOverlay(getThemeOptionById(themeId).defaultAccentColor);
+}
+
 function syncModalPrimaryStyles(): void {
   if (typeof document === "undefined") {
     return;
@@ -70,70 +57,4 @@ function syncModalPrimaryStyles(): void {
     style.textContent = modalPrimaryCss;
   }
   document.head.appendChild(style);
-}
-
-export function ensureWindowsAccentSubscription(): void {
-  if (!supportsWindowsThemeAccent() || windowsAccentSubscribed) {
-    return;
-  }
-  windowsAccentSubscribed = true;
-  Events.On(WINDOWS_ACCENT_CHANGED_EVENT, (event) => {
-    const color = normalizeHexColor(event.data) ?? "";
-    currentWindowsThemeAccentColor.set(color);
-    if (get(currentThemeAccentKey) === WINDOWS_THEME_ACCENT_KEY) {
-      applyResolvedAccent(get(currentThemeId), WINDOWS_THEME_ACCENT_KEY, get(currentThemeCustomAccentColor));
-    }
-  });
-}
-
-export function validateAccentKey(theme: ThemeOption, key: string): string {
-  const trimmed = key.trim();
-  if (!trimmed) {
-    return "";
-  }
-  if (trimmed === CUSTOM_THEME_ACCENT_KEY) {
-    return CUSTOM_THEME_ACCENT_KEY;
-  }
-  if (trimmed === WINDOWS_THEME_ACCENT_KEY && supportsWindowsThemeAccent()) {
-    return WINDOWS_THEME_ACCENT_KEY;
-  }
-  return theme.accents.some((option) => option.id === trimmed) ? trimmed : "";
-}
-
-export function applyResolvedAccent(themeId: string, accentKey: string, customColor: string): void {
-  const theme = getThemeOptionById(themeId);
-  const validCustomColor = normalizeHexColor(customColor) ?? "";
-  const validAccentKey = validateAccentKey(theme, accentKey);
-
-  currentThemeCustomAccentColor.set(validCustomColor);
-
-  if (validAccentKey === CUSTOM_THEME_ACCENT_KEY && validCustomColor) {
-    currentThemeAccentKey.set(CUSTOM_THEME_ACCENT_KEY);
-    applyAccentOverlay(validCustomColor);
-    return;
-  }
-
-  if (validAccentKey === WINDOWS_THEME_ACCENT_KEY) {
-    currentThemeAccentKey.set(WINDOWS_THEME_ACCENT_KEY);
-    applyAccentOverlay(get(currentWindowsThemeAccentColor) || theme.defaultAccentColor);
-    return;
-  }
-
-  if (validAccentKey && validAccentKey !== theme.defaultAccentKey) {
-    const preset = theme.accents.find((option) => option.id === validAccentKey);
-    if (preset) {
-      currentThemeAccentKey.set(validAccentKey);
-      applyAccentOverlay(preset.color);
-      return;
-    }
-  }
-
-  currentThemeAccentKey.set("");
-  applyAccentOverlay(null);
-}
-
-export function clearThemeAccentState(): void {
-  currentThemeAccentKey.set("");
-  currentThemeCustomAccentColor.set("");
-  applyAccentOverlay(null);
 }

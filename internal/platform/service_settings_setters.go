@@ -15,26 +15,7 @@ import (
 
 func (p *PlatformService) SetTheme(themeID string) error {
 	return p.withSettingsWrite(func(s *AppSettings) error {
-		nextTheme := sanitizeThemeID(themeID)
-		if s.Theme != nextTheme {
-			s.ThemeAccentPreset = ""
-			s.ThemeAccentCustom = ""
-		}
-		s.Theme = nextTheme
-		return nil
-	})
-}
-
-func (p *PlatformService) SetThemeAccentPreset(preset string) error {
-	return p.withSettingsWrite(func(s *AppSettings) error {
-		s.ThemeAccentPreset = sanitizeThemeAccentPreset(preset)
-		return nil
-	})
-}
-
-func (p *PlatformService) SetThemeAccentCustom(color string) error {
-	return p.withSettingsWrite(func(s *AppSettings) error {
-		s.ThemeAccentCustom = sanitizeHexColor(color)
+		s.Theme = sanitizeThemeID(themeID)
 		return nil
 	})
 }

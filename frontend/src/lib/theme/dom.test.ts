@@ -1,42 +1,15 @@
 import { get } from "svelte/store";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const runtimeMock = vi.hoisted(() => {
-  const handlers = new Map<string, (event: { data: unknown }) => void>();
-  return {
-    handlers,
-    Events: {
-      On: vi.fn((name: string, handler: (event: { data: unknown }) => void) => {
-        handlers.set(name, handler);
-        return () => handlers.delete(name);
-      }),
-    },
-  };
-});
-
-
 const platformServiceMock = vi.hoisted(() => ({
   GetTheme: vi.fn(),
-  GetThemeAccentCustom: vi.fn(),
-  GetThemeAccentPreset: vi.fn(),
   SetTheme: vi.fn(),
-  SetThemeAccentCustom: vi.fn(),
-  SetThemeAccentPreset: vi.fn(),
 }));
 
-vi.mock("@wailsio/runtime", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@wailsio/runtime")>(),
-  ...runtimeMock,
-}));
 vi.mock("../../styles/modal-primary.scss?inline", () => ({
   default: "/* modal primary */",
 }));
 vi.mock("../../../bindings/XinSteamSwitcher/internal/platform/platformservice.js", () => platformServiceMock);
-// The real generated events module freezes $Create.Events on import, so the
-// vi.resetModules() re-imports below would throw re-assigning its keys.
-vi.mock("../../../bindings/events/index.js", () => ({
-  WindowsAccentChanged: "windows-accent-changed",
-}));
 
 type LoadedThemeModules = {
   dom: typeof import("./dom");
@@ -143,14 +116,6 @@ function getAccentOverlayCss(): string {
   return style?.textContent ?? "";
 }
 
-function emitWindowsAccent(data: unknown): void {
-  const handler = runtimeMock.handlers.get("windows-accent-changed");
-  if (!handler) {
-    throw new Error("windows-accent-changed handler not registered");
-  }
-  handler({ data });
-}
-
 async function loadThemeModules(): Promise<LoadedThemeModules> {
   return {
     dom: await import("./dom"),
@@ -160,55 +125,65 @@ async function loadThemeModules(): Promise<LoadedThemeModules> {
   };
 }
 
-describe("Windows accent live updates", () => {
+describe("fixed theme accent", () => {
   beforeEach(() => {
-    runtimeMock.handlers.clear();
-    runtimeMock.Events.On.mockClear();
-    Object.defineProperty(globalThis, "document", {
-      value: undefined,
-      configurable: true,
-    });
     vi.resetModules();
     installFakeBrowserGlobals();
+    const store = new Map<string, string>();
+    Object.defineProperty(globalThis, "localStorage", {
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => void store.set(k, v),
+        removeItem: (k: string) => void store.delete(k),
+      },
+      configurable: true,
+    });
+    platformServiceMock.GetTheme.mockReset().mockResolvedValue("");
+    platformServiceMock.SetTheme.mockReset().mockResolvedValue(undefined);
   });
 
-  it("reapplies the Windows accent overlay and resolved accent for dark and light updates", async () => {
-    const { dom, persistence, stores, types } = await loadThemeModules();
-    const { applyResolvedAccent, ensureWindowsAccentSubscription } = dom;
-    const { resolveThemeAccent } = persistence;
-    const { currentThemeAccentKey, currentThemeCustomAccentColor, currentThemeId, currentWindowsThemeAccentColor } =
-      stores;
-    const { DEFAULT_THEME_ID, WINDOWS_THEME_ACCENT_KEY } = types;
+  it("applyThemeAccent puts the fixed orange overlay on for Dark and Light", async () => {
+    const { dom } = await loadThemeModules();
+    dom.applyThemeAccent("Dark");
+    expect(cssVar(getAccentOverlayCss(), "--accent")).toBe("#fe771e");
+    dom.applyThemeAccent("Light");
+    expect(cssVar(getAccentOverlayCss(), "--accent")).toBe("#fe771e");
+    // Unknown ids fall back to the Dark default accent.
+    dom.applyThemeAccent("NoSuchTheme");
+    expect(cssVar(getAccentOverlayCss(), "--accent")).toBe("#fe771e");
+  });
 
-    currentThemeId.set(DEFAULT_THEME_ID);
-    currentThemeAccentKey.set("");
-    currentThemeCustomAccentColor.set("");
-    currentWindowsThemeAccentColor.set("");
+  it("initTheme applies the stored theme with the fixed accent and drops stale accent keys", async () => {
+    localStorage.setItem("xss:theme-accent", "custom");
+    localStorage.setItem("xss:theme-accent-custom", "#123456");
+    localStorage.setItem("tcno:theme-accent", "cyan");
+    platformServiceMock.GetTheme.mockResolvedValue("Light");
 
-    applyResolvedAccent(DEFAULT_THEME_ID, WINDOWS_THEME_ACCENT_KEY, "");
+    const { persistence, stores } = await loadThemeModules();
+    await persistence.initTheme();
+
+    expect(get(stores.currentThemeId)).toBe("Light");
+    expect(cssVar(getAccentOverlayCss(), "--accent")).toBe("#fe771e");
+    expect(localStorage.getItem("xss:theme-accent")).toBeNull();
+    expect(localStorage.getItem("xss:theme-accent-custom")).toBeNull();
+    expect(localStorage.getItem("tcno:theme-accent")).toBeNull();
+  });
+
+  it("a Dark/Light flip reapplies the fixed accent overlay", async () => {
+    const { persistence, stores } = await loadThemeModules();
+    stores.currentThemeId.set("Dark");
+
+    await persistence.setUserTheme("Light");
+
+    expect(platformServiceMock.SetTheme).toHaveBeenCalledWith("Light");
+    expect(get(stores.currentThemeId)).toBe("Light");
     expect(cssVar(getAccentOverlayCss(), "--accent")).toBe("#fe771e");
 
-    ensureWindowsAccentSubscription();
-    ensureWindowsAccentSubscription();
-    expect(runtimeMock.Events.On).toHaveBeenCalledTimes(1);
+    await persistence.setUserTheme("Dark");
 
-    emitWindowsAccent("#123456");
-
-    let overlayCss = getAccentOverlayCss();
-    expect(get(currentWindowsThemeAccentColor)).toBe("#123456");
-    expect(cssVar(overlayCss, "--accent")).toBe("#123456");
-    expect(cssVar(overlayCss, "--text-on-bright-bg")).toBe("#f8f8f2");
-    expect(resolveThemeAccent(DEFAULT_THEME_ID).color).toBe("#123456");
-    expect(resolveThemeAccent(DEFAULT_THEME_ID).id).toBe(WINDOWS_THEME_ACCENT_KEY);
-
-    emitWindowsAccent("#f5d76e");
-
-    overlayCss = getAccentOverlayCss();
-    expect(get(currentWindowsThemeAccentColor)).toBe("#f5d76e");
-    expect(cssVar(overlayCss, "--accent")).toBe("#f5d76e");
-    expect(cssVar(overlayCss, "--text-on-bright-bg")).toBe("#111111");
-    expect(resolveThemeAccent(DEFAULT_THEME_ID).color).toBe("#f5d76e");
-    expect(resolveThemeAccent(DEFAULT_THEME_ID).id).toBe(WINDOWS_THEME_ACCENT_KEY);
+    expect(platformServiceMock.SetTheme).toHaveBeenCalledWith("");
+    expect(get(stores.currentThemeId)).toBe("Dark");
+    expect(cssVar(getAccentOverlayCss(), "--accent")).toBe("#fe771e");
   });
 });
 
@@ -224,60 +199,11 @@ describe("stored theme migration to the Dark default", () => {
     const { DEFAULT_THEME_ID, LEGACY_DEFAULT_THEME_ID } = types;
 
     expect(DEFAULT_THEME_ID).toBe("Dark");
-    expect(normalizeStoredThemeId("")).toEqual({ id: "Dark", migrated: false });
-    expect(normalizeStoredThemeId(LEGACY_DEFAULT_THEME_ID)).toEqual({ id: "Dark", migrated: true });
-    expect(normalizeStoredThemeId("Light")).toEqual({ id: "Light", migrated: false });
-    expect(normalizeStoredThemeId("XSS")).toEqual({ id: "Dark", migrated: false });
-    expect(normalizeStoredThemeId("Pink")).toEqual({ id: "Dark", migrated: false });
-    expect(normalizeStoredThemeId("NoSuchTheme")).toEqual({ id: "Dark", migrated: false });
-  });
-});
-
-describe("accent survives a Dark/Light flip", () => {
-  beforeEach(() => {
-    vi.resetModules();
-    installFakeBrowserGlobals();
-    const store = new Map<string, string>();
-    Object.defineProperty(globalThis, "localStorage", {
-      value: {
-        getItem: (k: string) => store.get(k) ?? null,
-        setItem: (k: string, v: string) => void store.set(k, v),
-        removeItem: (k: string) => void store.delete(k),
-      },
-      configurable: true,
-    });
-    platformServiceMock.SetTheme.mockReset().mockResolvedValue(undefined);
-    platformServiceMock.SetThemeAccentPreset.mockReset().mockResolvedValue(undefined);
-    platformServiceMock.SetThemeAccentCustom.mockReset().mockResolvedValue(undefined);
-  });
-
-  it("carries custom, shared presets and the white/black pair, defaults otherwise", async () => {
-    const { persistence } = await loadThemeModules();
-    const { carryAccentAcrossTheme } = persistence;
-    expect(carryAccentAcrossTheme("Light", "custom", "#123456"))
-      .toEqual({ accentKey: "custom", customColor: "#123456" });
-    expect(carryAccentAcrossTheme("Dark", "cyan", ""))
-      .toEqual({ accentKey: "cyan", customColor: "" });
-    expect(carryAccentAcrossTheme("Light", "white", ""))
-      .toEqual({ accentKey: "black", customColor: "" });
-    expect(carryAccentAcrossTheme("Dark", "black", ""))
-      .toEqual({ accentKey: "white", customColor: "" });
-    expect(carryAccentAcrossTheme("Light", "no-such-accent", "#abcdef"))
-      .toEqual({ accentKey: "", customColor: "#abcdef" });
-  });
-
-  it("setUserTheme writes the carried accent back instead of clearing it", async () => {
-    const { persistence, stores } = await loadThemeModules();
-    stores.currentThemeId.set("Dark");
-    stores.currentThemeAccentKey.set("custom");
-    stores.currentThemeCustomAccentColor.set("#123456");
-
-    await persistence.setUserTheme("Light");
-
-    expect(platformServiceMock.SetThemeAccentPreset).toHaveBeenCalledWith("custom");
-    expect(platformServiceMock.SetThemeAccentCustom).toHaveBeenCalledWith("#123456");
-    expect(get(stores.currentThemeId)).toBe("Light");
-    expect(get(stores.currentThemeAccentKey)).toBe("custom");
-    expect(get(stores.currentThemeCustomAccentColor)).toBe("#123456");
+    expect(normalizeStoredThemeId("")).toBe("Dark");
+    expect(normalizeStoredThemeId(LEGACY_DEFAULT_THEME_ID)).toBe("Dark");
+    expect(normalizeStoredThemeId("Light")).toBe("Light");
+    expect(normalizeStoredThemeId("XSS")).toBe("Dark");
+    expect(normalizeStoredThemeId("Pink")).toBe("Dark");
+    expect(normalizeStoredThemeId("NoSuchTheme")).toBe("Dark");
   });
 });

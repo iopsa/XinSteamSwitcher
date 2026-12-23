@@ -4,20 +4,3 @@
 name: Light
 accent: "#FE771E"
 
-accents:
-  - name: Slash Orange
-    color: "#FE771E"
-  - name: Ember
-    color: "#FF8A3D"
-  - name: Amber
-    color: "#FBBF24"
-  - name: Black
-    color: "#171717"
-  - name: Green
-    color: "#57D977"
-  - name: Red
-    color: "#FF6B5E"
-  - name: Purple
-    color: "#B79CFF"
-  - name: Cyan
-    color: "#6FD3E7"

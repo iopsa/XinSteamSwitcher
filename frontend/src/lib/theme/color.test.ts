@@ -30,7 +30,7 @@ function textOnBrightBg(accent: string): string {
 }
 
 describe("buildAccentOverlayCss", () => {
-  it("uses light text for dark custom accents", () => {
+  it("uses light text for dark accents", () => {
     const accent = "#123456";
     const textColor = textOnBrightBg(accent);
 
@@ -38,7 +38,7 @@ describe("buildAccentOverlayCss", () => {
     expect(contrastRatio(accent, textColor)).toBeGreaterThanOrEqual(4.5);
   });
 
-  it("uses dark text for light custom accents", () => {
+  it("uses dark text for light accents", () => {
     const accent = "#f5d76e";
     const textColor = textOnBrightBg(accent);
 

@@ -296,8 +296,8 @@ button .caret, .button .caret {
   margin: 0;
 
   /* The global `button span { line-height: 2.5em }` rule made a toggle whose
-     label happens to sit in a span (the accent picker) taller than one whose
-     label is bare text (the theme picker). Same line, same height. */
+     label happens to sit in a span taller than one whose label is bare
+     text. Same line, same height. */
   span {
     line-height: inherit;
   }

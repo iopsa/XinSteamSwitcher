@@ -3,40 +3,17 @@ export const DEFAULT_THEME_ID = "Dark";
  *  current theme (Dark/Light) — including every removed theme — remaps to
  *  Dark; see normalizeStoredThemeId. */
 export const LEGACY_DEFAULT_THEME_ID = "default";
-export const CUSTOM_THEME_ACCENT_KEY = "custom";
-export const WINDOWS_THEME_ACCENT_KEY = "windows";
-
-export type ThemeAccentOption = {
-  id: string;
-  label: string;
-  color: string;
-};
-
-export type ResolvedThemeAccent = ThemeAccentOption & {
-  isCustom: boolean;
-};
 
 export type ThemeOption = {
   id: string;
   label: string;
+  /** The theme's fixed accent colour, applied as the accent overlay on
+   *  init and on every Dark/Light flip. There is no accent picker. */
   defaultAccentColor: string;
-  defaultAccentKey: string;
-  accents: ThemeAccentOption[];
 };
 
 export const DEFAULT_THEME_OPTION: ThemeOption = {
   id: DEFAULT_THEME_ID,
   label: "Dark",
   defaultAccentColor: "#fe771e",
-  defaultAccentKey: "slash-orange",
-  accents: [
-    { id: "slash-orange", label: "Slash Orange", color: "#fe771e" },
-    { id: "ember", label: "Ember", color: "#ff8a3d" },
-    { id: "amber", label: "Amber", color: "#fbbf24" },
-    { id: "white", label: "White", color: "#f5f5f5" },
-    { id: "green", label: "Green", color: "#57d977" },
-    { id: "red", label: "Red", color: "#ff6b5e" },
-    { id: "purple", label: "Purple", color: "#b79cff" },
-    { id: "cyan", label: "Cyan", color: "#6fd3e7" },
-  ],
 };

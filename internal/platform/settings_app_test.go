@@ -57,12 +57,14 @@ func TestAppSettingsJSON_UnknownFieldsIgnored(t *testing.T) {
 }
 
 // Settings files from before the Steam-only trim carry discordRpc /
-// prereleaseUpdates and multi-platform lists. They must load cleanly and
-// drop the removed keys on the next save.
+// prereleaseUpdates and multi-platform lists, and files from before the
+// accent picker was removed carry themeAccentPreset / themeAccentCustom.
+// They must load cleanly and drop the removed keys on the next save.
 func TestAppSettingsJSON_RemovedFieldsIgnoredAndSteamOnlyForced(t *testing.T) {
 	dir := testExeDirWithPortable(t)
 	p := filepath.Join(PortableUserDataDir(dir), settingsFileName)
 	raw := []byte(`{"version":1,"language":"en-US","discordRpc":true,"discordRpcShare":true,` +
+		`"themeAccentPreset":"custom","themeAccentCustom":"#123456",` +
 		`"prereleaseUpdates":true,"platformOrder":["Epic Games","Steam"],` +
 		`"disabledPlatforms":["Steam"],"knownPlatforms":["Steam","Epic Games"],` +
 		`"platformExePaths":{"Steam":"C:/Steam/steam.exe","Epic Games":"C:/Epic/epic.exe"}}`)
@@ -83,7 +85,7 @@ func TestAppSettingsJSON_RemovedFieldsIgnoredAndSteamOnlyForced(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, removed := range []string{"discordRpc", "prereleaseUpdates", "Epic Games", "platformOrder", "disabledPlatforms", "knownPlatforms"} {
+	for _, removed := range []string{"discordRpc", "prereleaseUpdates", "Epic Games", "platformOrder", "disabledPlatforms", "knownPlatforms", "themeAccentPreset", "themeAccentCustom"} {
 		if bytes.Contains(saved, []byte(removed)) {
 			t.Fatalf("saved settings still contain %q: %s", removed, saved)
 		}

@@ -36,9 +36,6 @@ type AppSettings struct {
 	// Zero selects automatic handheld scaling; other values are window zoom factors.
 	InterfaceScale float64 `json:"interfaceScale,omitempty"`
 
-	ThemeAccentPreset string `json:"themeAccentPreset,omitempty"`
-	ThemeAccentCustom string `json:"themeAccentCustom,omitempty"`
-
 	// ControllerSupportEnabled controls app-wide gamepad polling.
 	// Stored without omitempty so false round-trips: omitted key plus normalize defaults would otherwise force true on load.
 	ControllerSupportEnabled bool `json:"controllerSupportEnabled"`
@@ -205,7 +202,9 @@ func normalizeAppSettingsShape(s *AppSettings) {
 	// knownPlatforms, ...) are unknown JSON fields and are ignored on load,
 	// then dropped on the next save. The same applies to the removed
 	// telemetry keys (statsShare, crashReportAutoSubmit): old files still
-	// load, nothing is ever sent.
+	// load, nothing is ever sent. The removed accent-picker keys
+	// (themeAccentPreset, themeAccentCustom) are the same: ignored on
+	// load, dropped on save via removedSettingsKeys.
 	s.PlatformExePaths = steamOnlyStringMap(s.PlatformExePaths)
 	if len(s.PlatformBgs) > 0 {
 		bgs := make(map[string]PlatformBgSettings, 1)
@@ -610,6 +609,7 @@ var removedSettingsKeys = map[string]bool{
 	"discordRpc": true, "discordRpcShare": true, "prereleaseUpdates": true, "platformOrder": true,
 	"disabledPlatforms": true, "knownPlatforms": true, "statsShare": true,
 	"crashReportAutoSubmit": true, "language": true,
+	"themeAccentPreset": true, "themeAccentCustom": true,
 }
 
 // mergeUnknownSettingsKeys carries keys this build does not know (written by

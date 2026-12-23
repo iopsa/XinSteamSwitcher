@@ -43,8 +43,8 @@
     --pink-purple: linear-gradient(var(--gradientDegree),var(--pink) 0%,var(--purple) 100%);
     --border-size: 0.1rem;
 
-    // All these extra accent steps and redefinitions are required for Windows accent options
-    // Elements that use these will be set by either Windows Accent or Theme
+    // Base accent steps; the active theme (and its fixed accent overlay)
+    // redefines these on top.
     --accent: var(--cyan); /* Must be HEX */
     --accentHS: 190, 100%; /* "H, S%" from accent as HSL */
     --accentL: 50%; /* "L" from accent HSL */

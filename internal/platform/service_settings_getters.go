@@ -13,28 +13,6 @@ func (p *PlatformService) GetTheme() (string, error) {
 	return val, err
 }
 
-func (p *PlatformService) GetThemeAccentPreset() (string, error) {
-	var val string
-	err := p.withSettingsRead(func(s *AppSettings) error {
-		val = sanitizeThemeAccentPreset(s.ThemeAccentPreset)
-		return nil
-	})
-	return val, err
-}
-
-func (p *PlatformService) GetThemeAccentCustom() (string, error) {
-	var val string
-	err := p.withSettingsRead(func(s *AppSettings) error {
-		val = sanitizeHexColor(s.ThemeAccentCustom)
-		return nil
-	})
-	return val, err
-}
-
-func (p *PlatformService) GetWindowsAccentColor() string {
-	return CurrentWindowsAccentColor()
-}
-
 func (p *PlatformService) GetAppVersion() string {
 	return appVersionFromBuildConfig()
 }

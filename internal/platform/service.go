@@ -39,8 +39,6 @@ type PlatformStartup struct {
 	ControllerSupportEnabled bool   `json:"controllerSupportEnabled"`
 	StatsEnabled             bool   `json:"statsEnabled"`
 	CommandPaletteHotkey     string `json:"commandPaletteHotkey"`
-	ThemeAccentPreset        string `json:"themeAccentPreset"`
-	ThemeAccentCustom        string `json:"themeAccentCustom"`
 	AppVersion               string `json:"appVersion"`
 
 	// OS and Capabilities let the UI hide a control because the capability
@@ -143,8 +141,6 @@ func (p *PlatformService) startupSnapshot(withCounts bool) (PlatformStartup, err
 				ControllerSupportEnabled: settings.ControllerSupportEnabled,
 				StatsEnabled:             settings.StatsEnabled,
 				CommandPaletteHotkey:     settings.CommandPaletteHotkey,
-				ThemeAccentPreset:        settings.ThemeAccentPreset,
-				ThemeAccentCustom:        settings.ThemeAccentCustom,
 				AppVersion:               appVersionFromBuildConfig(),
 				OS:                       CurrentOS(),
 				Capabilities:             Capabilities(),
@@ -187,8 +183,6 @@ func (p *PlatformService) startupSnapshot(withCounts bool) (PlatformStartup, err
 		ControllerSupportEnabled: settings.ControllerSupportEnabled,
 		StatsEnabled:             settings.StatsEnabled,
 		CommandPaletteHotkey:     settings.CommandPaletteHotkey,
-		ThemeAccentPreset:        settings.ThemeAccentPreset,
-		ThemeAccentCustom:        settings.ThemeAccentCustom,
 		AppVersion:               appVersionFromBuildConfig(),
 		OS:                       CurrentOS(),
 		Capabilities:             Capabilities(),
@@ -260,48 +254,6 @@ func sanitizeThemeID(id string) string {
 		}
 	}
 	return s
-}
-
-func sanitizeThemeAccentPreset(id string) string {
-	s := strings.TrimSpace(id)
-	if s == "" {
-		return ""
-	}
-	if strings.EqualFold(s, "custom") {
-		return "custom"
-	}
-	if strings.EqualFold(s, "windows") {
-		return "windows"
-	}
-	if len(s) > 64 {
-		return ""
-	}
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-':
-			continue
-		default:
-			return ""
-		}
-	}
-	return s
-}
-
-func sanitizeHexColor(value string) string {
-	s := strings.TrimSpace(value)
-	if len(s) != 7 || s[0] != '#' {
-		return ""
-	}
-	for i := 1; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case c >= '0' && c <= '9', c >= 'a' && c <= 'f', c >= 'A' && c <= 'F':
-			continue
-		default:
-			return ""
-		}
-	}
-	return strings.ToLower(s)
 }
 
 func resolvePlatformsPath(exeDir string, s AppSettings) string {

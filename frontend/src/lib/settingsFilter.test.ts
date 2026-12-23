@@ -114,11 +114,11 @@ describe("applySettingsFilter empty panels", () => {
 
   it("hides the whole card of a category with no matching group", async () => {
     const { applySettingsFilter } = await import("./settingsFilter");
-    const appearance = panelWithGroup("Theme", "Accent Color");
+    const appearance = panelWithGroup("Theme", "Background");
     const tools = panelWithGroup("Program", "Version");
     const root = new FakeEl("settings-sections").append(appearance, tools);
 
-    const visible = applySettingsFilter(root as unknown as HTMLElement, "accent");
+    const visible = applySettingsFilter(root as unknown as HTMLElement, "background");
 
     expect(visible).toBe(1);
     expect(appearance.hasAttribute("data-filter-hidden")).toBe(false);
