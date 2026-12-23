@@ -230,12 +230,22 @@ type Service struct {
 	// reuse. A stage left by a partial commit is not reusable: the next
 	// plan is a new choice of backup and must stage that backup, not
 	// silently re-plan the old copy.
-	restoreMergeSourcePath     string
-	restoreMergeReusable       bool
-	timeState                  *otp.TimeState
-	timeSync                   *timesync.Client
-	timeSyncCancel             context.CancelFunc
-	clipboard                  clipboardManager
+	restoreMergeSourcePath string
+	restoreMergeReusable   bool
+	timeState              *otp.TimeState
+	timeSync               *timesync.Client
+	timeSyncCancel         context.CancelFunc
+	clipboard              clipboardManager
+	// clipboardMu serializes CopyCode's clipboard write against the clear
+	// revokeLeases runs on lock: CopyCode drops s.mu before writing, so
+	// without it a lock could clear first and the code land afterwards.
+	clipboardMu sync.Mutex
+	// closeSessionBrowsers shuts every signed-in session-browser window.
+	// Registered by main, which owns the browser service; revokeLeases
+	// calls it so an app lock (or vault lock) does not leave a signed-in
+	// Steam window standing. Guarded by browserCloserMu.
+	browserCloserMu            sync.Mutex
+	closeSessionBrowsers       func()
 	contentProtectionMu        sync.Mutex
 	contentProtectionLeases    map[string]sensitiveViewLease
 	capabilities               *capability.Manager
@@ -455,6 +465,8 @@ func (s *Service) ServiceShutdown() error {
 	}
 	revocationErr := s.revokeLeases()
 	if clipboard != nil {
+		s.clipboardMu.Lock()
+		defer s.clipboardMu.Unlock()
 		return errors.Join(revocationErr, clipboard.Close())
 	}
 	return revocationErr
@@ -540,6 +552,23 @@ func emitMainWindowEvent(name string, data any) error {
 // binding. Status reads the lock screen needs stay ungated.
 func requireAppUnlocked() error { return security.RequireUnlocked() }
 
+// lockAfterAppGate takes s.mu and only then re-checks the app lock. The
+// check a binding runs before queueing on s.mu is not enough: s.mu can be
+// held for a long operation (a factor prompt, a backup, an import), and a
+// call that passed the gate before an app lock landed would otherwise run
+// after it - CreateVaultBackupKey returning a fresh backup key to a locked
+// app was the sharpest case. Callers keep their pre-lock check as the fast
+// refusal and use this for the acquisition that matters. On error s.mu is
+// not held.
+func (s *Service) lockAfterAppGate() error {
+	s.mu.Lock()
+	if err := requireAppUnlocked(); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	return nil
+}
+
 // RequestSensitiveView enables content protection and delivers an account-bound
 // capability directly to the main window. The singleton service call itself
 // returns no bearer credential.
@@ -582,6 +611,12 @@ func (s *Service) issueSensitiveView(accountID, requestID string) error {
 
 	s.contentProtectionMu.Lock()
 	defer s.contentProtectionMu.Unlock()
+	// Re-checked under the mutex revokeLeases clears leases with: a call
+	// that passed the gate at entry and queued here behind an app lock
+	// would otherwise issue a fresh capability into the locked app.
+	if err := requireAppUnlocked(); err != nil {
+		return err
+	}
 	if s.setMainContentProtectionFn == nil || s.emitMainWindowEventFn == nil || s.capabilities == nil {
 		return ErrSensitiveView
 	}
@@ -783,7 +818,9 @@ func (s *Service) SetFeatureEnabled(enabled bool) error {
 	// had just cleared, and the screen then claimed a backup the new password
 	// cannot open.
 	if err := func() error {
-		s.mu.Lock()
+		if err := s.lockAfterAppGate(); err != nil {
+			return err
+		}
 		defer s.mu.Unlock()
 		settings, err := LoadSettings()
 		if err != nil {
@@ -804,7 +841,9 @@ func (s *Service) SetRememberPasswordForSession(enabled bool) error {
 	if err := requireAppUnlocked(); err != nil {
 		return err
 	}
-	s.mu.Lock()
+	if err := s.lockAfterAppGate(); err != nil {
+		return err
+	}
 	defer s.mu.Unlock()
 	settings, err := LoadSettings()
 	if err != nil {
@@ -829,7 +868,9 @@ func (s *Service) Initialize(password, appPassword string) (string, error) {
 	if err := requireAppUnlocked(); err != nil {
 		return "", err
 	}
-	s.mu.Lock()
+	if err := s.lockAfterAppGate(); err != nil {
+		return "", err
+	}
 	defer s.mu.Unlock()
 	if strings.TrimSpace(password) == "" {
 		return "", vault.ErrInvalidPassword
@@ -1092,6 +1133,16 @@ func (s *Service) CopyCode(steamID64, token string) error {
 	if lifetime > secureclipboard.MaxClipboardLife {
 		lifetime = secureclipboard.MaxClipboardLife
 	}
+	// Serialized against revokeLeases' clear, and gated again inside:
+	// s.mu was dropped above, so a lock landing in between cleared the
+	// clipboard first and this write then put a live code back on it
+	// behind the lock screen.
+	s.clipboardMu.Lock()
+	defer s.clipboardMu.Unlock()
+	if err := requireAppUnlocked(); err != nil {
+		view.Code = ""
+		return err
+	}
 	err = clipboard.Copy(view.Code, lifetime)
 	view.Code = ""
 	return err
@@ -1230,7 +1281,9 @@ func (s *Service) ChangePasswordWithFactors(currentPassword, newPassword, appPas
 	if err := requireAppUnlocked(); err != nil {
 		return err
 	}
-	s.mu.Lock()
+	if err := s.lockAfterAppGate(); err != nil {
+		return err
+	}
 	defer s.mu.Unlock()
 	if strings.TrimSpace(newPassword) == "" {
 		return vault.ErrInvalidPassword
@@ -1578,7 +1631,9 @@ func (s *Service) importFiles(paths []string, password, legacyPassword string, r
 	if err := requireAppUnlocked(); err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
+	if err := s.lockAfterAppGate(); err != nil {
+		return nil, err
+	}
 	defer s.mu.Unlock()
 	enabled, err := s.featureEnabledLocked()
 	if err != nil {
@@ -1692,7 +1747,26 @@ func (h lifecycleHook) ChangeOuterPassword(oldPassword, newPassword string) erro
 
 func (h lifecycleHook) RevokeLeases() error { return h.service.revokeLeases() }
 
+// RegisterSessionBrowserCloser wires the session browser's CloseAll into
+// lease revocation. Package-level rather than a method, so it does not
+// become a bound frontend call. Main owns the browser service, so it
+// registers the closer once the service exists.
+func RegisterSessionBrowserCloser(s *Service, closeAll func()) {
+	s.browserCloserMu.Lock()
+	s.closeSessionBrowsers = closeAll
+	s.browserCloserMu.Unlock()
+}
+
 func (s *Service) revokeLeases() error {
+	// Signed-in session windows first: they hold materialised cookies
+	// and no lease, so nothing below would ever take them down, and an
+	// app lock left them browsable behind the lock screen.
+	s.browserCloserMu.Lock()
+	closeBrowsers := s.closeSessionBrowsers
+	s.browserCloserMu.Unlock()
+	if closeBrowsers != nil {
+		closeBrowsers()
+	}
 	s.closeAuthenticationManager(false)
 	s.cancelQRRegionSelection("")
 	s.mu.Lock()
@@ -1731,7 +1805,9 @@ func (s *Service) revokeLeases() error {
 	}
 	var clipboardErr error
 	if clipboard != nil {
+		s.clipboardMu.Lock()
 		_, clipboardErr = clipboard.Clear()
+		s.clipboardMu.Unlock()
 	}
 	var qrAttemptErr error
 	if qrAttempts != nil {

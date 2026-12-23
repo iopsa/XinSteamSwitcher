@@ -2,6 +2,7 @@ package platform
 
 import (
 	"XinSteamSwitcher/internal/security"
+	"XinSteamSwitcher/internal/swapgate"
 	"strings"
 
 	"XinSteamSwitcher/internal/winutil"
@@ -48,5 +49,14 @@ func (p *PlatformService) RestartAsAdmin(args []string) error {
 		return err
 	}
 	_ = p // satisfy staticcheck if receiver unused in future
+	// Restarting exits this process: doing it mid-swap cut the swap
+	// between closing Steam and relaunching it. Claim the gate (which
+	// waits for any swap in flight and blocks new ones) and hold it
+	// across the exit; released only if the restart itself fails.
+	releaseSwap, gateErr := swapgate.Begin()
+	if gateErr != nil {
+		return gateErr
+	}
+	defer releaseSwap()
 	return winutil.RestartElevated(args)
 }

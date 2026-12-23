@@ -104,7 +104,9 @@ func (s *Service) restoreVerifiedBackupAtWith(source string, creds vault.Credent
 		return "", err
 	}
 
-	s.mu.Lock()
+	if err := s.lockAfterAppGate(); err != nil {
+		return "", err
+	}
 	defer s.mu.Unlock()
 	if _, exists, openErr := s.openVaultLocked(); openErr != nil {
 		return "", openErr

@@ -200,7 +200,9 @@ func (s *Service) CreateVaultBackupKey(password string) (string, error) {
 	if err := requireAppUnlocked(); err != nil {
 		return "", err
 	}
-	s.mu.Lock()
+	if err := s.lockAfterAppGate(); err != nil {
+		return "", err
+	}
 	defer s.mu.Unlock()
 	v, err := s.unlockedVaultLocked(password)
 	if err != nil {
@@ -271,7 +273,9 @@ func (s *Service) EnrollVaultSecurityKey(password, name, keyPassword string) err
 	if err := requireAppUnlocked(); err != nil {
 		return err
 	}
-	s.mu.Lock()
+	if err := s.lockAfterAppGate(); err != nil {
+		return err
+	}
 	defer s.mu.Unlock()
 	v, err := s.unlockedVaultLocked(password)
 	if err != nil {
@@ -523,6 +527,11 @@ func (s *Service) SaveVaultBackupKey(code string) (string, error) {
 	if !filepath.IsAbs(path) {
 		return "", ErrInvalidBackupDestination
 	}
+	// The dialog can sit open across an app lock; the key must not be
+	// written out after it.
+	if err := requireAppUnlocked(); err != nil {
+		return "", err
+	}
 	if err := os.WriteFile(path, backupKeyFileContents(code), 0o600); err != nil {
 		return "", err
 	}
@@ -570,7 +579,9 @@ func (s *Service) EnrollVaultKeyfile(password, keyfilePassword string) (string, 
 	if err := requireAppUnlocked(); err != nil {
 		return "", err
 	}
-	s.mu.Lock()
+	if err := s.lockAfterAppGate(); err != nil {
+		return "", err
+	}
 	defer s.mu.Unlock()
 	v, err := s.unlockedVaultLocked(password)
 	if err != nil {
@@ -650,7 +661,9 @@ func (s *Service) EnrollVaultPassword(password, newPassword string) error {
 	if err := passwordpolicy.ValidateNew(newPassword); err != nil {
 		return err
 	}
-	s.mu.Lock()
+	if err := s.lockAfterAppGate(); err != nil {
+		return err
+	}
 	defer s.mu.Unlock()
 	v, err := s.unlockedVaultLocked(password)
 	if err != nil {
@@ -693,7 +706,9 @@ func (s *Service) RemoveVaultFactor(password, slotID string) error {
 	if err := requireAppUnlocked(); err != nil {
 		return err
 	}
-	s.mu.Lock()
+	if err := s.lockAfterAppGate(); err != nil {
+		return err
+	}
 	defer s.mu.Unlock()
 	v, err := s.unlockedVaultLocked(password)
 	if err != nil {
@@ -750,6 +765,12 @@ func credentialsSupplied(creds vault.Credentials) bool {
 // rechecked is that the vault is still open, because Lock Now or the app lock
 // can have fired while the lock was free.
 func (s *Service) reopenedVaultLocked() (*vault.Vault, error) {
+	// The app lock too, not only the vault's: with outer encryption off
+	// the vault can be re-opened on its own password after an app lock,
+	// and a factor ceremony that spanned the lock must not complete.
+	if err := requireAppUnlocked(); err != nil {
+		return nil, err
+	}
 	v, exists, err := s.openVaultLocked()
 	if err != nil {
 		return nil, err
@@ -922,7 +943,9 @@ func (s *Service) RenameVaultFactor(password, factorID, name string) error {
 	if err := requireAppUnlocked(); err != nil {
 		return err
 	}
-	s.mu.Lock()
+	if err := s.lockAfterAppGate(); err != nil {
+		return err
+	}
 	defer s.mu.Unlock()
 	v, err := s.unlockedVaultLocked(password)
 	if err != nil {
@@ -964,7 +987,9 @@ func (s *Service) UnlockVaultForManagement(password, keyfilePath, backupKey stri
 	}
 	defer wipe(creds.Keyfile)
 	defer wipe(creds.RecoveryCode)
-	s.mu.Lock()
+	if err := s.lockAfterAppGate(); err != nil {
+		return err
+	}
 	defer s.mu.Unlock()
 	v, exists, err := s.openVaultLocked()
 	if err != nil {

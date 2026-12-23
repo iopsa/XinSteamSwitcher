@@ -13,6 +13,7 @@ import (
 
 	"XinSteamSwitcher/internal/crashlog"
 	"XinSteamSwitcher/internal/settingsfile"
+	"XinSteamSwitcher/internal/swapgate"
 	"XinSteamSwitcher/internal/winutil"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -421,6 +422,16 @@ func removeUserDataDir(path string) error {
 }
 
 func moveUserDataToResolved(dest string) error {
+	// The move copies the data folder and restarts the process: a swap
+	// running through either wrote settings and account files into a
+	// folder being copied, or was cut in half by the restart. Claim the
+	// gate for the whole move; released only on a failure path, since
+	// success exits.
+	releaseSwap, gateErr := swapgate.Begin()
+	if gateErr != nil {
+		return gateErr
+	}
+	defer releaseSwap()
 	current, err := EffectiveUserDataDir()
 	if err != nil {
 		return err

@@ -331,7 +331,14 @@ func AddUser(platformKey, arg, name string, maxAccounts int) error {
 	}
 	list := trayUsers[platformKey]
 	filtered := list[:0]
+	newID, _ := steamIDFromTrayArg(arg)
 	for _, u := range list {
+		// By account, not by exact arg: a legacy entry (+steam:<id>,
+		// +s:<id>:<persona>) for the same account survived beside the
+		// canonical one and showed the account twice.
+		if id, ok := steamIDFromTrayArg(u.Arg); ok && id == newID {
+			continue
+		}
 		if strings.TrimSpace(u.Arg) != arg {
 			filtered = append(filtered, u)
 		}
@@ -353,6 +360,11 @@ func RemoveUser(platformKey, arg string) error {
 		return fmt.Errorf("unsupported platform %q: only Steam is supported", platformKey)
 	}
 	arg = strings.TrimSpace(arg)
+	// Matched by account, not exact arg: legacy spellings (+steam:<id>,
+	// +valve:<id>, +s:<id>:<persona>) survived a Forget that removed
+	// only the canonical +s:<id>, and kept offering the forgotten
+	// account in the tray.
+	removeID, hasID := steamIDFromTrayArg(arg)
 	trayUsersMu.Lock()
 	defer trayUsersMu.Unlock()
 	trayUsers, err := loadUsersUnlocked()
@@ -362,6 +374,11 @@ func RemoveUser(platformKey, arg string) error {
 	list := trayUsers["Steam"]
 	kept := make([]TrayUser, 0, len(list))
 	for _, u := range list {
+		if hasID {
+			if id, ok := steamIDFromTrayArg(u.Arg); ok && id == removeID {
+				continue
+			}
+		}
 		if strings.TrimSpace(u.Arg) != arg {
 			kept = append(kept, u)
 		}

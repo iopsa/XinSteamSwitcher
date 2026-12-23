@@ -394,11 +394,12 @@ func ClearManagedTag(platformKey, name string) error {
 				clearAccountTagExpiry(f, uid, tagID)
 			}
 		}
-		if !changed {
-			return false, nil
-		}
+		// Prune even when no assignment changed: a definition left with
+		// no assignments is an orphan that kept the managed tag listed
+		// (and counted) after its feature was switched off.
+		before := len(f.Tags)
 		pruneUnusedTagDefinitions(f)
-		return true, nil
+		return changed || len(f.Tags) != before, nil
 	})
 }
 
@@ -524,7 +525,9 @@ func setManagedTagInFile(f *idsFile, uniqueID, name string, on bool, normalizedE
 			}
 		}
 		if len(remaining) == len(f.AccountTags[uniqueID]) {
-			return false, nil
+			before := len(f.Tags)
+			pruneUnusedTagDefinitions(f)
+			return len(f.Tags) != before, nil
 		}
 		if len(remaining) == 0 {
 			delete(f.AccountTags, uniqueID)

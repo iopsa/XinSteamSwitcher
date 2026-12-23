@@ -19,10 +19,23 @@ import (
 var ErrQuitting = errors.New("application is quitting")
 
 var gate struct {
-	mu       sync.Mutex
-	cond     *sync.Cond
-	running  int
-	quitting bool
+	mu        sync.Mutex
+	cond      *sync.Cond
+	running   int
+	quitting  bool
+	quitHooks []func()
+}
+
+// OnQuit registers fn to run when a quit begins. It exists for the Steam
+// launch watch: a pending relaunch must be cancelled by the quit itself,
+// not left to fire while the process is on its way out. Hooks run
+// without the gate lock held, in registration order, exactly once.
+func OnQuit(fn func()) {
+	gate.mu.Lock()
+	defer gate.mu.Unlock()
+	if fn != nil {
+		gate.quitHooks = append(gate.quitHooks, fn)
+	}
 }
 
 func init() { gate.cond = sync.NewCond(&gate.mu) }
@@ -57,10 +70,18 @@ func Begin() (release func(), err error) {
 // finishes.
 func BeginQuit() (inFlight bool) {
 	gate.mu.Lock()
-	defer gate.mu.Unlock()
+	first := !gate.quitting
 	gate.quitting = true
 	gate.cond.Broadcast()
-	return gate.running > 0
+	inFlight = gate.running > 0
+	hooks := gate.quitHooks
+	gate.mu.Unlock()
+	if first {
+		for _, hook := range hooks {
+			hook()
+		}
+	}
+	return inFlight
 }
 
 // Wait blocks until no swap or launch is running.
@@ -77,6 +98,7 @@ func Wait() {
 func ResetForTest() {
 	gate.mu.Lock()
 	gate.quitting = false
+	gate.quitHooks = nil
 	gate.cond.Broadcast()
 	gate.mu.Unlock()
 }

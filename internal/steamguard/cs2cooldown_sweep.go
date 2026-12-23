@@ -554,7 +554,36 @@ func (s *Service) storeRanks(steamID64 string, result gcpd.Result, primeState st
 // leave the tag alone, or one lapsed session would untag every account at once.
 // A tag failure is logged and swallowed - the cooldown itself is already stored,
 // and the account list must not depend on ids.json being writable.
+// vaultStillHasAccount reports whether the account's record is still in
+// the vault. The sweep works from a snapshot taken at its start; an
+// account forgotten mid-sweep had its tag assignments removed by Forget,
+// and the sweep then re-applied them, leaving an orphan assignment for
+// an account that no longer exists. A locked or unreadable vault counts
+// as absent for applying a tag (the next sweep revises it); removing a
+// tag is always allowed, since that only cleans up.
+func (s *Service) vaultStillHasAccount(steamID64 string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, err := s.requireVaultLocked()
+	if err != nil || v.IsLocked() {
+		return false
+	}
+	records, err := v.List()
+	if err != nil {
+		return false
+	}
+	for _, record := range records {
+		if record.SteamID64 == steamID64 {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Service) syncCooldownTag(steamID64 string, result gcpd.Result) {
+	if result.HasCooldown && !s.vaultStillHasAccount(steamID64) {
+		return
+	}
 	expiry := ""
 	// A permanent cooldown gets no expiry, so nothing prunes it away.
 	if result.HasCooldown && !result.Permanent {
@@ -585,6 +614,9 @@ func (s *Service) syncPrimeTags(steamID64, state string, collectPrime bool) {
 		active = accounttags.ManagedTagCS2Prime
 	case PrimeStateNonPrime:
 		active = accounttags.ManagedTagCS2NonPrime
+	}
+	if active != "" && !s.vaultStillHasAccount(steamID64) {
+		active = ""
 	}
 	if err := accounttags.SetExclusiveManagedTags(
 		steam.PlatformKey, steamID64,

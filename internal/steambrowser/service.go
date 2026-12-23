@@ -77,6 +77,24 @@ type Service struct {
 
 	mu      sync.Mutex
 	heights map[string]int // session id -> measured chrome height, in DIP
+	// lockGeneration is bumped by CloseAll. An open that began before an
+	// app lock carries the old generation and is refused at the point it
+	// would put a signed-in window on screen, instead of landing after
+	// the lock swept the windows that already existed.
+	lockGeneration uint64
+}
+
+// currentLockGeneration snapshots the generation an open belongs to.
+func (s *Service) currentLockGeneration() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lockGeneration
+}
+
+func (s *Service) lockGenerationCurrent(gen uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lockGeneration == gen
 }
 
 // NewService builds the service. dataPath is the user data folder every
@@ -101,7 +119,8 @@ func (s *Service) Available() bool { return Supported() && strings.TrimSpace(s.d
 // OpenBrowser opens a window signed in as accountID and returns its id.
 //
 // The session is fully materialised into cookies here. Once the window is open
-// it holds no vault handle, so re-locking the vault leaves it working.
+// it holds no vault handle, which is why CloseAll - wired to every lock -
+// is what takes it down again.
 func (s *Service) OpenBrowser(accountID, site, modalToken string) (OpenResult, error) {
 	// The session window loads Steam over the network and opening it may
 	// refresh the web session first: both are outbound traffic offline
@@ -122,6 +141,7 @@ func (s *Service) OpenBrowser(accountID, site, modalToken string) (OpenResult, e
 
 	log := logger().With("steamId64", accountID, "site", site)
 	log.Info("opening a session browser window")
+	gen := s.currentLockGeneration()
 
 	session, err := s.source.BrowserSession(accountID, modalToken)
 	if errors.Is(err, ErrNeedsLogin) {
@@ -146,6 +166,12 @@ func (s *Service) OpenBrowser(accountID, site, modalToken string) (OpenResult, e
 		return OpenResult{}, err
 	}
 
+	if !s.lockGenerationCurrent(gen) {
+		// Locked while the session was being materialised. The cookies
+		// are dropped with the result rather than planted.
+		log.Info("session browser open refused: locked while opening")
+		return OpenResult{}, ErrNeedsLogin
+	}
 	id, err := s.sessions.reserve()
 	if err != nil {
 		return OpenResult{}, err
@@ -157,7 +183,7 @@ func (s *Service) OpenBrowser(accountID, site, modalToken string) (OpenResult, e
 	// the view from being created against a window that has since gone.
 	var openErr error
 	application.InvokeSync(func() {
-		openErr = s.openOnMainThread(id, session, Site(site), destination, profile, cookies)
+		openErr = s.openOnMainThread(id, gen, session, Site(site), destination, profile, cookies)
 	})
 	if openErr != nil {
 		s.sessions.release(id)
@@ -172,7 +198,7 @@ func (s *Service) OpenBrowser(accountID, site, modalToken string) (OpenResult, e
 	return OpenResult{SessionID: id, CapabilityRefreshRequired: session.CapabilityRefreshRequired}, nil
 }
 
-func (s *Service) openOnMainThread(id string, credentials WebSession, site Site, destination, profile string, cookies []Cookie) error {
+func (s *Service) openOnMainThread(id string, gen uint64, credentials WebSession, site Site, destination, profile string, cookies []Cookie) error {
 	app := application.Get()
 	if app == nil || app.Window == nil {
 		return errors.New("steambrowser: application is not running")
@@ -229,6 +255,15 @@ func (s *Service) openOnMainThread(id string, credentials WebSession, site Site,
 		return errClosedWhileOpening
 	}
 
+	if !s.lockGenerationCurrent(gen) {
+		// CloseAll ran while the view was being built (it cannot see a
+		// session that is not registered yet). Tear down instead of
+		// registering a signed-in window behind the lock.
+		unwatch()
+		view.Close()
+		window.Close()
+		return errClosedWhileOpening
+	}
 	s.sessions.add(&session{
 		id:        id,
 		steamID64: credentials.SteamID64,
@@ -443,13 +478,38 @@ func (s *Service) TrustedDomains() []string {
 	return TrustedDomains()
 }
 
-// CloseAll shuts every session window, for application shutdown.
+// CloseAll shuts every session window: application shutdown, and every
+// lock (app lock, vault Lock Now) via the Steam Guard revocation path. A
+// session window holds materialised cookies and no vault handle, so
+// revoking leases alone left it signed in behind the lock screen.
+//
+// The host window is closed as well as the content view - closing only
+// the view left an empty signed-in chrome standing. InvokeAsync, not
+// Sync: a lock can be requested from the main thread (tray, session
+// lock), where InvokeSync deadlocks against its own pump. The
+// generation bump also refuses opens still in flight.
 func (s *Service) CloseAll() {
+	s.mu.Lock()
+	s.lockGeneration++
+	s.heights = map[string]int{}
+	s.mu.Unlock()
 	for _, id := range s.sessions.ids() {
-		if closing := s.sessions.remove(id); closing != nil && closing.view != nil {
-			view := closing.view
-			application.InvokeSync(func() { view.Close() })
+		closing := s.sessions.remove(id)
+		if closing == nil {
+			continue
 		}
+		view := closing.view
+		name := windowName(id)
+		application.InvokeAsync(func() {
+			if view != nil {
+				view.Close()
+			}
+			if app := application.Get(); app != nil && app.Window != nil {
+				if window, ok := app.Window.GetByName(name); ok && window != nil {
+					window.Close()
+				}
+			}
+		})
 	}
 }
 
@@ -484,9 +544,10 @@ func (s *Service) openLinked(from *session, url string) (string, error) {
 		return "", err
 	}
 	credentials := WebSession{SteamID64: from.steamID64, AccountName: from.account}
+	gen := s.currentLockGeneration()
 	var openErr error
 	application.InvokeSync(func() {
-		openErr = s.openOnMainThread(id, credentials, from.site, url, from.profile, nil)
+		openErr = s.openOnMainThread(id, gen, credentials, from.site, url, from.profile, nil)
 	})
 	if openErr != nil {
 		s.sessions.release(id)

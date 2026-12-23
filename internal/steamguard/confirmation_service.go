@@ -200,6 +200,24 @@ func (s *Service) DecideConfirmation(handle, decision, token string) (Confirmati
 	log.Debug("deciding Steam confirmation", "steamId64", binding.AccountID, "decision", decision)
 	s.confirmationDecisionMu.Lock()
 	defer s.confirmationDecisionMu.Unlock()
+	// Revalidated now that the queue slot is held, not only before
+	// queueing: a decision validated before an app lock or a window
+	// close and queued behind another submission used to be sent to
+	// Steam anyway once its turn came. The row must also still be the
+	// open window's row - teardown clears the map.
+	if _, _, err := s.confirmationAccount(token); err != nil {
+		log.Warn("confirmation decision refused after queueing", "steamId64", binding.AccountID, "decision", decision, "error", err)
+		return ConfirmationDecisionResult{}, err
+	}
+	s.confirmationWindowMu.Lock()
+	current, stillOpen := s.confirmationRows[handle]
+	s.confirmationWindowMu.Unlock()
+	if !stillOpen {
+		return ConfirmationDecisionResult{}, capability.ErrInvalidCapability
+	}
+	// The freshest copy of the row: a poll while this queued may have
+	// replaced it (a rotated nonce), and the captured one is stale.
+	confirmation = current
 	ctx, operation := s.beginConfirmationDecision()
 	defer s.endConfirmationDecision(operation)
 	if err := s.confirmationClient.Decide(ctx, credentials, confirmation, action); err != nil {
@@ -264,6 +282,22 @@ func (s *Service) DecideConfirmations(handles []string, decision, token string) 
 	log.Debug("deciding Steam confirmations", "steamId64", binding.AccountID, "decision", decision, "count", len(confirmations))
 	s.confirmationDecisionMu.Lock()
 	defer s.confirmationDecisionMu.Unlock()
+	// Same post-queue revalidation as the single decision: app lock,
+	// capability, generation, and every row still open.
+	if _, _, err := s.confirmationAccount(token); err != nil {
+		log.Warn("confirmation batch refused after queueing", "steamId64", binding.AccountID, "decision", decision, "error", err)
+		return ConfirmationDecisionResult{}, err
+	}
+	s.confirmationWindowMu.Lock()
+	for i, handle := range trimmed {
+		current, stillOpen := s.confirmationRows[handle]
+		if !stillOpen {
+			s.confirmationWindowMu.Unlock()
+			return ConfirmationDecisionResult{}, capability.ErrInvalidCapability
+		}
+		confirmations[i] = current
+	}
+	s.confirmationWindowMu.Unlock()
 	ctx, operation := s.beginConfirmationDecision()
 	defer s.endConfirmationDecision(operation)
 	if err := s.confirmationClient.DecideBatch(ctx, credentials, confirmations, action); err != nil {
@@ -321,7 +355,9 @@ func (s *Service) confirmationAccount(token string) (capability.Binding, mafile.
 	}
 	s.confirmationWindowMu.Unlock()
 
-	s.mu.Lock()
+	if err := s.lockAfterAppGate(); err != nil {
+		return capability.Binding{}, mafile.Account{}, err
+	}
 	defer s.mu.Unlock()
 	v, err := s.requireVaultLocked()
 	if err != nil {

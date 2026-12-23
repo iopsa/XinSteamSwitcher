@@ -3,6 +3,7 @@ package sessionrefresh
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -127,6 +128,39 @@ func (f *fakeVault) PutRecords(updates []vault.RecordUpdate) error {
 		}
 	}
 	return nil
+}
+
+// PutRecordsIfUnchanged mirrors the production CAS: an update whose
+// expected digest no longer matches the stored record is skipped.
+func (f *fakeVault) PutRecordsIfUnchanged(updates []vault.RecordUpdate) ([]string, error) {
+	f.mu.Lock()
+	if f.putErr != nil {
+		f.mu.Unlock()
+		return nil, f.putErr
+	}
+	var skipped []string
+	kept := make([]vault.RecordUpdate, 0, len(updates))
+	for _, update := range updates {
+		if update.ExpectedSHA256 != nil {
+			matched := false
+			for _, record := range f.records {
+				if record.SteamID64 == update.SteamID64 {
+					digest := sha256.Sum256(f.data[record.ID])
+					matched = digest == *update.ExpectedSHA256
+				}
+			}
+			if !matched {
+				skipped = append(skipped, update.SteamID64)
+				continue
+			}
+		}
+		kept = append(kept, update)
+	}
+	f.mu.Unlock()
+	if len(kept) == 0 {
+		return skipped, nil
+	}
+	return skipped, f.PutRecords(kept)
 }
 
 func activeAccount(t *testing.T, steamID uint64, accessToken, refreshToken string) []byte {
