@@ -26,10 +26,14 @@
 <style>
   .empty-accounts {
     position: relative;
-    display: grid;
-    place-items: center;
-    min-height: min(560px, calc(100vh - 190px));
-    overflow: hidden;
+    display: flex;
+    /* Fills exactly the space the grid would take in the fixed window
+       instead of a 560px floor that clipped the button at 540px. It
+       scrolls rather than clipping if a small screen squeezes it. */
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+    overflow-y: auto;
     border-radius: 24px;
     isolation: isolate;
   }
@@ -52,9 +56,9 @@
   }
   .empty-accounts__content {
     display: flex; flex-direction: column; align-items: center;
-    text-align: center; padding: 32px 24px 84px;
+    text-align: center; padding: 20px 24px; margin: auto;
   }
-  .empty-accounts__ghosts { position: relative; width: 220px; height: 150px; margin-bottom: 26px; }
+  .empty-accounts__ghosts { position: relative; width: min(220px, 62vw); height: min(132px, 24vh); margin-bottom: 18px; }
   .ghost {
     position: absolute; inset: 18px 28px auto;
     display: flex; flex-direction: column; align-items: center; gap: 10px;
@@ -78,10 +82,10 @@
     border-radius: 50%; background: var(--accent, #fe771e); color: #111;
     font-size: 20px; font-weight: 800; line-height: 1;
   }
-  h2 { margin: 0; font-size: clamp(26px, 4vw, 38px); letter-spacing: -.02em; }
-  p { margin: 10px 0 24px; opacity: .72; max-width: 420px; line-height: 1.5; }
+  h2 { margin: 0; font-size: clamp(24px, 3.2vw, 32px); line-height: 1.15; letter-spacing: -.02em; }
+  p { margin: 10px 0 18px; opacity: .72; max-width: 420px; line-height: 1.5; }
   button {
-    border: 0; border-radius: 999px; padding: 13px 24px;
+    border: 0; border-radius: 999px; padding: 12px 24px;
     background: var(--accent, #fe771e); color: #111;
     font: inherit; font-weight: 800; cursor: pointer;
     box-shadow: 0 12px 30px rgb(254 119 30 / .28);

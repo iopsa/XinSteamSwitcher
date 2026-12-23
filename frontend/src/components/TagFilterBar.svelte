@@ -35,8 +35,11 @@
     display: flex;
     align-items: center;
     width: 100%;
-    margin: 0 0 0.5rem;
-    padding: 0.4rem 0.5rem;
+    /* Fixed compact height: two card rows must still fit the 540px
+       window while this bar shows (see acclist.scss budget). */
+    height: 2rem;
+    margin: 0 0 0.35rem;
+    padding: 0.25rem 0.5rem;
     border: 0px solid transparent;
     /* Opaque, not a scrim: `--backdrop-dark-20` is rgba(0,0,0,0.2) in all 22
        themes, so it leaves the bar a shade of whatever is behind it, 1.69:1 on
@@ -77,8 +80,13 @@
 
   .tag-filter-bar__label {
     flex: 1;
+    min-width: 0;
     text-align: center;
     font-size: 0.85rem;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .tag-filter-bar__icon {

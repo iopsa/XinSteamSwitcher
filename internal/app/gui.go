@@ -66,8 +66,9 @@ const (
 	// The main window is a fixed size, not resizable: 955x540 CSS pixels
 	// is header + two rows of account cards (five columns of 175px tiles)
 	// + the floating action bar, so further accounts scroll inside the
-	// grid. applyInterfaceScale multiplies it by the interface zoom and
-	// clamps it to the monitor's work area, so the physical size adapts
+	// grid. The interface-scale applier multiplies it by the interface zoom
+	// (capped so the scaled window fits the monitor's work area), so the
+	// physical size adapts
 	// to every resolution from 480p to 4K while the layout never changes.
 	mainWindowWidth  = 955
 	mainWindowHeight = 540
@@ -76,7 +77,7 @@ const (
 	mainWindowMinHeight = 440
 )
 
-func mainWindowOptions(guiSettings platform.AppSettings, parsed cli.Parsed) application.WebviewWindowOptions {
+func mainWindowOptions(guiSettings platform.AppSettings, _ cli.Parsed) application.WebviewWindowOptions {
 	winOpts := application.WebviewWindowOptions{
 		Name:      "main",
 		Title:     "XinSteamSwitcher",
@@ -114,13 +115,17 @@ func mainWindowOptions(guiSettings platform.AppSettings, parsed cli.Parsed) appl
 	// After the placement branches so a remembered size survives either of them,
 	// and a remembered position only overrides the fixed corner.
 	applySavedWindowPlacement(&winOpts, platform.SavedWindowPlacement(guiSettings), guiSettings.StartProgramCentered)
-	if parsed.StartInTray {
-		winOpts.Hidden = true
-	}
+	// Born hidden on desktop: the creation size is the unscaled 955x540, and
+	// showing it before the interface scale is applied flashes the wrong
+	// size (half size at 200%, hanging off a small screen at 75% auto).
+	// The applier shows it once the scaled size is in, unless the launch
+	// was meant for the tray. Game Mode below is fullscreen and exempt.
+	winOpts.Hidden = true
 	// Game Mode is one app on a screen with no window management, so a saved or
 	// centred position means nothing there. Last, so it wins over the branches
 	// above.
 	if platform.InGamescopeSession() {
+		winOpts.Hidden = false
 		winOpts.StartState = application.WindowStateFullscreen
 		winOpts.InitialPosition = application.WindowCentered
 		winOpts.DisableResize = false
@@ -138,12 +143,11 @@ const releasesMainWindowInTray = runtime.GOOS == "windows"
 
 // rebuiltMainWindowOptions is mainWindowOptions for a main window rebuilt after
 // being closed in the tray: from the settings as they are now, so it opens where
-// it was last left, and never hidden, since something is showing it.
+// it was last left. It stays hidden in the options like a cold start; the
+// applier shows it at its scaled size, since something is showing it.
 func rebuiltMainWindowOptions(startup platform.AppSettings, parsed cli.Parsed) application.WebviewWindowOptions {
 	parsed.StartInTray = false
-	opts := mainWindowOptions(currentGUISettings(startup), parsed)
-	opts.Hidden = false
-	return opts
+	return mainWindowOptions(currentGUISettings(startup), parsed)
 }
 
 // currentGUISettings reads the settings from disk, falling back to those read at
@@ -305,19 +309,36 @@ func RunGUI(params RunGUIParams) {
 	interfaceScale := guiSettings.InterfaceScale
 	var trayMgr *tray.Manager
 	var host *mainWindowHost
+	// The current window's applier. A rebuilt window replaces it; the scale
+	// handler and the host's show/hide gates always talk to the live one.
+	var applierMu sync.Mutex
+	var applier *interfaceScaleApplier
+	currentApplier := func() *interfaceScaleApplier {
+		applierMu.Lock()
+		defer applierMu.Unlock()
+		return applier
+	}
 	host = newMainWindowHost(wailsApp, func() application.WebviewWindowOptions {
 		return rebuiltMainWindowOptions(guiSettings, parsed)
 	}, func(win *application.WebviewWindow, visible bool) {
 		if !platform.InGamescopeSession() {
 			registerWindowPlacement(wailsApp, win, disp.PlatformSvc, platform.SavedWindowPlacement(currentGUISettings(guiSettings)))
 		}
-		registerInitialInterfaceScale(win, func() float64 {
+		next := newInterfaceScaleApplier(win, func() float64 {
 			interfaceScaleMu.Lock()
 			defer interfaceScaleMu.Unlock()
 			return interfaceScale
-		})
+		}, func() bool {
+			return currentGUISettings(guiSettings).StartProgramCentered
+		}, visible)
+		applierMu.Lock()
+		applier = next
+		applierMu.Unlock()
+		next.attach()
 		screenprivacy.Follow(win)
-		registerControllerInputGating(win, params.ControllerInput, visible)
+		// Hidden until the applier shows it at its scaled size; the show
+		// event turns the poll on. Game Mode is visible from creation.
+		registerControllerInputGating(win, params.ControllerInput, visible && platform.InGamescopeSession())
 		win.OnWindowEvent(events.Common.WindowFilesDropped, func(event *application.WindowEvent) {
 			files := event.Context().DroppedFiles()
 			if len(files) == 0 {
@@ -350,17 +371,39 @@ func RunGUI(params RunGUIParams) {
 	}
 	trayMgr = tray.NewManager(wailsApp, host, trayDeps)
 	host.canRelease = func() bool { return releasesMainWindowInTray && !trayMgr.IsQuitting() }
-	host.start(winOpts)
+	// A show request that lands before the initial scale is in is deferred
+	// to the applier instead of flashing the creation size; a hide in that
+	// window cancels the applier's intent to show.
+	host.canShow = func() bool {
+		a := currentApplier()
+		return a == nil || a.Ready()
+	}
+	host.onShowDeferred = func() {
+		if a := currentApplier(); a != nil {
+			a.RequestShow()
+		}
+	}
+	host.onHide = func() {
+		if a := currentApplier(); a != nil {
+			a.RequestHide()
+		}
+	}
+	host.onRelease = func() {
+		if a := currentApplier(); a != nil {
+			a.Close()
+		}
+	}
+	host.start(winOpts, !parsed.StartInTray)
 
 	platform.SetInterfaceScaleHandler(func(scale float64) {
 		interfaceScaleMu.Lock()
 		interfaceScale = scale
 		interfaceScaleMu.Unlock()
-		application.InvokeAsync(func() {
-			if win := host.window(); win != nil {
-				applyInterfaceScale(win, scale)
-			}
-		})
+		// No applier while the window is closed in the tray: the rebuilt
+		// window's applier reads the scale through its getter.
+		if a := currentApplier(); a != nil {
+			a.RequestManual(scale)
+		}
 	})
 	defer platform.SetInterfaceScaleHandler(nil)
 	registerNotificationResponseHandler(wailsApp, host, notifier)
