@@ -26,32 +26,13 @@ Licensed under the **MIT License**. See [LICENSE](LICENSE).
   [Steam Guard backup and security guide](docs/steam-guard.md) before
   enabling it, and keep an offline backup of your vault.
 - Account tags, avatars and miniprofiles, account desktop shortcuts, tray
-  quick-switch, streamer mode, controller navigation, and dark/light
-  themes — the default **Dark theme** is black with an orange accent.
+  quick-switch, streamer mode, controller navigation, and two themes only:
+  **Dark** (default, black with an orange accent) and **Light**.
 - CLI and `xss://` protocol support.
 - Optional Counter-Strike 2 account stats (Steam first, then the opt-in
   Leetify public API).
 - Add XinSteamSwitcher itself to Steam's non-Steam game list for Big
   Picture / Game Mode.
-
-## What is not included
-
-XinSteamSwitcher is deliberately focused:
-
-- **All other platforms** (Battle.net, Epic, Discord, EA, Riot, Ubisoft,
-  and the rest), the generic account-switcher engine, the Battle.net
-  authenticator, and Discord RPC.
-- **Game library and game shortcuts** — XSS does not read your installed
-  or owned games.
-- **Telemetry**: no usage statistics, crash reports, or feedback are sent
-  anywhere. Statistics and crash logs stay on your PC. There is no
-  statistics endpoint, no install UUID, and no feedback form.
-- **Auto-updater** and catalog auto-update, so this build can never update
-  itself into the full multi-platform release.
-- **Third-party telemetry endpoints.** XSS contacts no such servers. The
-  remaining network features talk to Steam (profile/VAC/miniprofile data,
-  Steam Guard) and, only if you opt in, Leetify for CS2 stats. Offline
-  Mode blocks all of it.
 
 ## Installation (Windows)
 
@@ -87,7 +68,16 @@ and the legacy folder is never deleted automatically. Back up your old
 data folder before the first run anyway; it costs nothing. Legacy
 non-Steam vault records are left untouched in the vault and ignored.
 
+## Repository layout
+
+- `frontend/` — Svelte UI (Dark and Light themes only)
+- `internal/` — Go backend: Steam switching, Steam Guard, settings
+- `build/` — packaging for Windows, Linux, and macOS
+- `docs/` — user guides; `tools/` — maintenance utilities
+
 ## Building from source
+
+Builds and releases are made manually; there is no CI.
 
 You need Go 1.27.3 or newer, Node.js 24, pnpm 11.0.8, and Wails CLI
 3.1.0. The frontend runtime, Go module, and release CLI are pinned
