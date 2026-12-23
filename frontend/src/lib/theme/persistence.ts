@@ -203,7 +203,13 @@ async function applyTheme(id: string): Promise<void> {
   currentThemeId.set(id);
 }
 
-export async function initTheme(): Promise<void> {
+export function initTheme(): Promise<void> {
+  // Serialised with user flips: an init landing after a flip used to
+  // re-apply the stored theme over the one just picked.
+  return enqueueThemeOp(initThemeNow);
+}
+
+async function initThemeNow(): Promise<void> {
   const [storedId, storedAccent] = await Promise.all([loadStoredThemeId(), loadStoredAccentState()]);
   const { id, migrated } = normalizeStoredThemeId(storedId);
   ensureWindowsAccentSubscription();

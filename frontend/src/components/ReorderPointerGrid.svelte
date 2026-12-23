@@ -90,6 +90,9 @@
   // Touch drags arm on long-press: a plain swipe on a card must scroll the
   // grid (touch-action: pan-y below), not pick the card up.
   let longPressTimer: ReturnType<typeof setTimeout> | null = null;
+  /** True once a move/down reports buttons held; only then does a
+   *  buttons=0 move prove the release happened outside the window. */
+  let dragButtonsSeen = false;
   let autoScrollFrame: number | null = null;
   let lastDragPointer = { x: 0, y: 0 };
 
@@ -263,6 +266,7 @@
   }
 
   function endPointerDrag(commit: boolean): void {
+    dragButtonsSeen = false;
     clearLongPress();
     stopAutoScroll();
     if (pendingDrag && draggingId === null) {
@@ -292,6 +296,14 @@
 
   function onWindowPointerMove(e: PointerEvent): void {
     if (!pendingDrag && draggingId === null) return;
+    // Released outside the window: no pointerup ever arrives, and the next
+    // move back inside reports no buttons held. That drag is over - cancel
+    // it instead of letting a later, unrelated pointerup commit the drop.
+    if (e.buttons > 0) dragButtonsSeen = true;
+    if ((draggingId !== null || pendingDrag) && e.pointerType === "mouse" && e.buttons === 0 && dragButtonsSeen) {
+      cancelDrag();
+      return;
+    }
     // A second finger/pen must not steer (or end) the first pointer's drag.
     if (pendingDrag && e.pointerId !== pendingDrag.pointerId) return;
 
@@ -351,6 +363,7 @@
    */
   function cancelDrag(): void {
     if (draggingId === null && !pendingDrag) return;
+    dragButtonsSeen = false;
     clearLongPress();
     stopAutoScroll();
     suppressEntryForDrop();
@@ -372,6 +385,7 @@
     // drag, orphaning the first pointer's long-press/move handling.
     if (pendingDrag || draggingId !== null) return;
     if (!itemsSnap.includes(id)) return;
+    dragButtonsSeen = e.buttons > 0;
     const el = e.currentTarget as HTMLElement;
     const r = el.getBoundingClientRect();
     pendingDrag = {
@@ -524,12 +538,19 @@
     window.addEventListener("pointercancel", cancel);
     window.addEventListener("keydown", key, true);
     const blur = () => cancelDrag();
+    // Pointer left the document entirely (released over another window/app):
+    // same wedge as blur, without the blur.
+    const docLeave = (e: MouseEvent) => {
+      if (!e.relatedTarget) cancelDrag();
+    };
+    document.addEventListener("mouseleave", docLeave);
     const visibility = () => {
       if (document.hidden) cancelDrag();
     };
     window.addEventListener("blur", blur);
     document.addEventListener("visibilitychange", visibility);
     teardown = () => {
+      document.removeEventListener("mouseleave", docLeave);
       window.removeEventListener("blur", blur);
       document.removeEventListener("visibilitychange", visibility);
       window.removeEventListener("touchmove", touchMove);

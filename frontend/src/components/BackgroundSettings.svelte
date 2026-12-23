@@ -21,6 +21,20 @@
   let fit: BackgroundFit = "cover";
   let opacityDebounce: ReturnType<typeof setTimeout>;
   let blurDebounce: ReturnType<typeof setTimeout>;
+  // Per-field save sequence: debounced slider saves and select saves can
+  // overlap, and a slow earlier save must not land after (or roll back) a
+  // newer one.
+  const saveSeq: Record<string, number> = {};
+  const saveQueue: Record<string, Promise<void>> = {};
+  function queueSave(field: string, save: () => Promise<void>): Promise<void> {
+    const seq = (saveSeq[field] = (saveSeq[field] ?? 0) + 1);
+    const run = (saveQueue[field] ?? Promise.resolve()).then(async () => {
+      if (seq !== saveSeq[field]) return; // superseded while queued
+      await save();
+    });
+    saveQueue[field] = run.catch(() => {});
+    return run;
+  }
 
   $: bgInfo = target === "app" ? $appBgInfo : $platformBgInfo;
   $: {
@@ -82,16 +96,14 @@
     const store = target === "app" ? appBgInfo : platformBgInfo;
     store.update((s) => ({ ...s, opacity: val }));
     clearTimeout(opacityDebounce);
-    opacityDebounce = setTimeout(async () => {
-      try {
+    opacityDebounce = setTimeout(() => {
+      void queueSave("opacity", async () => {
         if (target === "app") {
           await PlatformService.SetAppBackgroundOpacity(val);
         } else {
           await PlatformService.SetPlatformBackgroundOpacity(platformName(), val);
         }
-      } catch (e) {
-        showSaveError(e);
-      }
+      }).catch(showSaveError);
     }, 300);
   }
 
@@ -100,16 +112,14 @@
     const store = target === "app" ? appBgInfo : platformBgInfo;
     store.update((s) => ({ ...s, blur: val }));
     clearTimeout(blurDebounce);
-    blurDebounce = setTimeout(async () => {
-      try {
+    blurDebounce = setTimeout(() => {
+      void queueSave("blur", async () => {
         if (target === "app") {
           await PlatformService.SetAppBackgroundBlur(val);
         } else {
           await PlatformService.SetPlatformBackgroundBlur(platformName(), val);
         }
-      } catch (e) {
-        showSaveError(e);
-      }
+      }).catch(showSaveError);
     }, 300);
   }
 
@@ -119,13 +129,18 @@
     const store = target === "app" ? appBgInfo : platformBgInfo;
     store.update((state) => ({ ...state, alignment: value }));
     try {
-      if (target === "app") {
-        await PlatformService.SetAppBackgroundAlignment(value);
-      } else {
-        await PlatformService.SetPlatformBackgroundAlignment(platformName(), value);
-      }
+      await queueSave("alignment", async () => {
+        if (target === "app") {
+          await PlatformService.SetAppBackgroundAlignment(value);
+        } else {
+          await PlatformService.SetPlatformBackgroundAlignment(platformName(), value);
+        }
+      });
     } catch (error) {
-      store.update((state) => ({ ...state, alignment: previous }));
+      // Only roll back if a newer pick has not replaced this value since.
+      store.update((state) =>
+        state.alignment === value ? { ...state, alignment: previous } : state,
+      );
       showSaveError(error);
     }
   }
@@ -136,13 +151,17 @@
     const store = target === "app" ? appBgInfo : platformBgInfo;
     store.update((state) => ({ ...state, fit: value }));
     try {
-      if (target === "app") {
-        await PlatformService.SetAppBackgroundFit(value);
-      } else {
-        await PlatformService.SetPlatformBackgroundFit(platformName(), value);
-      }
+      await queueSave("fit", async () => {
+        if (target === "app") {
+          await PlatformService.SetAppBackgroundFit(value);
+        } else {
+          await PlatformService.SetPlatformBackgroundFit(platformName(), value);
+        }
+      });
     } catch (error) {
-      store.update((state) => ({ ...state, fit: previous }));
+      store.update((state) =>
+        state.fit === value ? { ...state, fit: previous } : state,
+      );
       showSaveError(error);
     }
   }

@@ -35,7 +35,10 @@
   width: 100%;
   min-height: 0;
   max-height: 100%;
-  overflow: hidden;
+  /* Visible, not hidden: the count badge and the close button's focus ring
+     sit at the pill's edge and were clipped by the stack. Individual
+     toasts cap their own height below so the stack still fits. */
+  overflow: visible;
   pointer-events: none;
 }
 
@@ -46,7 +49,9 @@
   max-width: 100%;
   /* A long message scrolls inside its pill instead of growing the stack
      over the whole window. */
-  max-height: min(10rem, 42vh);
+  max-height: min(10rem, 28vh);
+  flex: 0 1 auto;
+  min-height: 0;
   overflow-y: auto;
   padding: 0.45rem 2.6rem 0.45rem 0.9rem;
 
@@ -119,6 +124,10 @@
   }
 }
 
+.toast:has(.toast__count) {
+  padding-left: 2.3rem;
+}
+
 .toast__row {
   display: flex;
   flex-direction: row;
@@ -152,8 +161,9 @@
 
 .toast__count {
   position: absolute;
-  left: -0.6rem;
-  top: -0.6rem;
+  /* Inside the pill: outside it was clipped by the toast's own scroll box. */
+  left: 0.35rem;
+  top: 0.35rem;
   min-width: 1.5rem;
   height: 1.5rem;
   padding: 0.25rem;
@@ -194,6 +204,12 @@
   &:hover {
     color: var(--white, #f8f8f2);
     background: var(--overlay-white-06);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+    opacity: 1;
   }
 }
 

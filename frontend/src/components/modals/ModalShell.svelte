@@ -33,6 +33,10 @@
   export let kind = "";
   export let title = "";
   export let modalId = 0;
+  /** App-lock is up: stay mounted (state survives unlock) but invisible,
+   *  inert and out of the focus trap, so nothing under the lock can be
+   *  seen, clicked or reached by Tab/Escape. */
+  export let suppressed = false;
 
   const dispatch = createEventDispatcher<{ cancel: void }>();
 
@@ -220,7 +224,7 @@
   }
 
   function onBackdropDown(e: MouseEvent): void {
-    if ($modalBusy) return;
+    if (suppressed || $modalBusy) return;
     if (e.target === backdropEl) dispatch("cancel");
   }
 
@@ -228,7 +232,7 @@
   // body that has withheld its back action because it is mid-operation cannot
   // survive any of them: the work carries on with nothing left to report to.
   function onCancel(): void {
-    if ($modalBusy) return;
+    if (suppressed || $modalBusy) return;
     dispatch("cancel");
   }
 
@@ -244,6 +248,10 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="modalBG"
+  class:modalBG--suppressed={suppressed}
+  hidden={suppressed}
+  aria-hidden={suppressed}
+  inert={suppressed}
   bind:this={backdropEl}
   on:mousedown={onBackdropDown}
   role="presentation"
@@ -258,7 +266,7 @@
     class:modalShortBody={SHORT_BODY_KINDS.has(kind)}
     class:modalAbout={fixedSize}
     bind:this={modalFgEl}
-    use:modalFocus={{ onEscape: onCancel, initialFocus: preferredInitialFocus }}
+    use:modalFocus={{ onEscape: onCancel, initialFocus: preferredInitialFocus, enabled: !suppressed }}
     role="dialog"
     aria-modal="true"
     aria-labelledby={titleId}
@@ -334,6 +342,11 @@
 </div>
 
 <style lang="scss">
+  .modalBG--suppressed {
+    display: none !important;
+    pointer-events: none;
+  }
+
   .modalBG {
     position: absolute;
     inset: 0;

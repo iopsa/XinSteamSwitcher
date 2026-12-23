@@ -16,7 +16,8 @@
     setStreamerMode,
     streamerState,
   } from "../stores/streamerMode";
-  import { openConfirm, openPasswordSetupModal, openPrompt } from "../stores/modal";
+  import { activeModal, openConfirm, openPasswordSetupModal, openPrompt } from "../stores/modal";
+  import { contextMenu } from "../stores/contextMenu";
   import SettingsGroup from "./settings/SettingsGroup.svelte";
   import SettingsToggle from "./settings/SettingsToggle.svelte";
   import SettingsField from "./settings/SettingsField.svelte";
@@ -118,6 +119,13 @@
     // and binding the next one as the hotkey. A capture whose button is no
     // longer on screen is over, and the key belongs to whoever pressed it.
     if (!hotkeyCaptureButtonEl || hotkeyCaptureButtonEl.closest("[hidden]") || hotkeyCaptureButtonEl.getClientRects().length === 0) {
+      stopCommandPaletteHotkeyCapture();
+      return;
+    }
+    // A modal (or the app lock, or a context menu) opened over Settings owns
+    // the keyboard: capture must end, not swallow the modal's typing/Escape
+    // and bind it as the hotkey.
+    if (get(activeModal) || get(securityStatus).appLocked || get(contextMenu)) {
       stopCommandPaletteHotkeyCapture();
       return;
     }

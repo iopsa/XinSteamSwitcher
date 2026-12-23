@@ -370,6 +370,9 @@
     const target = e.target as HTMLElement | null;
     if (!target) return;
     if (target.closest("[data-dnd-cell]")) return;
+    // The tag filter bar (and any other control in the area) is not empty
+    // space: clicking it must not clear the selection it is about to filter.
+    if (target.closest("button, a[href], input, select, textarea, [role='button'], .tag-filter-bar")) return;
     clearSelection();
   }
 
@@ -481,9 +484,26 @@
     }, getAccountActionsCtx());
   }
 
+  // Order saves are serialised: two rapid drags/sorts used to race, and the
+  // slower first save could land after the second and persist the stale
+  // order. The queue also coalesces to the newest order still waiting.
+  let orderSaveQueue: Promise<void> = Promise.resolve();
+  let orderSaveSeq = 0;
+  function queueSaveOrder(ids: string[]): Promise<void> {
+    const seq = ++orderSaveSeq;
+    const run = orderSaveQueue.then(async () => {
+      // A newer order is already queued behind this one; saving this
+      // intermediate state only risks it landing last on a slow backend.
+      if (seq !== orderSaveSeq) return;
+      await adapter.saveOrder(ids);
+    });
+    orderSaveQueue = run.catch(() => {});
+    return run;
+  }
+
   /** Persists a new order; a failed save rolls the grid back and says so. */
   function persistOrder(ids: string[], previous: string[]): void {
-    adapter.saveOrder(ids).catch((e: unknown) => {
+    void queueSaveOrder(ids).catch((e: unknown) => {
       // Only roll back if nothing newer has replaced this order meanwhile.
       if (accountIds === ids) accountIds = previous;
       pushToast({ type: "error", message: formatToastWithError($t("Toast_SaveFailed"), e), duration: 8000 });
@@ -512,8 +532,9 @@
     accountIds = result.items;
     selectedId = id;
     touchStatus();
+    sortConsumer.cancelPending();
     try {
-      await adapter.saveOrder(result.items);
+      await queueSaveOrder(result.items);
       pushToast({
         type: "success",
         message: $t("Toast_MovedItemPosition", {
@@ -524,7 +545,7 @@
         duration: 3500,
       });
     } catch (e) {
-      accountIds = previous;
+      if (accountIds === result.items) accountIds = previous;
       pushToast({ type: "error", message: formatToastWithError($t("Toast_SaveFailed"), e), duration: 8000 });
     }
   }
@@ -781,6 +802,9 @@
 
     const cached = getPlatformAccountsCache(name);
     if (cached && cached.accounts.length > 0) {
+      // Reloaded rows may carry new names/tags/notes under the same
+      // rowVersion; a cached haystack would keep answering for the old row.
+      searchHayCache.clear();
       accounts = cached.accounts as TAccount[];
       accountIds = [...cached.accountIds];
       const liveRow = accounts.find((r) => adapter.currentSession(r));
@@ -798,6 +822,7 @@
         avatarEpoch, accounts, accountIds, selectedId,
       };
       const listChanged = applyLoadedAccounts(adapter, name, mergedList, prevById, state, touchStatus);
+      searchHayCache.clear();
       ({ accounts, accountIds, selectedId } = state);
       setAvatarEpoch(state.avatarEpoch);
       accountsLoading = false;
@@ -814,6 +839,7 @@
             avatarEpoch, accounts, accountIds, selectedId,
           };
           const enrichChanged = applyLoadedAccounts(adapter, name, merged, enrichPrev, enrichState, touchStatus);
+          searchHayCache.clear();
           ({ accounts, accountIds, selectedId } = enrichState);
           setAvatarEpoch(enrichState.avatarEpoch);
           if (enrichChanged || !nonCriticalWorkStarted) deferNonCriticalAccountWork(accountIds);
@@ -1145,7 +1171,7 @@
           itemAriaLabel={accountGridLabel}
           activeItem={selectedId || undefined}
           selectOnArrow={true}
-          on:reorder={(e) => { const previous = accountIds; accountIds = e.detail.items; persistOrder(e.detail.items, previous); }}
+          on:reorder={(e) => { sortConsumer.cancelPending(); const previous = accountIds; accountIds = e.detail.items; persistOrder(e.detail.items, previous); }}
           on:itemclick={onItemClick}
         >
           <svelte:fragment slot="item" let:rowId>

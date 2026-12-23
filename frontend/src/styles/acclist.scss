@@ -28,7 +28,9 @@
   content: "";
   position: absolute;
   left: 0;
-  right: 0;
+  /* Stop before the grid's scrollbar (0.75rem, style.scss): blurring over
+     it made the thumb dissolve exactly where it signals more below. */
+  right: 0.75rem;
   bottom: 0;
   height: var(--acc-footer-blur);
   pointer-events: none;
@@ -363,9 +365,17 @@ label.acc {
   max-width: none;
   min-height: min(calc((100cqw - 80px) / 5 * 1.08), calc((100dvh - 180px) / 2));
   box-sizing: border-box;
-  // Stretched by .acc_list_item_inner to the row's height; a percentage here
-  // would resolve against a wrapper that has none.
-  height: auto;
+  // The budget height is a cap, not just a floor: tags/note/stats/last-used
+  // rows used to grow the card past it, so two rows only fit when every
+  // card was at minimum content. Extra rows clip inside the card (the full
+  // text stays in the a11y description/tooltips) instead of pushing the
+  // second row under the action bar.
+  height: min(calc((100cqw - 80px) / 5 * 1.08), calc((100dvh - 180px) / 2));
+  max-height: min(calc((100cqw - 80px) / 5 * 1.08), calc((100dvh - 180px) / 2));
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   margin: -2px;
   padding: 0.5em;
   border-width: 2px;
@@ -410,6 +420,9 @@ label.acc {
     width: 62%;
     aspect-ratio: 1;
     height: auto;
+    flex: 0 1 auto;
+    min-height: 0;
+    object-fit: cover;
     margin-bottom: 0.5em;
     border-radius: var(--radius-card);
     border: 2px solid transparent;
@@ -420,6 +433,8 @@ label.acc {
     display: inline-block;
     width: 62%;
     aspect-ratio: 1;
+    flex: 0 1 auto;
+    min-height: 0;
     margin-bottom: 0.75em;
     vertical-align: top;
   }

@@ -43,7 +43,8 @@
     text-align: center;
     height: 100%;
     box-sizing: border-box;
-    padding: 1.5rem 1rem;
+    padding: 1rem;
+    overflow-y: auto;
     color: inherit;
   }
 
@@ -65,7 +66,7 @@
     font-size: clamp(1.1rem, 10.8cqw, 1.75rem);
     font-weight: 700;
     line-height: 1.1;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
 
   .about-info__version {
@@ -73,7 +74,7 @@
     font-size: clamp(0.9rem, 4.5cqw, 1.15rem);
     color: var(--text-body-muted, inherit);
     opacity: 0.85;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
 
   .about-info__attribution {

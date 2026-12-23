@@ -63,6 +63,7 @@
     {#each $toastStore as t (t.id)}
       <div
         class="toast {typeClass(t.type)}"
+        data-toast-id={t.id}
         in:fly={{
           y: -14,
           duration: DUR.slow,

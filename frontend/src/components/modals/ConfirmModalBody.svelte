@@ -36,7 +36,10 @@
     </button>
     <!-- Both styles get their negative button: okcancel rendered only the
          positive one, so Retry/Cancel confirms offered no visible Cancel. -->
-    <button type="button" class="btnicontext" on:click={negative}>
+    <!-- Initial focus lands on the safe answer, never the positive one:
+         Enter/Space right after the dialog appears must not confirm a
+         destructive action the user has not read yet. -->
+    <button type="button" class="btnicontext" data-modal-autofocus on:click={negative}>
       {negativeLabel}
     </button>
   </div>

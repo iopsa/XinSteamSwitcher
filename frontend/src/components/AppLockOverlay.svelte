@@ -111,7 +111,9 @@
   .app-lock-overlay {
     position: absolute;
     inset: 0;
-    z-index: 50;
+    /* Above modal (50), search (20050), toast (1000) and context menu
+       (999999): the lock is the topmost surface in the app. */
+    z-index: 2000000;
     display: grid;
     place-items: center;
     padding: 1rem;
