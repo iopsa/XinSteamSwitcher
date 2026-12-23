@@ -29,7 +29,7 @@ func TestRestoreVerifiedBackupIntoEmptyVault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if destination != filepath.Join(filepath.Dir(destination), "SteamGuard") {
+	if destination != filepath.Join(filepath.Dir(destination), "Authenticators") {
 		t.Fatalf("restore destination = %q", destination)
 	}
 	grant := issueSensitiveGrant(t, service, qrTestAccountID, "request-restored-vault-0001")

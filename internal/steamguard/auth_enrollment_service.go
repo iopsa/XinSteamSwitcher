@@ -254,7 +254,7 @@ func (s *Service) LoginAgain(accountID, token string) (SteamLoginResult, error) 
 		return SteamLoginResult{}, err
 	}
 	defer finish()
-	result, err := s.newSessionRefresher(v).Refresh(ctx, steamID)
+	result, err := s.refreshSession(ctx, v, steamID)
 	if err != nil {
 		if reason, ok := refreshFailureReason(err); ok {
 			// Not a failure the UI should report as an error: the stored session
@@ -894,6 +894,7 @@ func (s *Service) enrollmentFlow(v *vault.Vault) steamEnrollmentManager {
 }
 
 func (s *Service) startBoundSteamOperation(accountID string) (context.Context, func(), error) {
+	accountID = strings.TrimSpace(accountID)
 	s.authStateMu.Lock()
 	defer s.authStateMu.Unlock()
 	if s.authShutdown {
@@ -917,6 +918,7 @@ func (s *Service) startBoundSteamOperation(accountID string) (context.Context, f
 }
 
 func (s *Service) cancelBoundSteamOperation(accountID string) {
+	accountID = strings.TrimSpace(accountID)
 	s.authStateMu.Lock()
 	operation, ok := s.steamOperationCancels[accountID]
 	delete(s.steamOperationCancels, accountID)

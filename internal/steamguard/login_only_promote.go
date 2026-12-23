@@ -188,7 +188,7 @@ func (s *Service) renewForPromotion(accountID string, steamID uint64, v *vault.V
 	if err != nil {
 		return renewedSession{}, "", err
 	}
-	_, refreshErr := s.newSessionRefresher(v).Refresh(ctx, steamID)
+	_, refreshErr := s.refreshSession(ctx, v, steamID)
 	finish()
 	if refreshErr != nil {
 		if reason, ok := refreshFailureReason(refreshErr); ok {

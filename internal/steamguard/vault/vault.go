@@ -261,6 +261,16 @@ func validateSlots(slots []keySlot) error {
 			return ErrInvalidFormat
 		}
 		seen[slot.ID] = true
+		seenFactors := make(map[string]bool, len(slot.Factors))
+		for _, factor := range slot.Factors {
+			// The same factor twice is not two factors: both derive from
+			// the one secret the caller holds, so the slot is weaker
+			// than its factor list claims.
+			if seenFactors[factor.Type] {
+				return ErrInvalidFormat
+			}
+			seenFactors[factor.Type] = true
+		}
 		if len(slot.Label) > MaxSlotLabelBytes {
 			return ErrInvalidFormat
 		}

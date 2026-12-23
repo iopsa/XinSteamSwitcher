@@ -499,16 +499,12 @@ func shortcutsVDFPaths(root string) []string {
 	return out
 }
 
+// steamIsRunning reports the main Steam process only. Counting
+// steamwebhelper/GameOverlayUI leftovers as "Steam running" made a
+// switch to the active account a no-op success with no Steam up, and
+// hid a vanished Steam from the launch watch.
 func steamIsRunning() bool {
-	for _, name := range steamKillNames {
-		if strings.HasPrefix(strings.ToUpper(name), "SERVICE:") {
-			continue
-		}
-		if winutil.IsExeRunning(name) {
-			return true
-		}
-	}
-	return false
+	return winutil.IsExeRunning("steam.exe")
 }
 
 // listNumericSubdirNames returns the sorted names of the all-digit

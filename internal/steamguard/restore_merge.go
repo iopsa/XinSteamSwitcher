@@ -75,6 +75,8 @@ func (s *Service) PlanRestoreMerge(source, password, backupPassword, backupAppPa
 // and the backup are the same vault at two points in time, so the factors
 // enrolled in one almost always open the other.
 func (s *Service) PlanRestoreMergeWithFactors(source, password, backupPassword, backupAppPassword, keyfilePath, backupKey string) (RestoreMergePlan, error) {
+	s.restoreMergeMu.Lock()
+	defer s.restoreMergeMu.Unlock()
 	live, backup, err := mergeCredentials(password, backupPassword, keyfilePath, backupKey)
 	if err != nil {
 		return RestoreMergePlan{}, err
@@ -224,6 +226,8 @@ func (s *Service) CommitRestoreMerge(password, backupPassword, backupAppPassword
 // CommitRestoreMergeWithFactors commits a merge where either vault needs more
 // than a password.
 func (s *Service) CommitRestoreMergeWithFactors(password, backupPassword, backupAppPassword, currentAppPassword, keyfilePath, backupKey string, steamIDs []string) (RestoreMergeResult, error) {
+	s.restoreMergeMu.Lock()
+	defer s.restoreMergeMu.Unlock()
 	live, backup, err := mergeCredentials(password, backupPassword, keyfilePath, backupKey)
 	if err != nil {
 		return RestoreMergeResult{}, err
@@ -302,18 +306,21 @@ func (s *Service) CommitRestoreMergeWithFactors(password, backupPassword, backup
 			fail(record.SteamID64, commitErr)
 			continue
 		}
-		if _, was := existing[steamID64]; was {
-			result.Replaced++
-		} else {
-			result.Added++
-		}
 		result.CapabilityRefreshRequired = true
 		if state != "" {
 			if err := registry.Upsert(steamID64, state); err != nil {
+				// Counted as failed only, never also as added: the record
+				// is in the vault but the index does not say so, and the
+				// stage is kept below so a retry can finish the job.
 				fail(steamID64, err)
 				continue
 			}
 			s.rememberSteamAccount(steamID64, "")
+		}
+		if _, was := existing[steamID64]; was {
+			result.Replaced++
+		} else {
+			result.Added++
 		}
 	}
 	for id := range selected {
@@ -324,7 +331,12 @@ func (s *Service) CommitRestoreMergeWithFactors(password, backupPassword, backup
 	if result.Added+result.Replaced == 0 {
 		return result, errors.Join(append([]error{ErrRestoreMergeNothingCommitted}, failures...)...)
 	}
-	s.discardRestoreMergeStageLocked()
+	if result.Failed == 0 {
+		s.discardRestoreMergeStageLocked()
+	}
+	// With failures the stage stays: discarding it made the failed
+	// accounts unretryable without re-picking and re-staging the backup,
+	// even though re-committing them is idempotent.
 	s.signalSteamDataRefresh(true)
 	serviceLogger().Info("Steam Guard restore merge committed",
 		"added", result.Added, "replaced", result.Replaced, "failed", result.Failed)
@@ -333,6 +345,8 @@ func (s *Service) CommitRestoreMergeWithFactors(password, backupPassword, backup
 
 // CancelRestoreMerge discards any staged backup copy.
 func (s *Service) CancelRestoreMerge() error {
+	s.restoreMergeMu.Lock()
+	defer s.restoreMergeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.discardRestoreMergeStageLocked()

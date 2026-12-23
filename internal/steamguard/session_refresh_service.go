@@ -1,6 +1,8 @@
 package steamguard
 
 import (
+	"context"
+	"errors"
 	"time"
 
 	"XinSteamSwitcher/internal/steamguard/sessionrefresh"
@@ -46,56 +48,92 @@ func (s *Service) EnsureFreshSession(accountID, token string) (SteamSessionRefre
 // authorize once up front and work from the handle it got, or the second
 // authorization is rejected by the very side effect the first one produced.
 func (s *Service) ensureFreshSessionAuthorized(v *vault.Vault, accountID string, steamID uint64) (SteamSessionRefreshState, error) {
-	record, err := recordForSteamID64(v, accountID)
-	if err != nil {
-		return SteamSessionRefreshState{}, err
-	}
-	// Only the verdicts are kept, never the tokens: Refresh reads what it needs
-	// from the vault itself, so nothing secret has to outlive this block.
-	accessToken := record.AccessToken()
-	hasAccessToken := accessToken != ""
-	accessTokenLive := hasAccessToken &&
-		!sessionrefresh.AccessTokenExpired(accessToken, time.Now(), accessTokenSkew)
-	hasRefreshToken := record.RefreshToken() != ""
-	record.destroy()
-
-	if accessTokenLive {
-		// Renewing a working session would rotate the vault generation, and so
-		// invalidate the caller's capability, for no gain.
-		return SteamSessionRefreshState{}, nil
-	}
-	if !hasRefreshToken {
-		reason := "token_expired"
-		if !hasAccessToken {
-			reason = "no_session"
+	// A concurrent renewal for this account holds the bound operation.
+	// Waiting and re-checking beats failing busy or renewing a second
+	// time: the first renewal usually makes this one unnecessary, and a
+	// second exchange would rotate the vault generation again for nothing.
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		live, hasAccess, hasRefresh, err := sessionVerdict(v, accountID)
+		if err != nil {
+			return SteamSessionRefreshState{}, err
 		}
-		return SteamSessionRefreshState{SteamSessionState: SteamSessionState{NeedsLogin: true, Reason: reason}}, nil
-	}
-	if s.newSessionRefresher == nil {
-		return SteamSessionRefreshState{}, ErrSteamAuthenticationState
-	}
-
-	ctx, finish, err := s.startBoundSteamOperation(accountID)
-	if err != nil {
-		return SteamSessionRefreshState{}, err
-	}
-	defer finish()
-
-	if _, refreshErr := s.newSessionRefresher(v).Refresh(ctx, steamID); refreshErr != nil {
-		if reason, ok := refreshFailureReason(refreshErr); ok {
-			// The stored session genuinely cannot be renewed, so the user does have
-			// to sign in. Every one of these classes aborts before the vault write,
-			// so the caller's capability is untouched.
-			serviceLogger().Info("Steam session could not be renewed",
-				"steamId64", accountID, "reason", reason)
+		if live {
+			return SteamSessionRefreshState{}, nil
+		}
+		if !hasRefresh {
+			reason := "token_expired"
+			if !hasAccess {
+				reason = "no_session"
+			}
 			return SteamSessionRefreshState{SteamSessionState: SteamSessionState{NeedsLogin: true, Reason: reason}}, nil
 		}
-		// Infrastructure, not a verdict. A network blip or a timeout says nothing
-		// about the session, and answering it with a password form would be the
-		// same false alarm this function exists to remove.
-		serviceLogger().Warn("Steam session renewal failed", "steamId64", accountID, "error", refreshErr)
-		return SteamSessionRefreshState{}, refreshErr
+		if s.newSessionRefresher == nil {
+			return SteamSessionRefreshState{}, ErrSteamAuthenticationState
+		}
+		ctx, finish, err := s.startBoundSteamOperation(accountID)
+		if errors.Is(err, ErrSteamOperationBusy) {
+			if time.Now().After(deadline) {
+				return SteamSessionRefreshState{}, err
+			}
+			time.Sleep(50 * time.Millisecond)
+			continue
+		}
+		if err != nil {
+			return SteamSessionRefreshState{}, err
+		}
+		// Re-check inside the bound operation: the verdict above may
+		// predate another renewal that has since landed.
+		live, _, hasRefresh, err = sessionVerdict(v, accountID)
+		if err == nil && (live || !hasRefresh) {
+			finish()
+			if live {
+				return SteamSessionRefreshState{}, nil
+			}
+			return SteamSessionRefreshState{SteamSessionState: SteamSessionState{NeedsLogin: true, Reason: "token_expired"}}, nil
+		}
+		if err != nil {
+			finish()
+			return SteamSessionRefreshState{}, err
+		}
+		_, refreshErr := s.refreshSession(ctx, v, steamID)
+		finish()
+		if refreshErr != nil {
+			if reason, ok := refreshFailureReason(refreshErr); ok {
+				serviceLogger().Info("Steam session could not be renewed",
+					"steamId64", accountID, "reason", reason)
+				return SteamSessionRefreshState{SteamSessionState: SteamSessionState{NeedsLogin: true, Reason: reason}}, nil
+			}
+			serviceLogger().Warn("Steam session renewal failed", "steamId64", accountID, "error", refreshErr)
+			return SteamSessionRefreshState{}, refreshErr
+		}
+		serviceLogger().Info("Steam session renewed from the stored refresh token", "steamId64", accountID)
+		return SteamSessionRefreshState{CapabilityRefreshRequired: true}, nil
 	}
-	serviceLogger().Info("Steam session renewed from the stored refresh token", "steamId64", accountID)
-	return SteamSessionRefreshState{CapabilityRefreshRequired: true}, nil
+}
+
+// sessionVerdict reports the stored session's shape without keeping tokens.
+func sessionVerdict(v *vault.Vault, accountID string) (live, hasAccess, hasRefresh bool, err error) {
+	record, err := recordForSteamID64(v, accountID)
+	if err != nil {
+		return false, false, false, err
+	}
+	defer record.destroy()
+	accessToken := record.AccessToken()
+	hasAccess = accessToken != ""
+	live = hasAccess && !sessionrefresh.AccessTokenExpired(accessToken, time.Now(), accessTokenSkew)
+	hasRefresh = record.RefreshToken() != ""
+	return live, hasAccess, hasRefresh, nil
+}
+
+// refreshSession is the one door every renewal goes through, serialized
+// across accounts as well as within one: renewals write the whole vault
+// generation, so two at once can lose each other's record update.
+func (s *Service) refreshSession(ctx context.Context, v *vault.Vault, steamID uint64) (sessionrefresh.Result, error) {
+	if s.newSessionRefresher == nil {
+		return sessionrefresh.Result{}, ErrSteamAuthenticationState
+	}
+	s.sessionRefreshMu.Lock()
+	defer s.sessionRefreshMu.Unlock()
+	return s.newSessionRefresher(v).Refresh(ctx, steamID)
 }

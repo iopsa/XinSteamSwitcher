@@ -285,12 +285,26 @@ const SpecialTagCS2DropClaimed = "CS2 Drop Claimed"
 // own. Identity is the Managed flag; a pre-flag definition is recognised
 // by the sweep's fixed colour for its name, which a user tag sharing the
 // name would not normally carry.
+// canonicalManagedTagName maps any casing of a managed tag's name to
+// the canonical one. Exact-case map lookups let a legacy "cs2 prime"
+// definition slip past recognition and a second, canonical definition
+// be created beside it, leaving the account with both.
+func canonicalManagedTagName(name string) (string, bool) {
+	name = strings.TrimSpace(name)
+	for managed := range managedTagColors {
+		if strings.EqualFold(name, managed) {
+			return managed, true
+		}
+	}
+	return name, false
+}
+
 func isSweepManagedDef(def tagFileEntry) bool {
-	color, ok := managedTagColors[strings.TrimSpace(def.Name)]
+	canonical, ok := canonicalManagedTagName(def.Name)
 	if !ok {
 		return false
 	}
-	return def.Managed || strings.EqualFold(strings.TrimSpace(def.Color), color)
+	return def.Managed || strings.EqualFold(strings.TrimSpace(def.Color), managedTagColors[canonical])
 }
 
 // reservedTagName reports a name new user tags may not take.
@@ -324,8 +338,8 @@ func findManagedTagID(f *idsFile, name string) string {
 }
 
 func managedTagColorFor(name string) string {
-	if color, ok := managedTagColors[strings.TrimSpace(name)]; ok {
-		return color
+	if canonical, ok := canonicalManagedTagName(name); ok {
+		return managedTagColors[canonical]
 	}
 	return managedTagFallbackColor
 }
@@ -337,7 +351,7 @@ func managedTagColorFor(name string) string {
 // be stuck on the account until the feature was turned back on.
 func ClearManagedTag(platformKey, name string) error {
 	platformKey = strings.TrimSpace(platformKey)
-	name = strings.TrimSpace(name)
+	name, _ = canonicalManagedTagName(name)
 	if platformKey == "" || name == "" {
 		return nil
 	}
@@ -394,74 +408,27 @@ var ManagedTagEnabled func(name string) bool
 func SetManagedTag(platformKey, uniqueID, name string, on bool, expiresAt string) error {
 	platformKey = strings.TrimSpace(platformKey)
 	uniqueID = strings.TrimSpace(uniqueID)
-	name = strings.TrimSpace(name)
+	name, _ = canonicalManagedTagName(name)
 	if platformKey == "" || uniqueID == "" || name == "" {
-		return nil
-	}
-	if on && ManagedTagEnabled != nil && !ManagedTagEnabled(name) {
-		// Feature off: applying is a no-op. Removal (on=false) always runs.
 		return nil
 	}
 	normalizedExpiry, err := normalizeExpiryString(expiresAt)
 	if err != nil {
 		return err
 	}
-
 	var tagCount, tagged int
 	if err := withIdsFile(platformKey, func(f *idsFile) (bool, error) {
-		tagID := findManagedTagID(f, name)
-		if tagID != "" && !f.Tags[tagID].Managed {
-			def := f.Tags[tagID]
-			def.Managed = true
-			f.Tags[tagID] = def
+		// Checked inside the file lock, against the settings as they are
+		// now: checked before it, a settings save could disable the
+		// feature and clear the tag, and this call then re-applied it.
+		if on && ManagedTagEnabled != nil && !ManagedTagEnabled(name) {
+			return false, nil
 		}
-
-		if !on {
-			if tagID == "" {
-				return false, nil
-			}
-			remaining := make([]string, 0, len(f.AccountTags[uniqueID]))
-			for _, id := range f.AccountTags[uniqueID] {
-				if id != tagID {
-					remaining = append(remaining, id)
-				}
-			}
-			if len(remaining) == len(f.AccountTags[uniqueID]) {
-				return false, nil
-			}
-			if len(remaining) == 0 {
-				delete(f.AccountTags, uniqueID)
-			} else {
-				f.AccountTags[uniqueID] = remaining
-			}
-			clearAccountTagExpiry(f, uniqueID, tagID)
-			pruneUnusedTagDefinitions(f)
+		changed, err := setManagedTagInFile(f, uniqueID, name, on, normalizedExpiry)
+		if changed {
 			tagCount, tagged = len(f.Tags), countTaggedAccounts(*f)
-			return true, nil
 		}
-
-		if tagID == "" {
-			tagID, err = newTagID()
-			if err != nil {
-				return false, err
-			}
-			// Definition ExpiresAt stays empty on purpose - see the doc comment.
-			f.Tags[tagID] = tagFileEntry{Name: name, Color: managedTagColorFor(name), Managed: true}
-		}
-		if !containsTagID(f.AccountTags[uniqueID], tagID) {
-			f.AccountTags[uniqueID] = append(f.AccountTags[uniqueID], tagID)
-		}
-		// Always re-write the expiry, never only on first assignment: every add
-		// path clears it, so a re-apply would otherwise leave the tag permanent.
-		clearAccountTagExpiry(f, uniqueID, tagID)
-		if normalizedExpiry != "" {
-			if f.AccountTagExpiries[uniqueID] == nil {
-				f.AccountTagExpiries[uniqueID] = map[string]string{}
-			}
-			f.AccountTagExpiries[uniqueID][tagID] = normalizedExpiry
-		}
-		tagCount, tagged = len(f.Tags), countTaggedAccounts(*f)
-		return true, nil
+		return changed, err
 	}); err != nil {
 		return err
 	}
@@ -469,6 +436,103 @@ func SetManagedTag(platformKey, uniqueID, name string, on bool, expiresAt string
 		_ = stats.SyncPlatformTagCounts(platformKey, tagCount, tagged)
 	}
 	return nil
+}
+
+// SetExclusiveManagedTags applies active ("" for none) and removes every
+// other name in names, in one file transaction. The Prime pair was two
+// separate SetManagedTag calls in map order, so an account could carry
+// both Prime and Non-Prime - or a settings clear could land between
+// them and leave the wrong one standing.
+func SetExclusiveManagedTags(platformKey, uniqueID string, names []string, active string) error {
+	platformKey = strings.TrimSpace(platformKey)
+	uniqueID = strings.TrimSpace(uniqueID)
+	active, _ = canonicalManagedTagName(active)
+	if platformKey == "" || uniqueID == "" || len(names) == 0 {
+		return nil
+	}
+	var tagCount, tagged int
+	if err := withIdsFile(platformKey, func(f *idsFile) (bool, error) {
+		changed := false
+		for _, name := range names {
+			name, _ = canonicalManagedTagName(name)
+			on := name == active && active != ""
+			if on && ManagedTagEnabled != nil && !ManagedTagEnabled(name) {
+				on = false
+			}
+			c, err := setManagedTagInFile(f, uniqueID, name, on, "")
+			if err != nil {
+				return changed, err
+			}
+			changed = changed || c
+		}
+		if changed {
+			tagCount, tagged = len(f.Tags), countTaggedAccounts(*f)
+		}
+		return changed, nil
+	}); err != nil {
+		return err
+	}
+	if tagCount > 0 || tagged > 0 {
+		_ = stats.SyncPlatformTagCounts(platformKey, tagCount, tagged)
+	}
+	return nil
+}
+
+func setManagedTagInFile(f *idsFile, uniqueID, name string, on bool, normalizedExpiry string) (bool, error) {
+	tagID := findManagedTagID(f, name)
+	if tagID != "" && !f.Tags[tagID].Managed {
+		def := f.Tags[tagID]
+		def.Managed = true
+		// Adopt under the canonical name too, so the list shows one
+		// spelling however the legacy definition was cased.
+		if canonical, ok := canonicalManagedTagName(def.Name); ok {
+			def.Name = canonical
+		}
+		f.Tags[tagID] = def
+	}
+
+	if !on {
+		if tagID == "" {
+			return false, nil
+		}
+		remaining := make([]string, 0, len(f.AccountTags[uniqueID]))
+		for _, id := range f.AccountTags[uniqueID] {
+			if id != tagID {
+				remaining = append(remaining, id)
+			}
+		}
+		if len(remaining) == len(f.AccountTags[uniqueID]) {
+			return false, nil
+		}
+		if len(remaining) == 0 {
+			delete(f.AccountTags, uniqueID)
+		} else {
+			f.AccountTags[uniqueID] = remaining
+		}
+		clearAccountTagExpiry(f, uniqueID, tagID)
+		pruneUnusedTagDefinitions(f)
+		return true, nil
+	}
+
+	if tagID == "" {
+		var err error
+		tagID, err = newTagID()
+		if err != nil {
+			return false, err
+		}
+		f.Tags[tagID] = tagFileEntry{Name: name, Color: managedTagColorFor(name), Managed: true}
+	}
+	if !containsTagID(f.AccountTags[uniqueID], tagID) {
+		f.AccountTags[uniqueID] = append(f.AccountTags[uniqueID], tagID)
+	}
+	clearAccountTagExpiry(f, uniqueID, tagID)
+	if normalizedExpiry != "" {
+		if f.AccountTagExpiries[uniqueID] == nil {
+			f.AccountTagExpiries[uniqueID] = map[string]string{}
+		}
+		f.AccountTagExpiries[uniqueID][tagID] = normalizedExpiry
+	}
+	return true, nil
 }
 
 func tagNameOK(name string) (string, error) {

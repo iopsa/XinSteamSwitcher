@@ -1,6 +1,7 @@
 package steam
 
 import (
+	"fmt"
 	"log/slog"
 	"runtime"
 	"sync"
@@ -92,4 +93,32 @@ func relaunchIfSteamVanishes(running func() bool, relaunch func() error, sleep f
 		}
 	}
 	return false, nil
+}
+
+// launchSteamVerified starts Steam and waits until its main process is
+// actually up, relaunching once if the first start handed itself to a
+// leftover instance and exited. Returning success on Start alone was a
+// false success whenever no Steam ever appeared; the background watch
+// could only log the failure after the switch had reported done.
+func launchSteamVerified(exe string, args []string, opts winutil.StartOpts) error {
+	return launchSteamVerifiedWith(steamIsRunning, func() error {
+		return winutil.Start(exe, args, opts)
+	}, time.Sleep)
+}
+
+const steamLaunchVerifyTimeout = 8 * time.Second
+
+func launchSteamVerifiedWith(running func() bool, start func() error, sleep func(time.Duration)) error {
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := start(); err != nil {
+			return err
+		}
+		for waited := time.Duration(0); waited <= steamLaunchVerifyTimeout; waited += steamLaunchPoll {
+			if running() {
+				return nil
+			}
+			sleep(steamLaunchPoll)
+		}
+	}
+	return fmt.Errorf("Steam did not start after switching")
 }

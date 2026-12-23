@@ -198,8 +198,8 @@ func (s *Service) DecideConfirmation(handle, decision, token string) (Confirmati
 		return ConfirmationDecisionResult{}, capability.ErrInvalidCapability
 	}
 	log.Debug("deciding Steam confirmation", "steamId64", binding.AccountID, "decision", decision)
-	ctx, operation := s.beginConfirmationOperation()
-	defer s.endConfirmationOperation(operation)
+	ctx, operation := s.beginConfirmationDecision()
+	defer s.endConfirmationDecision(operation)
 	if err := s.confirmationClient.Decide(ctx, credentials, confirmation, action); err != nil {
 		failure := confirmationFailure(err)
 		logConfirmationFailure(log, "decide", binding.AccountID, failure.State, err)
@@ -207,9 +207,9 @@ func (s *Service) DecideConfirmation(handle, decision, token string) (Confirmati
 	}
 	log.Info("Steam confirmation decided", "steamId64", binding.AccountID, "decision", decision)
 	s.confirmationWindowMu.Lock()
-	if operation == s.confirmationOperation {
-		delete(s.confirmationRows, handle)
-	}
+	// Unconditional: a poll may have replaced the rows while the decision
+	// was in flight, with a list fetched before Steam acted.
+	delete(s.confirmationRows, handle)
 	s.confirmationWindowMu.Unlock()
 	return ConfirmationDecisionResult{State: "ok"}, nil
 }
@@ -260,8 +260,8 @@ func (s *Service) DecideConfirmations(handles []string, decision, token string) 
 		return ConfirmationDecisionResult{}, capability.ErrInvalidCapability
 	}
 	log.Debug("deciding Steam confirmations", "steamId64", binding.AccountID, "decision", decision, "count", len(confirmations))
-	ctx, operation := s.beginConfirmationOperation()
-	defer s.endConfirmationOperation(operation)
+	ctx, operation := s.beginConfirmationDecision()
+	defer s.endConfirmationDecision(operation)
 	if err := s.confirmationClient.DecideBatch(ctx, credentials, confirmations, action); err != nil {
 		failure := confirmationFailure(err)
 		logConfirmationFailure(log, "decide-batch", binding.AccountID, failure.State, err)
@@ -269,10 +269,8 @@ func (s *Service) DecideConfirmations(handles []string, decision, token string) 
 	}
 	log.Info("Steam confirmations decided", "steamId64", binding.AccountID, "decision", decision, "count", len(confirmations))
 	s.confirmationWindowMu.Lock()
-	if operation == s.confirmationOperation {
-		for _, handle := range trimmed {
-			delete(s.confirmationRows, handle)
-		}
+	for _, handle := range trimmed {
+		delete(s.confirmationRows, handle)
 	}
 	s.confirmationWindowMu.Unlock()
 	return ConfirmationDecisionResult{State: "ok"}, nil
@@ -289,7 +287,17 @@ func (s *Service) CancelConfirmations(token string) error {
 		s.confirmationCancel()
 		s.confirmationCancel = nil
 	}
+	if s.confirmationDecisionCancel != nil {
+		s.confirmationDecisionCancel()
+		s.confirmationDecisionCancel = nil
+	}
+	if s.confirmationDetailCancel != nil {
+		s.confirmationDetailCancel()
+		s.confirmationDetailCancel = nil
+	}
 	s.confirmationOperation++
+	s.confirmationDecisionOperation++
+	s.confirmationDetailOperation++
 	s.confirmationWindowMu.Unlock()
 	return nil
 }
@@ -440,6 +448,31 @@ func (s *Service) endConfirmationOperation(operation uint64) {
 	s.confirmationWindowMu.Unlock()
 }
 
+// beginConfirmationDecision returns the context for one Decide/DecideBatch
+// submission, on a cancel slot of its own so the list poll cannot cancel it
+// and it cannot cancel the poll. A second decision replaces the first.
+func (s *Service) beginConfirmationDecision() (context.Context, uint64) {
+	s.confirmationWindowMu.Lock()
+	if s.confirmationDecisionCancel != nil {
+		s.confirmationDecisionCancel()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), confirmationOperationTimeout)
+	s.confirmationDecisionOperation++
+	operation := s.confirmationDecisionOperation
+	s.confirmationDecisionCancel = cancel
+	s.confirmationWindowMu.Unlock()
+	return ctx, operation
+}
+
+func (s *Service) endConfirmationDecision(operation uint64) {
+	s.confirmationWindowMu.Lock()
+	if operation == s.confirmationDecisionOperation && s.confirmationDecisionCancel != nil {
+		s.confirmationDecisionCancel()
+		s.confirmationDecisionCancel = nil
+	}
+	s.confirmationWindowMu.Unlock()
+}
+
 // beginConfirmationDetail returns the context for one row's detail fetch, on a
 // cancel slot of its own, so the ten-second list poll and an opening trade do
 // not cancel each other. Opening another row still cancels the row before it,
@@ -504,8 +537,13 @@ func (s *Service) resetConfirmationLocked(clearContext bool) {
 		s.confirmationDetailCancel()
 		s.confirmationDetailCancel = nil
 	}
+	if s.confirmationDecisionCancel != nil {
+		s.confirmationDecisionCancel()
+		s.confirmationDecisionCancel = nil
+	}
 	s.confirmationOperation++
 	s.confirmationDetailOperation++
+	s.confirmationDecisionOperation++
 	clear(s.confirmationRows)
 	if s.confirmationClient != nil {
 		s.confirmationClient.CloseIdleConnections()

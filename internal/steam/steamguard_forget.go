@@ -63,12 +63,12 @@ func releaseSteamGuardRecord(steamID64 string) error {
 	steamID64 = strings.TrimSpace(steamID64)
 	entries, err := steamguardregistry.Load()
 	if err != nil {
-		// An index this build cannot read is also one the account list cannot
-		// rebuild a row from, so forgetting is no worse off for going ahead -
-		// and there is nothing here to tell it what to delete.
+		// An unreadable index cannot prove there is no authenticator
+		// record. Forgetting anyway could strand its secrets and let
+		// the row return nameless, so refuse until it can be read.
 		steamLog().Warn("Steam Guard account state unavailable while forgetting",
 			slog.String("steamId", tailSteamID(steamID64)), slog.Any("err", err))
-		return nil
+		return ErrForgetSteamGuardUnavailable
 	}
 
 	var state steamguardregistry.State

@@ -536,8 +536,11 @@ func registerNotificationResponseHandler(app *application.App, win tray.MainWind
 }
 
 func dispatchCLIInGUI(app *application.App, p cli.Parsed, disp *Dispatch) {
+	// Runs on the main thread (forwarded CLI is InvokeAsync'd here), so
+	// nothing below may InvokeSync or block: a swap takes seconds and
+	// itself dispatches tray/window work back to this thread.
 	if p.StartInTray {
-		application.InvokeSync(func() {
+		application.InvokeAsync(func() {
 			if mainWindows != nil {
 				mainWindows.Hide()
 				return
@@ -550,14 +553,17 @@ func dispatchCLIInGUI(app *application.App, p cli.Parsed, disp *Dispatch) {
 	}
 	switch p.Kind {
 	case cli.KindSwapSteam:
-		if err := disp.SteamSvc.SwapToSteamAccount(p.SteamID64, p.PersonaState, p.PassthroughLaunchArgs); err != nil {
-			EmitToast("error", "Steam", err.Error(), 0)
-			return
-		}
+		go func() {
+			if err := disp.SteamSvc.SwapToSteamAccount(p.SteamID64, p.PersonaState, p.PassthroughLaunchArgs); err != nil {
+				EmitToast("error", "Steam", err.Error(), 0)
+			}
+		}()
 	case cli.KindLogout:
-		if err := disp.RunLogout(p); err != nil {
-			EmitToast("error", "i18n:CLI_Logout", err.Error(), 0)
-		}
+		go func() {
+			if err := disp.RunLogout(p); err != nil {
+				EmitToast("error", "i18n:CLI_Logout", err.Error(), 0)
+			}
+		}()
 	case cli.KindOpenPage:
 		j := p.RouteJSONForOpenPage()
 		if mainWindows != nil && mainWindows.Closed() {
@@ -587,7 +593,7 @@ func showMainWindow(app *application.App) {
 		mainWindows.Show()
 		return
 	}
-	application.InvokeSync(func() {
+	application.InvokeAsync(func() {
 		w := app.Window.Current()
 		if w != nil {
 			w.Show().Focus()

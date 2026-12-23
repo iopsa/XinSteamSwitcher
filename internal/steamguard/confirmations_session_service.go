@@ -41,9 +41,17 @@ func (s *Service) RefreshConfirmationsSession(token string) (ConfirmationsSessio
 		return ConfirmationsSessionRefresh{}, vaultErr
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), confirmationOperationTimeout)
+	// Bound like every other renewal: without it this raced a concurrent
+	// EnsureFreshSession/LoginAgain for the same account, both exchanging
+	// the same refresh token.
+	boundCtx, finish, boundErr := s.startBoundSteamOperation(binding.AccountID)
+	if boundErr != nil {
+		return ConfirmationsSessionRefresh{}, boundErr
+	}
+	defer finish()
+	ctx, cancel := context.WithTimeout(boundCtx, confirmationOperationTimeout)
 	defer cancel()
-	if _, refreshErr := s.newSessionRefresher(v).Refresh(ctx, steamID); refreshErr != nil {
+	if _, refreshErr := s.refreshSession(ctx, v, steamID); refreshErr != nil {
 		if reason, ok := refreshFailureReason(refreshErr); ok {
 			// Not an error to report: the stored session cannot be renewed, so the
 			// user has to sign in. The capability is untouched, because these

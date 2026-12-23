@@ -48,15 +48,25 @@ func shouldHandOffSwitch(inGamescope, isHelper bool) bool { return inGamescope &
 // switchHelperArgs is the helper's argv. It speaks the CLI grammar the headless
 // swap already understands, so the helper runs the same code a scripted switch
 // does.
-func switchHelperArgs(steamID64 string, personaState int) []string {
+func switchHelperArgs(steamID64 string, personaState int, extraLaunchArgs ...[]string) []string {
 	id := strings.TrimSpace(steamID64)
+	var args []string
 	if id == "" {
-		return []string{"logout:Steam", gameModeSwitchFlag}
+		args = []string{"logout:Steam"}
+	} else if personaState == -1 {
+		// -1 means "use the setting", which the helper re-reads. Any
+		// other negative is an explicit skip and must be carried, or
+		// the helper applies the override the caller skipped.
+		args = []string{"+s:" + id}
+	} else {
+		args = []string{"+s:" + id + ":" + strconv.Itoa(personaState)}
 	}
-	if personaState < 0 {
-		return []string{"+s:" + id, gameModeSwitchFlag}
+	// Passthrough launch args travel too: dropping them reported a
+	// switch that silently ignored what the caller asked Steam to get.
+	for _, extra := range extraLaunchArgs {
+		args = append(args, extra...)
 	}
-	return []string{"+s:" + id + ":" + strconv.Itoa(personaState), gameModeSwitchFlag}
+	return append(args, gameModeSwitchFlag)
 }
 
 // handOffSwitch starts the helper and then waits to be killed along with Steam.
@@ -65,10 +75,15 @@ func switchHelperArgs(steamID64 string, personaState int) []string {
 // the client's exit takes nothing else down, and quitting here would close the
 // app for no reason; waiting means the window stays up until whatever is going
 // to happen has happened.
-func handOffSwitch(steamID64 string, personaState int) error {
+func handOffSwitch(root, steamID64 string, personaState int, extraLaunchArgs []string) error {
 	// Refuse here rather than handing over and having the switch fail somewhere
-	// the user cannot see it.
-	if status, err := security.GetStatus(); err == nil && status.AppPasswordSet {
+	// the user cannot see it. A status read failure is a refusal too: it
+	// cannot prove no app password is set.
+	status, err := security.GetStatus()
+	if err != nil {
+		return err
+	}
+	if status.AppPasswordSet {
 		return ErrGameModeSwitchLocked
 	}
 
@@ -76,31 +91,44 @@ func handOffSwitch(steamID64 string, personaState int) error {
 	if err != nil {
 		return err
 	}
-	args := switchHelperArgs(steamID64, personaState)
+	args := switchHelperArgs(steamID64, personaState, extraLaunchArgs)
 	slog.Info("game mode: handing the switch to a helper outside Steam's process tree", "args", args)
+	wasRunning := steamIsRunning()
 	if err := startSwitchHelper(exe, args); err != nil {
 		return err
 	}
 
 	platform.EmitActionBarStatusI18nPlatform("Status_ClosingPlatform", "Steam")
-	waitToBeClosedWithSteam()
-	return nil
+	return waitForHandoff(root, steamID64, wasRunning)
 }
 
-// waitToBeClosedWithSteam parks until Steam is gone, which is when the helper
-// has done its part and this process is about to be taken down with it.
-func waitToBeClosedWithSteam() {
+// waitForHandoff waits for evidence the helper acted, instead of
+// reporting success after a blind linger. Steam closing is that
+// evidence when it was running; when it was not, the login file
+// naming the target is. Neither within the linger is a failure the
+// user can act on, not a success.
+func waitForHandoff(root, steamID64 string, wasRunning bool) error {
 	deadline := time.Now().Add(handoffLinger)
 	for time.Now().Before(deadline) {
-		if !steamIsRunning() {
-			// Steam has gone; the reaper that owns this process goes with it.
-			// Anything still running here is on borrowed time.
+		if wasRunning && !steamIsRunning() {
 			time.Sleep(2 * time.Second)
-			return
+			return nil
+		}
+		if !wasRunning && handoffLanded(root, steamID64) {
+			return nil
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
-	slog.Warn("game mode: still running after handing the switch over", "waited", handoffLinger)
+	slog.Warn("game mode: helper did not complete the switch", "waited", handoffLinger)
+	return errors.New("game mode switch helper did not complete the switch")
+}
+
+func handoffLanded(root, steamID64 string) bool {
+	users, err := ParseLoginUsers(LoginUsersPath(root))
+	if err != nil {
+		return false
+	}
+	return ActiveSessionSteamID64(users) == strings.TrimSpace(steamID64)
 }
 
 // startsSteamAfterSwap reports whether the swap should start Steam itself.

@@ -217,7 +217,12 @@ type Service struct {
 	managementVerified time.Time
 	// restoreInProgress marks the window where the live vault folder exists but
 	// is not yet a vault this process may adopt.
-	restoreInProgress          bool
+	restoreInProgress bool
+	// restoreMergeMu serializes plan/commit/cancel for the whole
+	// operation. s.mu alone was dropped between reading the stage path
+	// and using it (the safety backup runs outside it), so a cancel or a
+	// second plan could delete the stage mid-commit.
+	restoreMergeMu             sync.Mutex
 	restoreMergeStage          string
 	restoreMergeSource         string
 	timeState                  *otp.TimeState
@@ -248,6 +253,11 @@ type Service struct {
 	// cancelled the poll right back.
 	confirmationDetailCancel    context.CancelFunc
 	confirmationDetailOperation uint64
+	// A decision gets its own cancel slot too: the list poll landing
+	// mid-Decide (or mid-batch, or on a QR-login confirmation) cancelled
+	// the submission, and Steam may or may not have acted on it.
+	confirmationDecisionCancel    context.CancelFunc
+	confirmationDecisionOperation uint64
 	// How many detail or item fetches are downloading icons right now. A refresh
 	// cannot know what they will produce, so it does not prune while any run.
 	confirmationDetailsInFlight int
@@ -281,7 +291,12 @@ type Service struct {
 	revocationAcknowledgments map[string]revocationAcknowledgment
 	steamOperationCancels     map[string]steamBoundOperation
 	steamOperationSequence    uint64
-	registryUpsertFn          func(string, registry.State) error
+	// sessionRefreshMu serializes every session renewal. Each caller builds
+	// a fresh Refresher, so the Refresher's own mutex serialized nothing
+	// across callers and two renewals could read the same refresh token,
+	// exchange it twice, and write back over each other.
+	sessionRefreshMu sync.Mutex
+	registryUpsertFn func(string, registry.State) error
 	// pendingAdds are the in-flight add-account attempts, keyed by the pending
 	// id issued for each. See add_account_service.go.
 	pendingAddMu sync.Mutex
@@ -806,32 +821,77 @@ func (s *Service) Initialize(password, appPassword string) (string, error) {
 	} else if exists {
 		return "", vault.ErrAlreadyExists
 	}
-	v, err := vault.Create(root, password, s.vaultOptions...)
-	if err != nil {
-		return "", err
-	}
-	if len(outerKey) != 0 {
-		if err := v.EnableOuterWithRecovery(outerKey, appPassword); err != nil {
-			return "", err
-		}
-	}
-	s.vault = v
-	// Create returns a locked vault, but a vault is only ever created in order
-	// to be used immediately: the 2-Factor flow goes straight from here into
-	// enrollment, which refuses a locked vault. Unlocking here also avoids
-	// asking for the password again moments after the user chose it.
-	if err := s.unlockVaultLocked(v, password, false); err != nil {
-		return "", err
-	}
+	// Read settings before creating anything, and snapshot the folder:
+	// every failure after Create rolls the half-initialized vault back.
+	// Leaving it behind stranded the user - Initialize then said
+	// "already exists" for a vault whose outer layer or settings never
+	// landed, with no way to retry.
 	settings, err := LoadSettings()
 	if err != nil {
 		return "", err
 	}
+	before := dirEntryNames(root)
+	rollback := func(v *vault.Vault, cause error) (string, error) {
+		if v != nil {
+			_ = v.Lock()
+			if s.vault == v {
+				s.vault = nil
+			}
+		}
+		removeNewDirEntries(root, before)
+		return "", cause
+	}
+	v, err := vault.Create(root, password, s.vaultOptions...)
+	if err != nil {
+		if errors.Is(err, vault.ErrAlreadyExists) {
+			return "", err
+		}
+		return rollback(nil, err)
+	}
+	if len(outerKey) != 0 {
+		if err := v.EnableOuterWithRecovery(outerKey, appPassword); err != nil {
+			return rollback(v, err)
+		}
+	}
+	s.vault = v
+	if err := s.unlockVaultLocked(v, password, false); err != nil {
+		return rollback(v, err)
+	}
 	settings.FeatureEnabled = true
 	if err := SaveSettings(settings); err != nil {
-		return "", err
+		return rollback(v, err)
 	}
 	return root, nil
+}
+
+func dirEntryNames(root string) map[string]bool {
+	names := map[string]bool{}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return names
+	}
+	for _, entry := range entries {
+		names[entry.Name()] = true
+	}
+	return names
+}
+
+// removeNewDirEntries deletes only what appeared in root since the
+// snapshot, so a rollback never takes pre-existing files with it. An
+// emptied folder that did not exist before is removed too.
+func removeNewDirEntries(root string, before map[string]bool) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if !before[entry.Name()] {
+			_ = os.RemoveAll(filepath.Join(root, entry.Name()))
+		}
+	}
+	if len(before) == 0 {
+		_ = os.Remove(root)
+	}
 }
 
 func (s *Service) UnlockAccount(steamID64, password string, rememberForSession bool, token string) (CodeView, error) {

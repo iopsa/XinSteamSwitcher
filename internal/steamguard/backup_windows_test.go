@@ -210,7 +210,7 @@ func TestCreateVerifiedBackupDeletesFailedOutput(t *testing.T) {
 	if len(entries) != 0 {
 		t.Fatalf("failed backup left entries: %v", entries)
 	}
-	if _, err := service.createVerifiedBackupAt(filepath.Join(root, "SteamGuard"), password, "", time.Now()); !errors.Is(err, ErrInvalidBackupDestination) {
+	if _, err := service.createVerifiedBackupAt(filepath.Join(root, "Authenticators"), password, "", time.Now()); !errors.Is(err, ErrInvalidBackupDestination) {
 		t.Fatalf("nested destination error = %v", err)
 	}
 }
