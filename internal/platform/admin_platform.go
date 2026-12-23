@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"XinSteamSwitcher/internal/security"
 	"strings"
 
 	"XinSteamSwitcher/internal/winutil"
@@ -43,6 +44,9 @@ func (p *PlatformService) CheckAdminForPlatform(platformKey string) (AdminCheckR
 
 // RestartAsAdmin re-execs elevated with args and exits; main should register winutil.RegisterSingletonReleaser first.
 func (p *PlatformService) RestartAsAdmin(args []string) error {
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
 	_ = p // satisfy staticcheck if receiver unused in future
 	return winutil.RestartElevated(args)
 }

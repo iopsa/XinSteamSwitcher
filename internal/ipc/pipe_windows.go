@@ -3,9 +3,7 @@
 package ipc
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -28,11 +26,6 @@ const (
 	LegacyPipePath = `\\.\pipe\TcNo-Acc-Switcher`
 )
 
-// ArgsEnvelope is one line-delimited JSON message to the GUI process.
-type ArgsEnvelope struct {
-	Argv []string `json:"argv"`
-}
-
 // ForwardArgs connects to the running instance and forwards raw command-line args.
 func ForwardArgs(argv []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -46,30 +39,28 @@ func ForwardArgs(argv []string) error {
 		return fmt.Errorf("pipe dial: %w", err)
 	}
 	defer conn.Close()
-
-	enc := ArgsEnvelope{Argv: append([]string(nil), argv...)}
-	b, err := json.Marshal(enc)
-	if err != nil {
-		return err
-	}
-	b = append(b, '\n')
-	if err := conn.SetWriteDeadline(time.Now().Add(2 * time.Second)); err != nil {
-		return err
-	}
-	_, err = conn.Write(b)
-	return err
+	return writeEnvelope(conn, argv)
 }
 
 // StartGUIServer listens for forwarded argv until the returned stop is
 // called. It listens on the legacy pipe too; failing to claim that one (a
 // pre-rename GUI still running) is logged, not fatal.
 func StartGUIServer(handler func(argv []string)) (func(), error) {
-	l, err := winio.ListenPipe(PipePath, nil)
+	// Owner + SYSTEM only: with the default descriptor any local user
+	// could connect and feed the GUI arbitrary argv (account switches
+	// included). A second launch by the same user, elevated or not,
+	// still matches the owner ACE.
+	cfg := &winio.PipeConfig{
+		SecurityDescriptor: "D:P(A;;GA;;;OW)(A;;GA;;;SY)",
+		InputBufferSize:    maxMessageBytes,
+		OutputBufferSize:   maxMessageBytes,
+	}
+	l, err := winio.ListenPipe(PipePath, cfg)
 	if err != nil {
 		return nil, err
 	}
 	listeners := []net.Listener{l}
-	if legacy, err := winio.ListenPipe(LegacyPipePath, nil); err != nil {
+	if legacy, err := winio.ListenPipe(LegacyPipePath, cfg); err != nil {
 		log.Printf("ipc legacy pipe listen: %v", err)
 	} else {
 		listeners = append(listeners, legacy)
@@ -113,19 +104,13 @@ func StartGUIServer(handler func(argv []string)) (func(), error) {
 func handleConn(conn net.Conn, handler func(argv []string)) {
 	defer crashlog.Capture()
 	defer conn.Close()
-	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	line, err := bufio.NewReader(conn).ReadBytes('\n')
+	argv, err := readEnvelope(conn)
 	if err != nil {
 		log.Printf("ipc read: %v", err)
 		return
 	}
-	var env ArgsEnvelope
-	if err := json.Unmarshal(line, &env); err != nil {
-		log.Printf("ipc json: %v", err)
-		return
-	}
 	if handler != nil {
-		handler(env.Argv)
+		handler(argv)
 	}
 }
 

@@ -51,6 +51,38 @@ func CreateAccountShortcut(platformKey, uniqueID, displayName, stateSuffix, stat
 	if shortcutAlreadyMatches(outPath, self, argv, icon) {
 		return ShortcutResult{Path: outPath, AlreadyExisted: true}, nil
 	}
+	// Two accounts can share a display name: the second shortcut must not
+	// silently overwrite the first account's. Fall back to a
+	// login/id-qualified name, then a numbered one. An existing file that
+	// is not a shortcut to us at all is likewise left alone.
+	if _, err := os.Stat(outPath); err == nil {
+		qualifier := shellShortcutStem(accountLogin)
+		if qualifier == "" {
+			qualifier = shellShortcutStem(uniqueID)
+		}
+		candidates := []string{}
+		if qualifier != "" {
+			candidates = append(candidates, sanitizeShortcutFileName(fmt.Sprintf("%s (%s)", title, qualifier)))
+		}
+		for i := 2; i <= 99; i++ {
+			candidates = append(candidates, sanitizeShortcutFileName(fmt.Sprintf("%s (%d)", title, i)))
+		}
+		found := false
+		for _, candidate := range candidates {
+			p := filepath.Join(desktop, candidate+".lnk")
+			if shortcutAlreadyMatches(p, self, argv, icon) {
+				return ShortcutResult{Path: p, AlreadyExisted: true}, nil
+			}
+			if _, err := os.Stat(p); os.IsNotExist(err) {
+				outPath = p
+				found = true
+				break
+			}
+		}
+		if !found {
+			return ShortcutResult{}, fmt.Errorf("a different shortcut named %q already exists on the Desktop", title+".lnk")
+		}
+	}
 	if err := winutil.WriteShortcutLnk(outPath, self, argv, workDir, desc, icon, appID); err != nil {
 		return ShortcutResult{}, err
 	}

@@ -20,7 +20,15 @@ func CopyDir(src, dst string) error {
 		}
 		t := filepath.Join(dst, rel)
 		if de.IsDir() {
+			// A symlinked directory at the destination would redirect
+			// the whole subtree outside dst.
+			if st, err := os.Lstat(t); err == nil && st.Mode()&os.ModeSymlink != 0 {
+				return &os.PathError{Op: "copydir", Path: t, Err: os.ErrInvalid}
+			}
 			return os.MkdirAll(t, 0o755)
+		}
+		if de.Type()&os.ModeSymlink != 0 {
+			return &os.PathError{Op: "copydir", Path: path, Err: os.ErrInvalid}
 		}
 		if err := os.MkdirAll(filepath.Dir(t), 0o755); err != nil {
 			return err

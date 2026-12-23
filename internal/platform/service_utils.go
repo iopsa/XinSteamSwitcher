@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"XinSteamSwitcher/internal/security"
 	"XinSteamSwitcher/internal/stats"
 )
 
@@ -11,12 +12,18 @@ func (p *PlatformService) GetPlatformSettings(platformKey string) (PlatformSetti
 }
 
 func (p *PlatformService) SavePlatformSettings(platformKey string, s PlatformSettings) error {
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return SavePlatformSettings(platformKey, s)
 }
 
 func (p *PlatformService) ResetPlatformSettings(platformKey string) error {
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return resetPlatformJSONToDefaults(platformKey)
@@ -33,6 +40,9 @@ func (p *PlatformService) GetStatsReport() (StatsReport, error) {
 }
 
 func (p *PlatformService) ResetStatistics() error {
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
 	return stats.ResetStatistics()
 }
 

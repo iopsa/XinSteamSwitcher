@@ -2,6 +2,8 @@ package platform
 
 import (
 	"encoding/json"
+
+	"XinSteamSwitcher/internal/security"
 	"errors"
 	"os"
 	"path/filepath"
@@ -83,21 +85,25 @@ func (p *PlatformService) withSettingsRead(fn func(s *AppSettings) error) error 
 	return fn(&s)
 }
 
+// withSettingsWrite is the binding-facing settings writer: while the app
+// lock is on, settings mutations from the frontend are refused.
 func (p *PlatformService) withSettingsWrite(fn func(s *AppSettings) error) error {
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
+	return p.withSettingsWriteInternal(fn)
+}
+
+// withSettingsWriteInternal is for the app's own bookkeeping (window
+// placement), which must keep working while locked.
+func (p *PlatformService) withSettingsWriteInternal(fn func(s *AppSettings) error) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	exeDir, err := ResolveExeDir()
 	if err != nil {
 		return err
 	}
-	s, err := loadSettings(exeDir)
-	if err != nil {
-		return err
-	}
-	if err := fn(&s); err != nil {
-		return err
-	}
-	return saveSettingsAtomic(exeDir, s)
+	return UpdateAppSettings(exeDir, fn)
 }
 
 // startupSnapshot builds the startup payload. withCounts decides whether the
@@ -214,20 +220,22 @@ type SettingsBatchUpdate struct {
 func (p *PlatformService) UpdateSettings(req SettingsBatchUpdate) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
 	exeDir, err := ResolveExeDir()
 	if err != nil {
 		return err
 	}
-	s, err := loadSettings(exeDir)
-	if err != nil {
+	var effects settingsBatchEffects
+	if err := UpdateAppSettings(exeDir, func(s *AppSettings) error {
+		effects = applySettingsBatchUpdate(s, req)
+		return nil
+	}); err != nil {
 		return err
 	}
-	effects := applySettingsBatchUpdate(&s, req)
 	if !effects.dirty {
 		return nil
-	}
-	if err := saveSettingsAtomic(exeDir, s); err != nil {
-		return err
 	}
 	if effects.controllerSupport != nil {
 		TriggerControllerSupportChanged(*effects.controllerSupport)

@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"XinSteamSwitcher/internal/appclient"
 )
 
 // ErrNoCertificate reports a URL that has no TLS to describe.
@@ -50,6 +52,9 @@ type Certificate struct {
 // the webview's own check, so a failure here is worth surfacing rather than
 // papering over with InsecureSkipVerify.
 func FetchCertificate(ctx context.Context, rawURL string) (Certificate, error) {
+	if appclient.IsOfflineMode() {
+		return Certificate{}, appclient.ErrOfflineMode
+	}
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
 		return Certificate{}, fmt.Errorf("steambrowser: parse url: %w", err)

@@ -19,14 +19,12 @@ func SaveFolderFromConfirmedExe(exeFullPath string) error {
 	}); err != nil {
 		return err
 	}
-	app, err := platform.LoadAppSettings(exeDir)
-	if err != nil {
-		return err
-	}
-	if app.PlatformExePaths != nil {
-		delete(app.PlatformExePaths, platformName)
-	}
-	return platform.SaveAppSettings(exeDir, app)
+	return platform.UpdateAppSettings(exeDir, func(app *platform.AppSettings) error {
+		if app.PlatformExePaths != nil {
+			delete(app.PlatformExePaths, platformName)
+		}
+		return nil
+	})
 }
 
 // ResolveSteamExePath returns path to steam.exe from SteamSettings / defaults if it exists.

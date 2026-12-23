@@ -36,7 +36,8 @@ func Open(dir, name string, maxBytes int64) (*Writer, error) {
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxBytes
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	// Logs can name accounts and paths: owner-only dir and files.
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("filelog: mkdir %s: %w", dir, err)
 	}
 	w := &Writer{path: filepath.Join(dir, name), maxBytes: maxBytes}
@@ -47,7 +48,11 @@ func Open(dir, name string, maxBytes int64) (*Writer, error) {
 }
 
 func (w *Writer) open() error {
-	f, err := os.OpenFile(w.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := os.OpenFile(w.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err == nil {
+		// Tighten a file created by an older, world-readable build.
+		_ = f.Chmod(0o600)
+	}
 	if err != nil {
 		return fmt.Errorf("filelog: open %s: %w", w.path, err)
 	}

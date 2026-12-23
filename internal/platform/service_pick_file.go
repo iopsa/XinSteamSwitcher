@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"XinSteamSwitcher/internal/security"
 	"errors"
 	"strings"
 
@@ -8,6 +9,9 @@ import (
 )
 
 func (p *PlatformService) PickProfileImageFile() (string, error) {
+	if err := security.RequireUnlocked(); err != nil {
+		return "", err
+	}
 	app := application.Get()
 	if app == nil {
 		return "", errors.New("application not initialised")

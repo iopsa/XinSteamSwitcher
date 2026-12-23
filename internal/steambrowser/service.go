@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"XinSteamSwitcher/internal/appclient"
 	"XinSteamSwitcher/internal/screenprivacy"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -102,6 +103,12 @@ func (s *Service) Available() bool { return Supported() && strings.TrimSpace(s.d
 // The session is fully materialised into cookies here. Once the window is open
 // it holds no vault handle, so re-locking the vault leaves it working.
 func (s *Service) OpenBrowser(accountID, site, modalToken string) (OpenResult, error) {
+	// The session window loads Steam over the network and opening it may
+	// refresh the web session first: both are outbound traffic offline
+	// mode exists to stop.
+	if appclient.IsOfflineMode() {
+		return OpenResult{}, appclient.ErrOfflineMode
+	}
 	if !Supported() {
 		return OpenResult{}, ErrUnsupportedPlatform
 	}
@@ -377,6 +384,9 @@ func (s *Service) handleDownload(sessionID, url string) {
 // scheme is treated as https, and anything that is not http(s) is refused so a
 // typed file: or javascript: URL cannot be run in a session window.
 func (s *Service) Navigate(sessionID, rawURL string) error {
+	if appclient.IsOfflineMode() {
+		return appclient.ErrOfflineMode
+	}
 	target, err := normaliseTypedURL(rawURL)
 	if err != nil {
 		return err
@@ -393,6 +403,9 @@ func (s *Service) Forward(sessionID string) error {
 }
 
 func (s *Service) Reload(sessionID string) error {
+	if appclient.IsOfflineMode() {
+		return appclient.ErrOfflineMode
+	}
 	return s.command(sessionID, View.Reload)
 }
 
@@ -463,6 +476,9 @@ func (s *Service) command(sessionID string, run func(View) error) error {
 // way to start a session: a page can cause another window onto an account the
 // user already opened, never onto one they did not.
 func (s *Service) openLinked(from *session, url string) (string, error) {
+	if appclient.IsOfflineMode() {
+		return "", appclient.ErrOfflineMode
+	}
 	id, err := s.sessions.reserve()
 	if err != nil {
 		return "", err

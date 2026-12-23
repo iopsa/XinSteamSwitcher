@@ -103,13 +103,14 @@ WebKitGTK 6.0 on the target machine; macOS requires version 13 or newer.
 
 XinSteamSwitcher sends no usage statistics, crash reports, or feedback
 to anyone. Local statistics (if enabled) and the local crash log
-(`CrashDump.json`, written next to the exe) never leave your PC. Network
+(`CrashDump.json`, written to the `Logs` folder in your user data)
+never leave your PC. Network
 access is limited to Steam features you use and the opt-in CS2 stats
 described above, and Offline Mode turns all of it off.
 
 ## Credits and license
 
-Translations are credited to their contributors.
+The interface is currently English-only.
 
 This project is licensed under the
 [MIT License](LICENSE).

@@ -107,9 +107,13 @@ func settingsPath() (string, error) {
 	return filepath.Join(dir, settingsFileName), nil
 }
 
-// ResetToDefaults overwrites SteamSettings.json with defaults (wired from [platform.SetSteamReset]).
+// ResetToDefaults overwrites SteamSettings.json with defaults (wired from
+// [platform.SetSteamReset]). It takes the shared settings file lock like
+// every other writer, and replaces rather than merges so it also recovers
+// a corrupt file.
 func ResetToDefaults() error {
-	return SaveSettings(defaultSettings())
+	defer platform.LockPlatformSettingsFile()()
+	return saveSettings(defaultSettings(), true)
 }
 
 // LoadSettings reads Settings/SteamSettings.json.
@@ -129,7 +133,10 @@ func LoadSettings() (Settings, error) {
 	// Migrate legacy JSON keys into embedded PlatformSettings before unmarshalling.
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
-		return defaultSettings(), err
+		if _, qErr := platform.QuarantineCorruptSettingsFile(path); qErr != nil {
+			return defaultSettings(), err
+		}
+		return defaultSettings(), nil
 	}
 	if _, has := raw["RunAsAdmin"]; !has {
 		if v, ok := raw["Steam_Admin"]; ok {
@@ -167,7 +174,10 @@ func LoadSettings() (Settings, error) {
 	// older than a flag would silently turn that feature off.
 	s := defaultSettings()
 	if err := json.Unmarshal(data2, &s); err != nil {
-		return defaultSettings(), err
+		if _, qErr := platform.QuarantineCorruptSettingsFile(path); qErr != nil {
+			return defaultSettings(), err
+		}
+		return defaultSettings(), nil
 	}
 	if legacySilent {
 		s.LaunchArguments = platform.EnsureLaunchArg(s.LaunchArguments, "-silent")
@@ -215,11 +225,18 @@ func UpdateSettings(mutate func(*Settings) error) error {
 	if err := mutate(&s); err != nil {
 		return err
 	}
-	return SaveSettings(s)
+	return saveSettings(s, false)
 }
 
-// SaveSettings writes Settings/SteamSettings.json.
+// SaveSettings writes Settings/SteamSettings.json under the shared
+// platform settings file lock, merging over the existing file so keys this
+// struct does not know survive.
 func SaveSettings(s Settings) error {
+	defer platform.LockPlatformSettingsFile()()
+	return saveSettings(s, false)
+}
+
+func saveSettings(s Settings, replace bool) error {
 	path, err := settingsPath()
 	if err != nil {
 		return err
@@ -235,6 +252,12 @@ func SaveSettings(s Settings) error {
 	data, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err
+	}
+	if !replace {
+		data, err = mergeUnknownSteamSettingsKeys(path, data)
+		if err != nil {
+			return err
+		}
 	}
 	if err := fsutil.WriteFileAtomic(path, data, 0o644); err != nil {
 		return err
@@ -281,4 +304,51 @@ func jsonRawMessageBool(m json.RawMessage) bool {
 		return false
 	}
 	return b
+}
+
+// mergeUnknownSteamSettingsKeys preserves keys Settings does not model
+// (newer build, hand edit) across a save, except the legacy/removed keys
+// LoadSettings migrates or drops. A corrupt existing file is quarantined,
+// never silently overwritten.
+func mergeUnknownSteamSettingsKeys(path string, data []byte) ([]byte, error) {
+	existing, err := os.ReadFile(path)
+	if err != nil || len(existing) == 0 {
+		return data, nil
+	}
+	var oldMap map[string]json.RawMessage
+	if err := json.Unmarshal(existing, &oldMap); err != nil {
+		if _, qErr := platform.QuarantineCorruptSettingsFile(path); qErr != nil {
+			return nil, err
+		}
+		return data, nil
+	}
+	var newMap map[string]json.RawMessage
+	if err := json.Unmarshal(data, &newMap); err != nil {
+		return data, nil
+	}
+	dropped := map[string]bool{
+		"Steam_Admin": true, "Steam_TrayAccNumber": true, "StartSilent": true,
+		"OldUi": true, "Shortcuts": true, "shortcuts": true,
+		"ShortcutsJson": true, "AlwaysSwapOnShortcut": true,
+		"ShowLastUsed": true, "ProfileImageExpiryDays": true,
+		"PullAccountImagesOnSwitch": true, "ClosingMethodForced": true,
+		// omitempty: an absent LaunchArguments means cleared.
+		"LaunchArguments": true,
+	}
+	changed := false
+	for k, v := range oldMap {
+		if _, known := newMap[k]; known || dropped[k] {
+			continue
+		}
+		newMap[k] = v
+		changed = true
+	}
+	if !changed {
+		return data, nil
+	}
+	out, err := json.MarshalIndent(newMap, "", "  ")
+	if err != nil {
+		return data, nil
+	}
+	return out, nil
 }

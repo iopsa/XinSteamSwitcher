@@ -234,18 +234,30 @@ func loadPlatformSettingsFromDisk(platformKey string) (PlatformSettings, error) 
 
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
+		if _, qErr := QuarantineCorruptSettingsFile(path); qErr != nil {
+			s := DefaultPlatformSettings()
+			s.ClosingMethod = defaultClosingMethod
+			s.ClosingMethodForced = closingForced
+			return s, err
+		}
 		s := DefaultPlatformSettings()
 		s.ClosingMethod = defaultClosingMethod
 		s.ClosingMethodForced = closingForced
-		return s, err
+		return s, nil
 	}
 
 	var s PlatformSettings
 	if err := json.Unmarshal(data, &s); err != nil {
+		if _, qErr := QuarantineCorruptSettingsFile(path); qErr != nil {
+			s := DefaultPlatformSettings()
+			s.ClosingMethod = defaultClosingMethod
+			s.ClosingMethodForced = closingForced
+			return s, err
+		}
 		s := DefaultPlatformSettings()
 		s.ClosingMethod = defaultClosingMethod
 		s.ClosingMethodForced = closingForced
-		return s, err
+		return s, nil
 	}
 
 	if _, ok := raw["TrayAccNumber"]; !ok && s.TrayAccNumber <= 0 {
@@ -322,7 +334,14 @@ func savePlatformSettingsLocked(platformKey string, s PlatformSettings) error {
 	}
 	existing := map[string]any{}
 	if data, err := fsutil.ReadFileWithRetry(path); err == nil && len(data) > 0 {
-		_ = json.Unmarshal(data, &existing)
+		if err := json.Unmarshal(data, &existing); err != nil {
+			// Never silently overwrite a corrupt file (and every unknown
+			// key in it): move it aside first, then write fresh.
+			if _, qErr := QuarantineCorruptSettingsFile(path); qErr != nil {
+				return err
+			}
+			existing = map[string]any{}
+		}
 	}
 	patch, err := json.Marshal(s)
 	if err != nil {
@@ -348,6 +367,11 @@ func savePlatformSettingsLocked(platformKey string, s PlatformSettings) error {
 			continue
 		}
 		existing[k] = v
+	}
+	// LaunchArguments is omitempty, so clearing it produces no patch key
+	// and the merge would resurrect the old value forever.
+	if strings.TrimSpace(s.LaunchArguments) == "" {
+		delete(existing, "LaunchArguments")
 	}
 	out, err := json.MarshalIndent(existing, "", "  ")
 	if err != nil {

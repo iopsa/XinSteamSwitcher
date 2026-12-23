@@ -3,20 +3,22 @@
 ;--------------------------------
 ;Defaults (override via -D on makensis command line)
 
+; Version and binary come from the build task (build/windows/Taskfile.yml),
+; which reads the version from build/config.yml and passes the exe it just
+; built. Hardcoded defaults here drifted from both, and the old default
+; packaged whatever stale XinSteamSwitcher.7z happened to sit in bin\.
 !ifndef VERSION
-  !define VERSION "0.1.2.0"
+  !error "VERSION not defined: build via 'wails3 task windows:package' so the installer matches build/config.yml"
 !endif
 !ifndef DISPLAY_VERSION
-  !define DISPLAY_VERSION "0.1.2"
+  !error "DISPLAY_VERSION not defined: build via 'wails3 task windows:package'"
 !endif
-
-!ifndef INSTALLER_7Z
-  !define INSTALLER_7Z "..\..\..\bin\XinSteamSwitcher.7z"
-!endif
+!define INFO_PRODUCTVERSION "${DISPLAY_VERSION}"
 
 ;--------------------------------
 ;Include Modern UI and helpers
 
+  !include "wails_tools.nsh"
   !include "MUI2.nsh"
   !include "nsDialogs.nsh"
   !include "FileFunc.nsh"
@@ -27,7 +29,7 @@
 ;Variables
 
 !define APP_NAME "XinSteamSwitcher"
-!define PRODUCT_EXECUTABLE "XinSteamSwitcher.exe"
+; PRODUCT_EXECUTABLE comes from wails_tools.nsh
 !define LNK_NAME "XinSteamSwitcher.lnk"
 !define COMP_NAME "Xinu Co. Ltd"
 !define COPYRIGHT "Copyright (c) 2026 Viko"
@@ -67,7 +69,6 @@ XPStyle on
 InstallDirRegKey "${REG_ROOT}" "${REG_APP_PATH}" ""
 InstallDir "${INSTALL_DIR}"
 
-RequestExecutionLevel admin
 ManifestDPIAware true
 
 ;--------------------------------
@@ -160,7 +161,37 @@ FunctionEnd
 ;--------------------------------
 ;.onInit - Architecture and OS check
 
+; Refuse to install/uninstall over a running instance: overwriting or
+; deleting a locked exe half-fails and leaves a broken mix of versions.
+; Opening the exe for append fails while it is executing.
+Function CheckAppNotRunning
+  IfFileExists "$INSTDIR\${PRODUCT_EXECUTABLE}" 0 done
+    ClearErrors
+    FileOpen $0 "$INSTDIR\${PRODUCT_EXECUTABLE}" a
+    IfErrors running
+    FileClose $0
+    Goto done
+  running:
+    MessageBox MB_OK|MB_ICONEXCLAMATION "XinSteamSwitcher is currently running. Close it (including the tray icon) and run this again."
+    Abort
+  done:
+FunctionEnd
+
+Function un.CheckAppNotRunning
+  IfFileExists "$INSTDIR\${PRODUCT_EXECUTABLE}" 0 done
+    ClearErrors
+    FileOpen $0 "$INSTDIR\${PRODUCT_EXECUTABLE}" a
+    IfErrors running
+    FileClose $0
+    Goto done
+  running:
+    MessageBox MB_OK|MB_ICONEXCLAMATION "XinSteamSwitcher is currently running. Close it (including the tray icon) and run the uninstaller again."
+    Abort
+  done:
+FunctionEnd
+
 Function .onInit
+  Call CheckAppNotRunning
   ${IfNot} ${AtLeastWin10}
     MessageBox MB_OK "This product requires Windows 10 or later."
     Quit
@@ -316,12 +347,14 @@ FunctionEnd
 ;Installer Sections
 
 Section "Start Menu shortcuts" Shortcuts_StartMenu
+  SetShellVarContext all
   CreateDirectory "$SMPROGRAMS\${SM_Folder}"
   CreateShortcut "$SMPROGRAMS\${SM_Folder}\${LNK_NAME}" "$INSTDIR\${PRODUCT_EXECUTABLE}"
   CreateShortcut "$SMPROGRAMS\${SM_Folder}\${UNINSTALL_LNK_NAME}" "$INSTDIR\${UNINSTALL_EXE}"
 SectionEnd
 
 Section "Desktop shortcut" Shortcuts_Desktop
+  SetShellVarContext all
   CreateShortCut "$DESKTOP\${LNK_NAME}" "$INSTDIR\${PRODUCT_EXECUTABLE}"
 SectionEnd
 
@@ -334,8 +367,22 @@ Section "Main files" InstSec
   Call CleanLegacyInstall
 
   ;--- WebView2 Runtime ---
+  ; Evergreen can be installed per-machine (64-bit or WOW6432Node view)
+  ; or per-user; checking only the WOW6432Node key re-ran the bootstrapper
+  ; over perfectly good per-user installs.
+  ReadRegStr $0 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+  ${If} $0 != ""
+  ${AndIf} $0 != "0.0.0.0"
+    Goto webview_done
+  ${EndIf}
   ReadRegStr $0 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
   ${If} $0 != ""
+  ${AndIf} $0 != "0.0.0.0"
+    Goto webview_done
+  ${EndIf}
+  ReadRegStr $0 HKCU "Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+  ${If} $0 != ""
+  ${AndIf} $0 != "0.0.0.0"
     Goto webview_done
   ${EndIf}
 
@@ -347,18 +394,20 @@ Section "Main files" InstSec
   CreateDirectory "$pluginsdir\webview2bootstrapper"
   SetOutPath "$pluginsdir\webview2bootstrapper"
   File "MicrosoftEdgeWebview2Setup.exe"
-  ExecWait '"$pluginsdir\webview2bootstrapper\MicrosoftEdgeWebview2Setup.exe" /silent /install'
+  ExecWait '"$pluginsdir\webview2bootstrapper\MicrosoftEdgeWebview2Setup.exe" /silent /install' $0
+  ${If} $0 != 0
+    SetDetailsPrint both
+    DetailPrint "WebView2 Runtime install returned $0; the app may not start until it is installed."
+    SetDetailsPrint listonly
+  ${EndIf}
 
   SetOutPath "$INSTDIR"
   webview_done:
 
-  ;--- Extract 7z archive ---
-  DetailPrint "Extracting application files..."
+  ;--- Application binary (the exe the build task just produced) ---
+  DetailPrint "Installing application files..."
   SetDetailsPrint listonly
-  File "${INSTALLER_7Z}"
-  SetCompress auto
-  Nsis7z::ExtractWithDetails "$INSTDIR\XinSteamSwitcher.7z" "Decompressing %s..."
-  Delete "$OUTDIR\XinSteamSwitcher.7z"
+  !insertmacro wails.files
 
   ;Store installation folder
   WriteRegStr "${REG_ROOT}" "${REG_APP_PATH}" "" $INSTDIR
@@ -378,11 +427,19 @@ Section "Main files" InstSec
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD HKLM "${UNINST_PATH}" "EstimatedSize" "$0"
 
-  ;Create protocol: xss:// is the only scheme.
-  WriteRegStr HKCR "xss" "" "URL:XinSteamSwitcher"
-  WriteRegStr HKCR "xss" "URL Protocol" ""
-  WriteRegStr HKCR "xss\Shell\Open\Command\" "" `"$INSTDIR\${PRODUCT_EXECUTABLE}" "%1"`
+  ; No xss:// protocol registration here: it is opt-in in Settings
+  ; (ProtocolEnabled, default off) and the app registers/unregisters it
+  ; itself. Registering unconditionally in the installer left the scheme
+  ; active for users who never enabled it, and turning it off in the app
+  ; was undone by every reinstall.
 
+  ; Preference markers are per-user: with SetShellVarContext all,
+  ; $AppData is C:\ProgramData, which the app does not read as user
+  ; data, so the Offline Mode checkbox used to write where nothing
+  ; looked. Write them for the current user; the app consumes and
+  ; removes them on first launch (it also still checks ProgramData for
+  ; markers older installers left there).
+  SetShellVarContext current
   CreateDirectory "$AppData\${SM_Folder}"
   ; Legacy anonymous-stats markers from older installers: remove them.
   ; Statistics are local-only and are never sent anywhere.
@@ -398,6 +455,7 @@ Section "Main files" InstSec
     FileOpen $1 "$AppData\${SM_Folder}\OfflineMode.no" w
     FileClose $1
   ${EndIf}
+  SetShellVarContext all
 SectionEnd
 
 ;--------------------------------
@@ -416,20 +474,69 @@ SectionEnd
 ;--------------------------------
 ;Uninstaller Section
 
+Function un.onInit
+  Call un.CheckAppNotRunning
+FunctionEnd
+
 Section "Uninstall"
   SetShellVarContext all
 
-  RMDir /r "$INSTDIR"
-  RMDir /r "$AppData\${SM_Folder}"
+  ; Remove only files this installer/app is known to have placed here.
+  ; RMDir /r "$INSTDIR" also deleted anything else the user kept in the
+  ; folder, including a portable XinSteamSwitcher data folder with the
+  ; Steam Guard vault in it.
+  Delete "$INSTDIR\${PRODUCT_EXECUTABLE}"
+  Delete "$INSTDIR\${UNINSTALL_EXE}"
+  Delete "$INSTDIR\CrashDump.json"
+  Delete "$INSTDIR\Platforms.json.old"
+  Delete "$INSTDIR\GameStats.json.old"
+  Delete "$INSTDIR\userdata-move.pending.json"
+  RMDir "$INSTDIR"
+
+  ; User data in %AppData%\XinSteamSwitcher is deliberately kept: it
+  ; holds accounts and the Steam Guard vault, and uninstalling the app
+  ; must not destroy them. Only the installer's own one-shot markers
+  ; (per-user and the all-users copies older installers wrote) go.
+  Delete "$AppData\${SM_Folder}\OfflineMode.yes"
+  Delete "$AppData\${SM_Folder}\OfflineMode.no"
+  Delete "$AppData\${SM_Folder}\SendAnonymousStats.yes"
+  Delete "$AppData\${SM_Folder}\SendAnonymousStats.no"
+  RMDir "$AppData\${SM_Folder}"
+  SetShellVarContext current
+  Delete "$AppData\${SM_Folder}\OfflineMode.yes"
+  Delete "$AppData\${SM_Folder}\OfflineMode.no"
+  Delete "$AppData\${SM_Folder}\SendAnonymousStats.yes"
+  Delete "$AppData\${SM_Folder}\SendAnonymousStats.no"
+  ; Autostart entries (Run values, current and legacy names) would
+  ; otherwise keep launching a deleted exe at every sign-in.
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "XinSteamSwitcher"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "id.xinu.xinsteamswitcher"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "TcNoAccSwitcher"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "co.tcno.acc-switcher"
+  ; The app's own home desktop shortcut lives in the per-user Desktop.
+  Delete "$DESKTOP\${LNK_NAME}"
+  Delete "$DESKTOP\TcNo Account Switcher.lnk"
+  SetShellVarContext all
+
+  ; Elevated-start scheduled tasks (per-account names under our folder).
+  ExecWait 'schtasks.exe /Delete /TN "\XinSteamSwitcher\Start Tray" /F'
+  ExecWait `powershell.exe -NoProfile -NonInteractive -Command "Get-ScheduledTask -TaskPath '\XinSteamSwitcher\' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$$false"`
+  ExecWait `powershell.exe -NoProfile -NonInteractive -Command "Get-ScheduledTask -TaskPath '\TcNo Account Switcher\' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$$false"`
 
   ;Remove start shortcuts
-  RMDIR /r "$SMPROGRAMS\${SM_Folder}"
+  Delete "$SMPROGRAMS\${SM_Folder}\${LNK_NAME}"
+  Delete "$SMPROGRAMS\${SM_Folder}\${UNINSTALL_LNK_NAME}"
+  RMDir "$SMPROGRAMS\${SM_Folder}"
   ;Remove desktop shortcuts
   Delete "$DESKTOP\${LNK_NAME}"
   ;Remove uninstaller entry
   DeleteRegKey /ifempty "${REG_ROOT}" "${REG_APP_PATH}"
   DeleteRegKey HKLM "${UNINST_PATH}"
-  ;Remove protocol entry, plus any stale entry an older install left behind
-  DeleteRegKey HKCR "xss"
+  ;Remove protocol entries only when they point at this install, so a
+  ;portable copy that registered xss:// for itself keeps working.
+  ReadRegStr $0 HKCR "xss\shell\open\command" ""
+  ${If} $0 == '"$INSTDIR\${PRODUCT_EXECUTABLE}" "%1"'
+    DeleteRegKey HKCR "xss"
+  ${EndIf}
   DeleteRegKey HKCR "tcno"
 SectionEnd

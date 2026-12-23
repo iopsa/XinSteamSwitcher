@@ -43,7 +43,7 @@ func SaveWindowPlacement(svc *PlatformService, p WindowPlacement) error {
 	if svc == nil {
 		return ErrNoSettingsService
 	}
-	return svc.withSettingsWrite(func(s *AppSettings) error {
+	return svc.withSettingsWriteInternal(func(s *AppSettings) error {
 		s.WindowWidth = p.Width
 		s.WindowHeight = p.Height
 		s.WindowX = p.X

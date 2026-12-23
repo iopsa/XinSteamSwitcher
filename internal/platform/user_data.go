@@ -56,6 +56,15 @@ func isDir(path string) bool {
 	return err == nil && st.IsDir()
 }
 
+// dirHasEntries reports whether path is a directory holding anything at all.
+// An empty portable folder is only an opt-in marker: it must not shadow a
+// populated AppData folder (an installer or a stray mkdir creating the empty
+// folder next to the exe used to strand every existing account).
+func dirHasEntries(path string) bool {
+	entries, err := os.ReadDir(path)
+	return err == nil && len(entries) > 0
+}
+
 // migrateLegacyUserDataDir copies a pre-rename user-data tree into its
 // XinSteamSwitcher counterpart. Files are copied verbatim (the Steam Guard
 // vault and its crypto format are untouched), existing destination files are
@@ -178,7 +187,17 @@ func ResolveUserDataDir(exeDir string, s AppSettings) (string, error) {
 				return migratedOrLegacy(p, dst), nil
 			}
 		}
-		return p, nil
+		// A stored absolute portable path from before the exe was moved (or
+		// from an older build that persisted it) points at a folder that is
+		// gone or empty while real data sits next to the current exe or in
+		// AppData. Honouring it would start the app on a fresh empty folder
+		// and strand that data, so fall through to auto-detection instead.
+		if strings.EqualFold(filepath.Base(p), UserDataDirName) && !dirHasEntries(p) &&
+			(dirHasEntries(PortableUserDataDir(exeDir)) || appDataHasEntries()) {
+			// fall through
+		} else {
+			return p, nil
+		}
 	}
 
 	resolvedUserDataMu.RLock()
@@ -188,26 +207,62 @@ func ResolveUserDataDir(exeDir string, s AppSettings) (string, error) {
 		return cachedDir, nil
 	}
 
+	// A move that has copied but not yet cleaned up: the old folder is
+	// still populated and would win auto-detection, splitting data
+	// between the two. The pending marker names the committed folder.
+	if pending, found := loadUserDataMovePending(exeDir); found &&
+		!strings.EqualFold(pending.From, pending.To) && dirHasEntries(pending.To) {
+		return filepath.Clean(pending.To), nil
+	}
+
 	portable := PortableUserDataDir(exeDir)
 	legacyPortable := LegacyPortableUserDataDir(exeDir)
-	if isDir(portable) {
+	dst, err := DefaultUserDataDir()
+	if err != nil {
+		return "", err
+	}
+	legacyDefault, _ := LegacyDefaultUserDataDir()
+	// A populated portable folder wins. An empty one is the portable opt-in
+	// marker from the README, but only when no populated AppData (new or
+	// legacy) folder exists for it to shadow.
+	if dirHasEntries(portable) {
 		if isDir(legacyPortable) {
 			// Merge anything the rename migration has not carried over yet.
 			_ = migrateLegacyUserDataDir(legacyPortable, portable)
 		}
 		return portable, nil
 	}
+	if dirHasEntries(legacyPortable) && !dirHasEntries(dst) {
+		return migratedOrLegacy(legacyPortable, portable), nil
+	}
+	if dirHasEntries(dst) || dirHasEntries(legacyDefault) {
+		if legacyDefault != "" && isDir(legacyDefault) && !dirHasEntries(dst) {
+			return migratedOrLegacy(legacyDefault, dst), nil
+		}
+		if legacyDefault != "" && isDir(legacyDefault) {
+			_ = migrateLegacyUserDataDir(legacyDefault, dst)
+		}
+		return dst, nil
+	}
+	if isDir(portable) {
+		return portable, nil
+	}
 	if isDir(legacyPortable) {
 		return migratedOrLegacy(legacyPortable, portable), nil
 	}
-	dst, err := DefaultUserDataDir()
-	if err != nil {
-		return "", err
-	}
-	if legacy, err := LegacyDefaultUserDataDir(); err == nil && isDir(legacy) {
-		return migratedOrLegacy(legacy, dst), nil
-	}
 	return dst, nil
+}
+
+// appDataHasEntries reports whether the default (or legacy default) AppData
+// user-data folder holds anything.
+func appDataHasEntries() bool {
+	if dst, err := DefaultUserDataDir(); err == nil && dirHasEntries(dst) {
+		return true
+	}
+	if legacy, err := LegacyDefaultUserDataDir(); err == nil && dirHasEntries(legacy) {
+		return true
+	}
+	return false
 }
 
 // ResolveDestinationFromPicker maps a folder-picker selection to the final user data directory path.
@@ -236,13 +291,24 @@ func InitDataPaths(exeDir string) error {
 	if err != nil {
 		return err
 	}
-	if changed, err := applyStatsInstallerPreference(&s); err != nil {
+	statsChanged, err := applyStatsInstallerPreference(&s)
+	if err != nil {
 		return err
-	} else if changed {
+	}
+	offlineChanged, err := applyOfflineInstallerPreference(&s)
+	if err != nil {
+		return err
+	}
+	if statsChanged || offlineChanged {
 		if err := saveSettingsAtomic(exeDir, s); err != nil {
 			return err
 		}
-		clearStatsInstallerPreference()
+		if statsChanged {
+			clearStatsInstallerPreference()
+		}
+		if offlineChanged {
+			clearOfflineInstallerPreference()
+		}
 	}
 	dir, err := ResolveUserDataDir(exeDir, s)
 	if err != nil {
@@ -252,9 +318,13 @@ func InitDataPaths(exeDir string) error {
 		return err
 	}
 
-	persistPortable := strings.TrimSpace(s.UserDataPath) == "" && dir == PortableUserDataDir(exeDir)
-	if persistPortable {
-		s.UserDataPath = dir
+	// Never persist the portable folder as an absolute UserDataPath: the
+	// whole point of portable mode is that the folder travels with the exe,
+	// and a stored absolute path breaks (and strands the data) the moment
+	// the exe moves. Older builds did persist it; clear that value so
+	// auto-detection owns the choice again.
+	if strings.EqualFold(filepath.Clean(strings.TrimSpace(s.UserDataPath)), PortableUserDataDir(exeDir)) {
+		s.UserDataPath = ""
 		if err := saveSettingsAtomic(exeDir, s); err != nil {
 			return err
 		}

@@ -124,6 +124,17 @@ func main() {
 	}
 	os.Args = append(os.Args[:1], restartArgs...)
 
+	// Help must work even when settings/user data are broken: it is what
+	// a user reaches for in exactly that state, so answer it before any
+	// data-path initialisation can fail.
+	for _, arg := range os.Args[1:] {
+		switch arg {
+		case "-h", "--help", "help", "/?":
+			fmt.Print(cli.HelpText())
+			os.Exit(0)
+		}
+	}
+
 	exeDir, err := platform.ResolveExeDir()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "exe dir:", err)

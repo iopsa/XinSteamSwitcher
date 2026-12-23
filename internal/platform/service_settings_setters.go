@@ -7,6 +7,7 @@ import (
 
 	"XinSteamSwitcher/internal/appclient"
 	"XinSteamSwitcher/internal/screenprivacy"
+	"XinSteamSwitcher/internal/security"
 	"XinSteamSwitcher/internal/stats"
 	"XinSteamSwitcher/internal/streamer"
 	"XinSteamSwitcher/internal/winutil"
@@ -75,8 +76,7 @@ func (p *PlatformService) SetProtocolEnabled(enabled bool) error {
 	if enabled {
 		return winutil.RegisterProtocol(self)
 	}
-	_ = winutil.UnregisterProtocol()
-	return nil
+	return winutil.UnregisterProtocol()
 }
 
 func (p *PlatformService) SetStatsEnabled(enabled bool) error {
@@ -187,6 +187,9 @@ func (p *PlatformService) SetHideFromScreenshots(enabled bool) error {
 }
 
 func (p *PlatformService) SetDesktopHomeShortcut(create bool) error {
+	if err := security.RequireUnlocked(); err != nil {
+		return err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return winutil.SetHomeDesktopShortcut(create)

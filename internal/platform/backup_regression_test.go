@@ -112,7 +112,7 @@ func TestRestoreExtractedBackupPrunesStaleInScopeFilesOnly(t *testing.T) {
 		}
 	}
 	mappings := []backupMapping{{sourcePath: target, archiveRel: "userdata"}}
-	if err := restoreExtractedBackup(filepath.Join(root, "extracted"), mappings, []string{".vdf"}, nil, false); err != nil {
+	if err := restoreExtractedBackup(filepath.Join(root, "extracted"), mappings, []string{".vdf"}, nil, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if body, _ := os.ReadFile(filepath.Join(target, "111", "config.vdf")); string(body) != "from backup" {
@@ -129,7 +129,7 @@ func TestRestoreExtractedBackupPrunesStaleInScopeFilesOnly(t *testing.T) {
 func TestRestoreExtractedBackupEmptyErrors(t *testing.T) {
 	root := t.TempDir()
 	mappings := []backupMapping{{sourcePath: filepath.Join(root, "userdata"), archiveRel: "userdata"}}
-	if err := restoreExtractedBackup(root, mappings, nil, nil, false); !errors.Is(err, ErrBackupEmpty) {
+	if err := restoreExtractedBackup(root, mappings, nil, nil, false, nil); !errors.Is(err, ErrBackupEmpty) {
 		t.Fatalf("err = %v, want ErrBackupEmpty", err)
 	}
 }
